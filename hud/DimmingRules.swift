@@ -1,12 +1,12 @@
-// Dimming: while a card or a Note explains something on the screen, all but that thing and the surfaces that
+// Dimming: while a Dialog or a Note explains something on the screen, all but that thing and the surfaces that
 // explain it is dark (issue 236). The thing explained can be the Explainer's page (issue 243). This file decides what is
 // explained, what stays bright and when Dimming goes; Dimming.swift draws it. Plain values: scripts/hud-unit compiles this
 // file without the rest of the HUD.
 import Foundation
 
-/// What a card or a Note explains, and where it is.
+/// What a Dialog or a Note explains, and where it is.
 struct DimmingExplanation: Hashable {
-    /// `card <id>`, `note <id>`, or `page <what DimmingPage says>`: a new id is a new explanation.
+    /// `dialog <id>`, `note <id>`, or `page <what DimmingPage says>`: a new id is a new explanation.
     let id: String
     /// The thing explained, in Cocoa screen coordinates.
     let target: NSRect
@@ -29,22 +29,22 @@ enum DimmingRule {
     /// the target is lit by half.
     static let margin: CGFloat = 4
 
-    /// What a card and a Note on screen explain.
+    /// What a Dialog and a Note on screen explain.
     ///
-    /// Why it exists: a card can explain something of its own, or stand beside the Note that does. With neither
+    /// Why it exists: a Dialog can explain something of its own, or stand beside the Note that does. With neither
     /// the HUD does not guess, and nothing is dark. Asked by {@link HUD.updateDimming} on every refresh tick.
     ///
-    /// @param card - The open Prompt card's id and its `anchor`; nil while no card is in sight.
+    /// @param dialog - The open Dialog's id and its `anchor`; nil while no Dialog is in sight.
     /// @param note - The open Note's id and its anchor; nil while no Note is on screen.
     /// @param annotation - The newest Annotation's name and target (issue 319); nil while none is out.
     /// @param page - The page's explanation and the Explainer's frame ({@link DimmingPage}); nil while no page is explained.
     /// @param screen - The display. A place outside it cannot be lit, and one of a single point only says where a Note
     ///   goes (`dw debug show` puts its Note into the corner of its layout that way).
-    /// @returns Those with a place to light, the Note before the page and the card: {@link DimmingTracker.newest} takes
+    /// @returns Those with a place to light, the Note before the page and the Dialog: {@link DimmingTracker.newest} takes
     ///   the one that came last.
-    static func explanations(card: (id: String, anchor: NSRect?)?, note: (id: String, anchor: NSRect?)?,
+    static func explanations(dialog: (id: String, anchor: NSRect?)?, note: (id: String, anchor: NSRect?)?,
                              page: (id: String, anchor: NSRect?)? = nil, annotation: (id: String, anchor: NSRect?)? = nil, on screen: NSRect) -> [DimmingExplanation] {
-        let found = [("annotation", annotation), ("note", note), ("page", page), ("card", card)].compactMap { kind, surface -> DimmingExplanation? in
+        let found = [("annotation", annotation), ("note", note), ("page", page), ("dialog", dialog)].compactMap { kind, surface -> DimmingExplanation? in
             guard let surface, let anchor = surface.anchor, anchor.width > 1, anchor.height > 1, anchor.intersects(screen) else { return nil }
             return DimmingExplanation(id: "\(kind) \(surface.id)", target: anchor, isPage: kind == "page")
         }
@@ -62,44 +62,44 @@ enum DimmingRule {
     }
 }
 
-/// Which page is explained: the one a reading card is for, and the next one that takes its place.
+/// Which page is explained: the one a Next dialog is for, and the next one that takes its place.
 ///
-/// Why it exists: 次へ closes the card, and a prepared step shows the next page about a second later. The card for that
+/// Why it exists: 次へ closes the Dialog, and a prepared step shows the next page about a second later. The Dialog for that
 /// page comes once the agent has written it, often half a minute later, and the user reads the page all the while. The
 /// screen would light up and go dark again between two pages. Held by {@link Dimming.page}, asked on every refresh tick.
 struct DimmingPage {
-    /// Seconds the next page has to come once the card is gone, or once its prepared step has ended.
+    /// Seconds the next page has to come once the Dialog is gone, or once its prepared step has ended.
     static let patience = 1.5
-    /// The last card that was for a page; empty for none.
-    private var card = ""
-    /// How many pages had come while that card was open.
+    /// The last Dialog that was for a page; empty for none.
+    private var dialog = ""
+    /// How many pages had come while that Dialog was open.
     private var arrivals = 0
     private var goneSince: TimeInterval?
-    /// A card for a page is open, or the page that followed one is read.
-    var isExplained: Bool { !card.isEmpty }
+    /// A Dialog for a page is open, or the page that followed one is read.
+    var isExplained: Bool { !dialog.isEmpty }
 
-    /// @param open - The open Prompt card's id, nil for none.
-    /// @param isForPage - Whether `dw` wrote that this card is for the page.
+    /// @param open - The open Dialog's id, nil for none.
+    /// @param isForPage - Whether `dw` wrote that this Dialog is for the page.
     /// @param arrivals - How many pages have come so far ({@link Explainer.arrivals}).
-    /// @param stepRuns - Whether the step 次へ started still runs. Asked only once the card is gone.
-    /// @returns The page that is explained: its card's id, with the count of pages once one came after that card. A page that
+    /// @param stepRuns - Whether the step 次へ started still runs. Asked only once the Dialog is gone.
+    /// @returns The page that is explained: its Dialog's id, with the count of pages once one came after that Dialog. A page that
     ///   came is a new explanation, also over an answer's Note that is still open. Nil for none.
-    mutating func look(card open: String?, isForPage: Bool, arrivals: Int, stepRuns: () -> Bool, now: TimeInterval) -> String? {
+    mutating func look(dialog open: String?, isForPage: Bool, arrivals: Int, stepRuns: () -> Bool, now: TimeInterval) -> String? {
         if let open {
-            (card, self.arrivals, goneSince) = (isForPage ? open : "", arrivals, nil)
-        } else if !card.isEmpty, arrivals == self.arrivals {
+            (dialog, self.arrivals, goneSince) = (isForPage ? open : "", arrivals, nil)
+        } else if !dialog.isEmpty, arrivals == self.arrivals {
             // No page yet in the place of the one that was read
             if goneSince == nil || stepRuns() { goneSince = now }
-            if let goneSince, now - goneSince >= Self.patience { card = "" }
+            if let goneSince, now - goneSince >= Self.patience { dialog = "" }
         }
-        if card.isEmpty { return nil }
-        return arrivals == self.arrivals ? card : "\(card) \(arrivals)"
+        if dialog.isEmpty { return nil }
+        return arrivals == self.arrivals ? dialog : "\(dialog) \(arrivals)"
     }
 }
 
 /// Follows one explanation after another: where its bright place is, and whether the user is done with it.
 ///
-/// Why it exists: a target is measured once, when the card or the Note is written, and the window it lies in can
+/// Why it exists: a target is measured once, when the Dialog or the Note is written, and the window it lies in can
 /// move, go or be covered while the user reads. A bright place over something else would point at the wrong thing,
 /// so Dimming goes when the HUD cannot tell where the target is. Held by {@link HUD.dimming}.
 struct DimmingTracker {
@@ -113,7 +113,7 @@ struct DimmingTracker {
     private var homes: [DimmingExplanation: DimmingWindow?] = [:]
     /// Explanations the user ended by looking at something else.
     private var ended: Set<String> = []
-    /// Explanations by id, in the order they came. One that is out of sight for a while (the HUD hidden, a card put away)
+    /// Explanations by id, in the order they came. One that is out of sight for a while (the HUD hidden, a Dialog put away)
     /// keeps its turn.
     private var arrived: [String] = []
     /// What was explained when a mouse button went down, and where its window was.
@@ -130,13 +130,13 @@ struct DimmingTracker {
     /// True while the windows on screen say something about Dimming: the HUD reads their list for that only.
     var needsWindows: Bool { explanation.map { !ended.contains($0.id) } ?? false }
 
-    /// The explanation that came last: what the user reads now. A card that waits while the agent answers a question with
+    /// The explanation that came last: what the user reads now. A Dialog that waits while the agent answers a question with
     /// a Note must not keep that Note dark-less, and one the user ended is not followed by the older one beside it.
     ///
     /// @param present - What {@link DimmingRule.explanations} found.
     mutating func newest(of present: [DimmingExplanation]) -> DimmingExplanation? {
         arrived += present.map(\.id).filter { !arrived.contains($0) }
-        // A long walkthrough shows hundreds of Notes and cards, and a kept Note can be opened again at its end
+        // A long walkthrough shows hundreds of Notes and Dialogs, and a kept Note can be opened again at its end
         if arrived.count > 2000 {
             arrived.removeFirst(1000)
             homes = homes.filter { arrived.contains($0.key.id) }
@@ -195,7 +195,7 @@ struct DimmingTracker {
     mutating func press(windows: [DimmingWindow]) { pressed = explanation.map { ($0, frame(in: windows)) } }
 
     /// The button went up again: a click ends Dimming, a drag of the target's window does not. A click that began on an
-    /// explanation ends no other: a new card may have come while the button was down.
+    /// explanation ends no other: a new Dialog may have come while the button was down.
     ///
     /// @returns True when it ended Dimming.
     mutating func release(windows: [DimmingWindow]) -> Bool {

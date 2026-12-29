@@ -69,12 +69,12 @@ extension ActingCheck {
         Session.endAct()
         Session.busy(false)
         clearNotes()
-        try? FileManager.default.removeItem(atPath: askPath)
+        try? FileManager.default.removeItem(atPath: dialogPath)
         for path in ["\(explainDir)/pages", explainSelectionsDir] { try? FileManager.default.removeItem(atPath: path) }
         // The cases before leave pages of their own: an index that names page 1 again would be no news to the panel
         publish([], current: 0)
         defer {
-            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: dialogPath)
             publish([], current: 0)
             hud.explainRequests = []
             Session.stop(false)
@@ -110,17 +110,17 @@ extension ActingCheck {
             expect.equal(select(page, false), true, "the selection let go")
         }
 
-        // Value: protects=issue 239: a press reaches the session once, as a press of the HUD's, leaves the card open, and the
+        // Value: protects=issue 239: a press reaches the session once, as a press of the HUD's, leaves the Dialog open, and the
         //   reader sees at once that it is on its way and then that the page is being written;
-        //   fails_when=the line is missing or has no mark of a press, the card closes, or the words come late or stay;
+        //   fails_when=the line is missing or has no mark of a press, the Dialog closes, or the words come late or stay;
         //   no_claim=what the agent makes of it (the VM);
-        //   detail=a press on Explain sends one line to the Session, keeps the reading card, and the button and the
+        //   detail=a press on Explain sends one line to the Session, keeps the Next dialog, and the button and the
         //   panel's foot say `送信中…`, then `説明を書いています…`
-        report.test("W321", "a press on Explain asks the agent, keeps the card, and says how far it is") { expect in
+        report.test("W321", "a press on Explain asks the agent, keeps the Dialog, and says how far it is") { expect in
             // Arrange
             try? JSONSerialization.data(withJSONObject: ["id": "explain-1", "text": "ページ 1 を読んでください", "ok": "次へ", "no": "", "icon": "🙋", "read": true])
-                .write(to: URL(fileURLWithPath: askPath), options: .atomic)
-            expect.equal(reach { self.hud.askID == "explain-1" }, true, "a reading card")
+                .write(to: URL(fileURLWithPath: dialogPath), options: .atomic)
+            expect.equal(reach { self.hud.dialog.id == "explain-1" }, true, "a Next dialog")
             let page = sheets.first
             _ = select(page)
             try? FileManager.default.removeItem(atPath: inboxPath)
@@ -135,7 +135,7 @@ extension ActingCheck {
             expect.equal(try? String(contentsOfFile: "\(explainSelectionsDir)/1.1.json", encoding: .utf8), #"{"asked":"部分適用","page":1}"#, "what dw reads")
             expect.equal([said(page), wait], ["送信中…", "「部分適用」を送信中…"], "at once")
             expect.equal(button(page)?.isHidden, true, "no second press")
-            expect.equal([hud.askID == "explain-1", exists(askPath)], [true, true], "the card stays")
+            expect.equal([hud.dialog.id == "explain-1", exists(dialogPath)], [true, true], "the Dialog stays")
             Session.busy(true)
             Session.ack("inbox")
             hud.refresh()

@@ -41,7 +41,7 @@ extension ActingCheck {
         Session.endAct()
         Session.busy(false)
         clearNotes()
-        try? FileManager.default.removeItem(atPath: askPath)
+        try? FileManager.default.removeItem(atPath: dialogPath)
         try? FileManager.default.removeItem(atPath: sideQuestionsPath)
         hud.refresh()
         var now = 2000.0
@@ -60,7 +60,7 @@ extension ActingCheck {
             hud.annotations.step(now)
             (hud.actingClock, annotationClock, hud.annotations.world, side.readWindow) = clocks
             reader()
-            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: dialogPath)
             Session.stop(false)
             Session.endAct()
             Session.busy(false)
@@ -274,13 +274,13 @@ extension ActingCheck {
             empty()
         }
 
-        // Value: protects=a question while a card is read leaves the card and its 次へ alone; fails_when=the Return that sends
-        //   the question presses 次へ, or the card is gone; seam=the real card, the keys the HUD holds
-        report.test("W425", "a question beside a reading card leaves the card as it is and takes no Enter for it") { expect in
+        // Value: protects=a question while a Dialog is read leaves the Dialog and its 次へ alone; fails_when=the Return that sends
+        //   the question presses 次へ, or the Dialog is gone; seam=the real Dialog, the keys the HUD holds
+        report.test("W425", "a question beside a Next dialog leaves the Dialog as it is and takes no Enter for it") { expect in
             settings.set("ask.enterNext", 1)
             defer { settings.set("ask.enterNext", 0) }
-            let card: [String: Any] = ["id": "side-card", "text": "ここまでを読んでください", "ok": "次へ", "no": "", "icon": "📖", "buttons": [], "read": true]
-            try? JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: askPath), options: .atomic)
+            let dialog: [String: Any] = ["id": "side-dialog", "text": "ここまでを読んでください", "ok": "次へ", "no": "", "icon": "📖", "buttons": [], "read": true]
+            try? JSONSerialization.data(withJSONObject: dialog).write(to: URL(fileURLWithPath: dialogPath), options: .atomic)
             self.hud.refresh()
             self.hud.enterNext.take(true, now: now)
             // Act
@@ -294,9 +294,9 @@ extension ActingCheck {
             bridgeWrites(id, rev: 1, "done", "割引の前の合計です")
             pass(1)
             // Assert
-            expect.equal([held, self.hud.askID == "side-card", exists(askPath)], [false, true, true], "Enter while the field was open, the card, its file")
+            expect.equal([held, self.hud.dialog.id == "side-dialog", exists(dialogPath)], [false, true, true], "Enter while the field was open, the Dialog, its file")
             expect.equal(self.words, ["割引の前の合計です"], "the answer")
-            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: dialogPath)
             self.hud.refresh()
             empty()
         }
@@ -401,7 +401,7 @@ extension ActingCheck {
             field.setText("")
         }
 
-        // Value: protects=a question about the Mirror, a Note or a card is answered on the screen like every other; fails_when=no place
+        // Value: protects=a question about the Mirror, a Note or a Dialog is answered on the screen like every other; fails_when=no place
         //   is free of the HUD's surfaces near the dot, and the answer is dropped without a word; seam=a surface of the check's own
         report.test("W442", "an answer is written where the question was asked, also over a surface of the HUD") { expect in
             let surfaces = hud.annotations.surfaces
@@ -583,7 +583,7 @@ extension ActingCheck {
             return
         }
         Session.busy(false)
-        try? FileManager.default.removeItem(atPath: askPath)
+        try? FileManager.default.removeItem(atPath: dialogPath)
         hud.refresh()
         /// The blocks of the page as rectangles: a page of the check's own has no Markdown library, so it has no blocks to find.
         func placed(_ text: String) -> String {

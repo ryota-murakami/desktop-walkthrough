@@ -1020,6 +1020,14 @@ final class CodePreviews {
         }
     }
 
+    /// The user switched the banner or the Explainer: the previews that a surface opened go with it, pinned ones too.
+    /// Called by {@link HUD.applySetting}.
+    func surfaceSwitched() {
+        for panel in panels where panel.content != nil && !settings.isOn(panel.fromNote ? "note.on" : "explain.on") { close(panel) }
+        // A link under the pointer that waits for its rest went with its surface
+        if !settings.isOn(linkFromNote ? "note.on" : "explain.on") { forgetPageLink() }
+    }
+
     /// Clearing pages leaves Notes and their pins on screen.
     private func clearPagePreviews() {
         if !linkFromNote { link = nil }
@@ -1047,7 +1055,9 @@ final class CodePreviews {
             hover = CodePreviewHover()
             linkFromNote = fromNote
         }
-        guard settings.isOn("explain.codePreview"), let href, let parsed = parseCodeLink(href) else {
+        // Also what a page said just before the user switched its surface off
+        guard settings.isOn("explain.codePreview"), settings.isOn(fromNote ? "note.on" : "explain.on"),
+              let href, let parsed = parseCodeLink(href) else {
             link = nil
             return
         }
@@ -1173,7 +1183,7 @@ final class CodePreviews {
     func explainerChanged(pageLoaded: Bool) {
         guard let explainer else { return }
         let page = explainer.shown
-        let wanted = page > 0 && settings.isOn("explain.visible")
+        let wanted = page > 0 && explainer.isOn && settings.isOn("explain.visible")
         if page == 0 {
             // The pages were cleared: nothing of them stays
             if lastPage != 0 { clearPagePreviews() }
@@ -1188,7 +1198,7 @@ final class CodePreviews {
         wasWanted = wanted
     }
 
-    /// Forget the page's link and the rest waited on it: a link of the next page starts over, also when the page
+    /// Forget the link and the rest waited on it: a link of the next page starts over, also when the page
     /// reports it before the next tick, as a Note's does (issue 176).
     private func forgetPageLink() {
         link = nil

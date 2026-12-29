@@ -179,7 +179,7 @@ final class MirrorPointerCheck {
     // MARK: P5 to P7
 
     /// P5 to P7: one click on a box that holds text, with TextEdit in front, puts the caret at the click and the next
-    /// key goes into the box: while a turn runs, while a reading card is open, and right after `dw click-xy`.
+    /// key goes into the box: while a turn runs, while a Next dialog is open, and right after `dw click-xy`.
     func clicksWithAnotherAppInFront() {
         // Value: protects=issue 77, its first acceptance criterion: with text in the Input box and another app in front,
         //   one click on the box shows the caret at the click and the next key goes into the box (a turn runs: the
@@ -194,16 +194,16 @@ final class MirrorPointerCheck {
         expectWorkingClick(clickAndType(), into: &p5, "a turn runs")
         report.record("P5", "with text in the Input box and TextEdit in front, while a turn runs, one click puts the caret at the click and the next key goes in", p5)
 
-        // Value: protects=issue 77, its second acceptance criterion, a card: the same with a reading card open;
-        //   fails_when=the card takes the click or the keyboard; no_claim=the card's own buttons
+        // Value: protects=issue 77, its second acceptance criterion, a Dialog: the same with a Next dialog open;
+        //   fails_when=the Dialog takes the click or the keyboard; no_claim=the Dialog's own buttons
         var p6 = Expectation()
         try? #"{"id":"77-1","text":"Read this","ok":"次へ","no":"中断","icon":"🙋","buttons":["読んでいます"],"read":true}"#
-            .write(toFile: askPath, atomically: true, encoding: .utf8)
-        p6.isTrue(reach { self.hud.askPanel.isVisible && self.hud.askID == "77-1" }, found: "no card on screen (ask id \(hud.askID))", expected: "the reading card open")
-        expectWorkingClick(clickAndType(), into: &p6, "a card open")
-        try? FileManager.default.removeItem(atPath: askPath)
-        reach { !self.hud.askPanel.isVisible }
-        report.record("P6", "the same with a reading card open", p6)
+            .write(toFile: dialogPath, atomically: true, encoding: .utf8)
+        p6.isTrue(reach { self.hud.dialog.panel.isVisible && self.hud.dialog.id == "77-1" }, found: "no Dialog on screen (id \(hud.dialog.id))", expected: "the Next dialog open")
+        expectWorkingClick(clickAndType(), into: &p6, "a Dialog open")
+        try? FileManager.default.removeItem(atPath: dialogPath)
+        reach { !self.hud.dialog.panel.isVisible }
+        report.record("P6", "the same with a Next dialog open", p6)
 
         // Value: protects=issue 77, its second acceptance criterion, `dw click-xy`: the same right after the Mirror was
         //   concealed for a click (mirror-suspend) and shown again; fails_when=the Mirror comes back unable to take a

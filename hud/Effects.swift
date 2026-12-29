@@ -12,7 +12,7 @@ let effectsPagePath = "\(explainDir)/effects.html"
 /// Why it exists: a celebration belongs to no single surface (the banner lies over the explainer or
 /// a note, an achievement opens under the bar) and must outlive the page it is about, which the
 /// agent replaces seconds after 次へ. So it is drawn in a window of its own, shown only while
-/// something plays. Created and owned by {@link HUD}; Reading.swift and AskPrompt.swift call
+/// something plays. Created and owned by {@link HUD}; Reading.swift and Dialog.swift call
 /// {@link Effects.play}. The "feedback.effects" setting switches it off.
 final class Effects: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -34,7 +34,7 @@ final class Effects: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
 
     /// Build the window and load the page. Called once by the HUD at launch.
     func attach() {
-        // Over the HUD's own surfaces too: an achievement may open beside the prompt card
+        // Over the HUD's own surfaces too: an achievement may open beside the Dialog
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.collectionBehavior = hudCollectionBehavior
         panel.isOpaque = false

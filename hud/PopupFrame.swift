@@ -21,12 +21,13 @@ enum PopupSide { case above, below, right, left }
 /// @param gap - Distance between anchor and popup.
 /// @param alignEnd - false: the popup's left edge (above/below) or top edge (right/left) lines up with the anchor's; true: the right or bottom edges do.
 /// @param minHeight - The least height it is shrunk to when no side has room for all of it.
+/// @param avoiding - What it must not cover while a side has room beside it: the words of Annotations, which lie in front.
 /// @returns The popup's frame.
 ///
 /// @example
-/// popupFrame(size: card, anchor: bar.frame, visible: hud.usableFrame(of: screen), sides: [.above, .below])
+/// popupFrame(size: Dialog, anchor: bar.frame, visible: hud.usableFrame(of: screen), sides: [.above, .below])
 func popupFrame(size: NSSize, anchor: NSRect, visible: NSRect, sides: [PopupSide], gap: CGFloat = 10,
-                alignEnd: Bool = false, minHeight: CGFloat = 120) -> NSRect {
+                alignEnd: Bool = false, minHeight: CGFloat = 120, avoiding: [NSRect] = []) -> NSRect {
     let area = visible.insetBy(dx: 8, dy: 8)
     func room(_ side: PopupSide) -> CGFloat {
         switch side {
@@ -51,12 +52,27 @@ func popupFrame(size: NSSize, anchor: NSRect, visible: NSRect, sides: [PopupSide
         r.origin.y = min(max(r.origin.y, area.minY), max(area.minY, area.maxY - s.height))
         return r
     }
-    for side in sides {
-        let vertical = side == .above || side == .below
-        let fits = vertical ? room(side) >= size.height && size.width <= area.width
-                            : room(side) >= size.width && size.height <= area.height
-        if fits { return frame(side, size) }
+    /// The frame on `side`, moved away from the anchor until it covers nothing of `avoiding`; nil when it leaves the screen.
+    func free(_ side: PopupSide) -> NSRect? {
+        var r = frame(side, size)
+        while let words = avoiding.first(where: { $0.intersects(r) }) {
+            switch side {
+            case .right: r.origin.x = words.maxX + gap
+            case .left: r.origin.x = words.minX - gap - r.width
+            case .above: r.origin.y = words.maxY + gap
+            case .below: r.origin.y = words.minY - gap - r.height
+            }
+            guard area.contains(r) else { return nil }
+        }
+        return r
     }
+    /// Whether all of it has room on `side`.
+    func fits(_ side: PopupSide) -> Bool {
+        side == .above || side == .below ? room(side) >= size.height && size.width <= area.width
+            : room(side) >= size.width && size.height <= area.height
+    }
+    if !avoiding.isEmpty, let frame = sides.lazy.filter(fits).compactMap(free).first { return frame }
+    for side in sides where fits(side) { return frame(side, size) }
     // It fits nowhere whole: the roomier of above and below, as tall as that room allows
     let side: PopupSide = room(.above) >= room(.below) ? .above : .below
     return frame(side, NSSize(width: min(size.width, area.width), height: min(size.height, max(minHeight, room(side)))))

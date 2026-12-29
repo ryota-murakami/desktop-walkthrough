@@ -60,7 +60,7 @@ export function startStep(dw: Dw, wait: PreparedWait, step: PreparedStep): StepG
     }
     watcher.on('error', (error) => {
       dw.err(
-        `dw: the --then step did not start (${error.message}).\nFix: 次へ closed its card: run the step yourself (dw ${step.kind} …).\n`,
+        `dw: the --then step did not start (${error.message}).\nFix: 次へ closed its Dialog: run the step yourself (dw ${step.kind} …).\n`,
       )
       finish(126)
     })

@@ -37,8 +37,8 @@ test('dw act asks for the windows again before it calls one closed', async () =>
 
 // Value: protects=issue 244: no demonstration starts without the screen it starts from, and what can never come is said before
 //   anything of the user's screen changes
-//   fails_when=dw act ends the demonstration that runs, takes the open card or the bar's line, or moves a window for one of these
-test('dw act without a screen that can come is refused: nothing moved, the running demonstration, the open card and the line on the bar stay', async () => {
+//   fails_when=dw act ends the demonstration that runs, takes the open Dialog or the bar's line, or moves a window for one of these
+test('dw act without a screen that can come is refused: nothing moved, the running demonstration, the open Dialog and the line on the bar stay', async () => {
   // Arrange
   const text = '注文を見せます'
   const calls: [string, string[]][] = [

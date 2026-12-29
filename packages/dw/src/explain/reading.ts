@@ -58,8 +58,8 @@ export function printProgress(dw: Dw): void {
  * One line for the agent when the user has finished a hand-over: how much of the page on screen they marked as read; ''
  * when there is nothing to say.
  *
- * The page under every stacked one counts: a Stacked page answers a question on the way, and the card was about the page
- * under it. Called after 次へ on a reading card.
+ * The page under every stacked one counts: a Stacked page answers a question on the way, and the Dialog was about the page
+ * under it. Called after 次へ on a Next dialog.
  */
 export function readingBrief(dw: Dw): string {
   if (!isFile(path.join(dw.paths.explain, 'progress.json')) || !isFile(indexFile(dw))) return ''

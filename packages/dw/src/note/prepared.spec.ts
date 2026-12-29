@@ -13,12 +13,12 @@ import { keptIds, showsNotes } from './testing.ts'
  * ask/stepEnds.spec.ts. Here the step looks by itself whether its wait still holds, right before it puts its files in place.
  */
 
-/** A walkthrough whose card card-1 WAITER waits for: the command below is its step. */
-function stepOfCard(waiter: number): { scratch: Scratch; env: Record<string, string> } {
+/** A walkthrough whose Dialog dialog-1 WAITER waits for: the command below is its step. */
+function stepOfDialog(waiter: number): { scratch: Scratch; env: Record<string, string> } {
   const scratch = makePageScratch()
   scratch.own()
   showsNotes(scratch, scratch.hud())
-  const owner = `${waiter} card-1`
+  const owner = `${waiter} dialog-1`
   scratch.write('ask-waiter', owner)
   return { scratch, env: { DW_WAIT_OWNER: owner, DW_WAIT_GENERATION: 'generation-1', DW_INBOX_BASE: '0' } }
 }
@@ -65,7 +65,7 @@ test('a prepared page and a prepared Note write nothing once Stop or a message c
   // Act
   const ends = await Promise.all(
     cases.map(async ([command, event]) => {
-      const step = stepOfCard(process.pid)
+      const step = stepOfDialog(process.pid)
       const { status } = await meets(step, [command, markdown(step.scratch), '--title', '次'], event)
       return [command, event, status, shown(step.scratch)]
     }),
@@ -81,7 +81,7 @@ test('a prepared page and a prepared Note write nothing once the wait that start
   // Act
   const ends = await Promise.all(
     ['explain', 'note'].map(async (command) => {
-      const { scratch, env } = stepOfCard(spawnSync('/usr/bin/true').pid)
+      const { scratch, env } = stepOfDialog(spawnSync('/usr/bin/true').pid)
       const args = [command, markdown(scratch), '--title', '次']
       const { status } = await scratch.start(args, { env }).done
       return [command, status, shown(scratch)]
@@ -98,7 +98,7 @@ const FIVE = ['1-1', '1-2', '1-3', '1-4', '1-5']
 
 /** The same with five kept Notes, the most there can be: 1-1 is the oldest. */
 function withFiveKept(): { scratch: Scratch; env: Record<string, string> } {
-  const step = stepOfCard(process.pid)
+  const step = stepOfDialog(process.pid)
   for (const [at, id] of FIVE.entries()) {
     const note = { id, title: `答え ${at + 1}`, seq: at + 1 }
     step.scratch.write(`explain/kept/${id}.json`, `${JSON.stringify(note)}\n`)

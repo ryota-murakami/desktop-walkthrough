@@ -7,21 +7,22 @@ import { contained, die, Exit } from '../exit.ts'
 import { ensureHud } from '../hud/launch.ts'
 import type { ShownPage } from '../explain/show.ts'
 import { runOnFile, runWith, stepperData, tooMuchText, type WrittenRun } from '../note/steps.ts'
-import { isFile, works } from '../os/files.ts'
+import { isFile, readText, works } from '../os/files.ts'
 import { objectOf, textOf } from '../os/json.ts'
 import { readStandardInput } from '../os/stdin.ts'
 import { journal } from '../record/store.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
+import { offLine, SURFACE_OFF, type Surface, surfaceOn } from '../session/surfaces.ts'
 import { isAtPlace, type ExpectedPlace } from './pauseArguments.ts'
 import { showPauseNote, type ShownPause } from './pauseNote.ts'
-import { dividePage, explainPause, hidePause, pagesHold } from './pausePage.ts'
+import { dividePage, explainPause, hidePause, pagesHold, raisePause } from './pausePage.ts'
 import { dropPicture, takePicture } from './picture.ts'
 import { runDebug } from './program.ts'
 
 const USAGE =
   'usage: dw debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note] [--no-step]'
 
-/** The statuses of a command that gave way: to a message or typing, to a card that is over, to Stop. */
+/** The statuses of a command that gave way: to a message or typing, to a Dialog that is over, to Stop. */
 const GAVE_WAY: readonly number[] = [75, 76, 77, 130]
 
 /** What dw debug show was asked. */
@@ -40,6 +41,8 @@ export interface ShowAsk {
   note: boolean
   /** The Pause is a step of the section's run: a Stepper on its Note, the list of steps on its page */
   step: boolean
+  /** The page stays in front: the user has switched off the banner that would have stood beside the code */
+  pageInFront?: boolean
 }
 
 /** The Pause as packages/debug read it from the IDE. */
@@ -57,10 +60,10 @@ interface Pause {
 
 /** `dw debug show <name> --title "<title>" --meaning <file.md> …`. */
 export async function show(dw: Dw, args: string[]): Promise<number> {
-  return (await showPause(dw, showAsk(args))).status
+  return (await showPause(dw, showDialog(args))).status
 }
 
-function showAsk(args: readonly string[]): ShowAsk {
+function showDialog(args: readonly string[]): ShowAsk {
   const values = { '--title': '', '--meaning': '', '--values': '', '--shot': '' }
   const missing = { '--title': 'a value', '--meaning': 'a file', '--values': 'a list', '--shot': 'a w-ID' }
   const leftOut = new Set<string>()
@@ -107,19 +110,26 @@ export async function showPause(dw: Dw, asked: ShowAsk, expected?: ExpectedPlace
   const drop = (): void => rmSync(folder, { recursive: true, force: true })
   const forget = dw.onExit(drop)
   try {
-    const ask = await withMeaningOnFile(asked, folder)
+    const whole = await withMeaningOnFile(asked, folder)
     // The position, the stack and the values, chosen and cut, each as it is and as a Handout shows it. In one word: a value
     // that begins with a dash is no option
-    const values = ask.values === '' ? [] : [`--values=${ask.values}`]
-    const read = await runDebug(dw, ['show', ask.session, '--scratch', folder, ...values])
+    const values = whole.values === '' ? [] : [`--values=${whole.values}`]
+    const read = await runDebug(dw, ['show', whole.session, '--scratch', folder, ...values])
     if (read.status !== 0) return { status: 1 }
     const pause = pauseIn(read.stdout)
     const place = `${pause.shownFile}:${pause.line}`
     const full = `${pause.file}:${pause.line}`
-    if (expected && !isAtPlace(dw, ask.session, { place, full }, expected)) return { status: 4 }
+    if (expected && !isAtPlace(dw, whole.session, { place, full }, expected)) return { status: 4 }
     // Reading the IDE took a while. Measured against what the gate saw at the start: a message sent meanwhile counts
     yieldToUser(dw)
+    // The user's switches go before what the agent asked for (issue 354). Read now: they may have moved meanwhile
+    const page = asked.page && surfaceOn(dw, 'explainer')
+    const note = asked.note && surfaceOn(dw, 'banner')
+    if (!page && !note && (asked.page || asked.note)) return await tellPause(dw, whole, place, folder)
+    const ask = { ...whole, page, note, pageInFront: page && whole.note && !note }
     const shown = await surfaces(dw, ask, pause, folder)
+    // Switched off while it was shown: the Pause still reaches the user, by the agent's words
+    if (shown.status === SURFACE_OFF) return await tellPause(dw, whole, place, folder)
     journal(dw, `⏸ 停止 ${pause.n}「${ask.title}」 ${place}（${ask.session}）`)
     dw.out(`debug show: pause ${pause.n} ${place}\n${holdLine(dw, ask.session, pause)}`)
     return shown
@@ -127,6 +137,22 @@ export async function showPause(dw: Dw, asked: ShowAsk, expected?: ExpectedPlace
     drop()
     forget()
   }
+}
+
+/**
+ * Gives the agent the Pause to write on the screen itself, when the user has switched off every surface it would go to: the
+ * place, the meaning and the values on standard output, and status 78.
+ */
+async function tellPause(dw: Dw, asked: ShowAsk, place: string, folder: string): Promise<ShownPause> {
+  if (!(await writeMarkdown(dw, asked, folder))) return { status: 1 }
+  dw.out(`paused: ${place}\n${readText(path.join(folder, 'note.md')) ?? ''}\n`)
+  const wanted: Surface[] = [
+    ...(asked.page ? (['explainer'] as const) : []),
+    ...(asked.note ? (['banner'] as const) : []),
+  ]
+  const off = wanted.filter((surface) => !surfaceOn(dw, surface))
+  dw.err(`${offLine('dw debug show', off, 'the Pause is printed above and is not on the screen')}\n`)
+  return { status: SURFACE_OFF }
 }
 
 /** The same with a meaning that comes on standard input kept in FOLDER: the page and the Note each read it, once or twice. */
@@ -193,9 +219,12 @@ function stepOf(dw: Dw, { session, title }: ShowAsk, pause: Pause): PauseStep | 
  */
 async function surfaces(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): Promise<ShownPause> {
   const { status, text, step, page, picture } = await pageOfPause(dw, ask, pause, folder)
-  const hidden = page === undefined || (await hidePause(dw, page))
-  const sofar = hidden ? status : 1
-  if (!ask.note) return { status: sofar }
+  // Beside a Note the page waits behind the Explainer button. In its place it is what the user reads
+  const hidden = page === undefined || ask.pageInFront || (await hidePause(dw, page))
+  // A page that the user switched off meanwhile is no failure while the Note says it all
+  const ofPage = status === SURFACE_OFF && ask.note ? 0 : status
+  const sofar = hidden ? ofPage : 1
+  if (!ask.note) return { status: sofar, ...(ask.pageInFront && { isPageAlone: true }) }
   if (text.isLong) {
     dw.err(`debug show: the Note is long (${text.bytes} bytes): a Note is a few sentences\n`)
   }
@@ -211,6 +240,10 @@ async function surfaces(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): Pro
   if (shown.status !== 0 && step && page && !holdsStep(dw, step)) {
     // The Note could not add the step, and the Record must not count one that the run never got
     if (await writeMarkdown(dw, ask, folder, { picture })) await correctPage(dw, ask.title, folder, page)
+  }
+  // The banner went meanwhile: the page behind the Explainer button is all the user has
+  if (shown.status === SURFACE_OFF && page && (await raisePause(dw, page.number))) {
+    return { status: sofar, isPageAlone: true }
   }
   return { ...shown, status: sofar || shown.status }
 }
@@ -258,7 +291,7 @@ async function pageOfPause(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): 
     if (!dividePage(dw, folder)) throw new Exit(1)
     let page: ShownPage | undefined
     const status = await contained(async () => {
-      page = await explainPause(dw, folder, ask.title)
+      page = await explainPause(dw, folder, ask.title, ask.pageInFront ? 'front' : 'behind')
       return page.status
     }, dw.err)
     isShown = status === 0

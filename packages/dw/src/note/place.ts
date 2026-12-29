@@ -87,7 +87,7 @@ export function stageNote(dw: Dw, ask: NoteAsk, content: NoteContent): StagedNot
     ...(oldest ? { closed: closedTitle(oldest) } : {}),
     ...lines,
     ...(ask.noAnchor ? { noAnchor: true } : {}),
-    // dw wait-user --read --step names the step of the Note on screen
+    // dw wait-user --next --step names the step of the Note on screen
     ...(step ? { step: step.run.written } : {}),
   }
   const json = partOf(files.json)
@@ -98,7 +98,7 @@ export function stageNote(dw: Dw, ask: NoteAsk, content: NoteContent): StagedNot
   return { id, files, page, json, text: content.text, oldest, run: step?.run }
 }
 
-const closedTitle = ({ title }: NoteEntry): string => title || 'メモ'
+const closedTitle = ({ title }: NoteEntry): string => title || '説明バナー'
 
 /**
  * Puts the run and then the Note in place. False, with the reason said, when the run could not take the step; ends the
@@ -131,7 +131,7 @@ export function placeNote(dw: Dw, ask: NoteAsk, staged: StagedNote, hasPlace: bo
       `the Note could not be put in place (${files.page}): look at the folder's permissions${step ? '. The step was not added' : ''}`,
     )
   }
-  // What it explains is in an app: a card that comes once the user has closed it is not for the page (`cardIsForPage`)
+  // What it explains is in an app: a Dialog that comes once the user has closed it is not for the page (`dialogIsForPage`)
   if (hasPlace) works(() => writeFileSync(path.join(dw.paths.explain, 'aside'), ''))
   // Only now that this Note is in place: one that gave way or could not be put there closes no answer the user kept
   // (issue 197). It goes before the line that says so, as a reader of the output can have gone
@@ -166,7 +166,7 @@ export function keepNote(dw: Dw, ask: NoteAsk, text: Buffer): void {
     name = `${String(length + 1).padStart(3, '0')}-${titleSlug(titleOf(ask) || 'note')}.md`
     writeFileSync(path.join(folder, name), text)
   })
-  if (kept) journal(dw, `💡 メモ「${title}」 → notes/${name}`)
+  if (kept) journal(dw, `💡 説明バナー「${title}」 → notes/${name}`)
   else {
     dw.err(
       `dw: the note is shown, but the record could not keep it (${folder}): check that folder's permissions\n`,

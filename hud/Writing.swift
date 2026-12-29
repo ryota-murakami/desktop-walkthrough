@@ -1,4 +1,4 @@
-// Writes the sentence of a Caption or a Prompt card out, one character at a time (issue 324).
+// Writes the sentence of a Caption out, one character at a time (issue 324).
 import AppKit
 
 /// The clock of a text that is written out, in seconds. The acting check sets it.
@@ -6,9 +6,8 @@ var writingClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
 /// Writes a label's text out while the label has its final size from the start.
 ///
-/// Why it exists: with the setting on, the words of a Caption and of a reading card come in like those of a page. The rest
-/// of the text is in the label already, without colour, so nothing around it moves. Owned by {@link Caption} and by the
-/// {@link HUD} for its Prompt card.
+/// Why it exists: with the setting on, the words of a Caption come in like those of a page. The rest
+/// of the text is in the label already, without colour, so nothing around it moves. Owned by {@link Caption}.
 final class LabelWriter {
     private let label: NSTextField
     /// The label's own look: an attributed text writes over both.

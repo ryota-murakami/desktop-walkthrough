@@ -44,7 +44,7 @@ let toolAtPath = "\(bridgeDir)/tool-at"
 /// tell whether the press had registered. Created by {@link HUD.notePending}; advanced and removed
 /// by {@link HUD.updatePending}.
 struct PendingInput {
-    let id: AskNotificationRule.InputID
+    let id: DialogNotificationRule.InputID
     /// How the input travels to the session.
     enum Route {
         /// An answer the waiting `dw ask` / `dw wait-user` process picks up (it polls the answer file).
@@ -69,7 +69,7 @@ struct PendingInput {
     /// For a line in the Bridge's inbox: where it ends there ({@link SentInput.inboxEnd}). The ack that counts
     /// as its delivery says that the Bridge has read that far; nil when the input is no such line.
     var inboxEnd: Int?
-    /// Only a typed Prompt gives its delivery line to an Answer. Card presses also use the inbox.
+    /// Only a typed Prompt gives its delivery line to an Answer. Dialog presses also use the inbox.
     var isPrompt = false
 }
 
@@ -83,7 +83,7 @@ struct SentInput {
     let inboxText: String
     /// Where the line ends in the inbox: the file's offset right behind it.
     let inboxEnd: Int
-    /// What the user wrote in the Input box; nil for a press on a card.
+    /// What the user wrote in the Input box; nil for a press on a Dialog.
     let userText: String?
     /// The words the bar shows for the input ("メッセージ", or a button's words).
     let label: String
@@ -101,11 +101,11 @@ extension HUD {
     /// @param at - Timestamp captured before publishing the input so an immediate ack is not rejected as stale.
     /// @param byUser - False when the HUD sends on its own (an answer taken back from a `dw` that ended): the line
     ///   of a delivery that was given up then stays, since the user did nothing that answers it.
-    /// @param answerID - Keep the card id when an answer changes from the waiter to the inbox.
+    /// @param answerID - Keep the Dialog id when an answer changes from the waiter to the inbox.
     func notePending(_ label: String, route: PendingInput.Route, at: Date = Date(), byUser: Bool = true,
                      answerID: String? = nil) {
         pendingPressID &+= 1
-        let id = answerID.map(AskNotificationRule.InputID.answer) ?? .press(pendingPressID)
+        let id = answerID.map(DialogNotificationRule.InputID.answer) ?? .press(pendingPressID)
         if byUser { latestPress = id }
         pendingInput = PendingInput(id: id, label: label, route: route, at: at)
         // A line of the inbox is known by where it ends: remembered for this very send a moment ago
@@ -130,16 +130,16 @@ extension HUD {
 
     /// Say on the bar, and to VoiceOver, that an input never left the HUD: its file could not be written.
     ///
-    /// Why it exists: a press whose line could not be appended was shown as sent and its card hidden, and
+    /// Why it exists: a press whose line could not be appended was shown as sent and its Dialog hidden, and
     /// the answer was gone without a word (issue 71, point 4). Called by every control whose press goes to
     /// the session, when {@link appendLine} or the answer file says it was not written; the control stays
     /// as it was, so the user can press it again.
     ///
     /// @param label - The words on the pressed control.
-    /// @param answerID - A retry keeps the original card id until delivery succeeds.
+    /// @param answerID - A retry keeps the original Dialog id until delivery succeeds.
     func noteNotSent(_ label: String, answerID: String? = nil) {
         pendingPressID &+= 1
-        let id = answerID.map(AskNotificationRule.InputID.answer) ?? .press(pendingPressID)
+        let id = answerID.map(DialogNotificationRule.InputID.answer) ?? .press(pendingPressID)
         latestPress = id
         pendingInput = PendingInput(id: id, label: label, route: .message, at: Date(), notSent: true)
         pendingBar.removeAllAnimations()
@@ -156,7 +156,7 @@ extension HUD {
     /// @param label - The words the bar shows for the input.
     /// @param inboxText - The text of the line.
     /// @param inboxEnd - Where the line ends in the inbox ({@link appendedLineEnd}).
-    /// @param userText - What the user wrote in the Input box; nil for a press on a card.
+    /// @param userText - What the user wrote in the Input box; nil for a press on a Dialog.
     /// @param at - When it was sent: the time {@link notePending} gets for it.
     func rememberSent(_ label: String, inboxText: String, inboxEnd: Int, userText: String? = nil, at: Date) {
         sentInputs.append(SentInput(inboxText: inboxText, inboxEnd: inboxEnd, userText: userText, label: label, at: at))
@@ -213,7 +213,7 @@ extension HUD {
     /// nil otherwise.
     ///
     /// Called by {@link pendingStatus}, and by {@link HUD.refresh} ahead of the typing line and of the stopped
-    /// line: a press on a card takes no keyboard from the Mirror's Input box, so `typing` is still on when the
+    /// line: a press on a Dialog takes no keyboard from the Mirror's Input box, so `typing` is still on when the
     /// press fails, and a message sent to go on after a Stop is given up while Stop is on.
     func notSentStatus() -> (symbol: String?, tint: NSColor, text: String)? {
         if let notice = notDeliveredNotice {
@@ -228,9 +228,9 @@ extension HUD {
         return ("exclamationmark.triangle.fill", .systemOrange, text)
     }
 
-    /// The bar follows a press on a card no longer: it was taken back, and nothing went in its place.
-    func endPending(ofAnswer cardID: String) {
-        guard latestPress?.belongsToAnswer(cardID) == true else { return }
+    /// The bar follows a press on a Dialog no longer: it was taken back, and nothing went in its place.
+    func endPending(ofAnswer dialogID: String) {
+        guard latestPress?.belongsToAnswer(dialogID) == true else { return }
         pendingInput = nil
         pendingBar.removeAllAnimations()
         pendingBar.removeFromSuperlayer()
@@ -295,7 +295,7 @@ extension HUD {
             let taken: Bool
             switch pending.route {
             // The waiting process takes the answer file away when it has read it
-            case .answer: taken = !askAnswersOut.contains { pending.id.belongsToAnswer($0.cardID) }
+            case .answer: taken = !dialog.answersOut.contains { pending.id.belongsToAnswer($0.dialogID) }
             // A feed row can also report a failed delivery. Only the inbox ack proves the Bridge took this line.
             case .message:
                 taken = BridgeAckRule.matches(
@@ -317,7 +317,7 @@ extension HUD {
             case .stop: reacted = modBusy != true && !preparedStepIsActing()
             // The agent called a tool or narrated, or its turn ended after answering in the chat
             default:
-                reacted = written(toolAtPath) || written(statusPath) || written(actionStampPath) || written(narrationStampPath) || written(askPath)
+                reacted = written(toolAtPath) || written(statusPath) || written(actionStampPath) || written(narrationStampPath) || written(dialogPath)
                     || (pending.sawBusy && modBusy == false)
                     || (modBusy == nil && now.timeIntervalSince(delivered) > 3)
             }
@@ -363,10 +363,10 @@ extension HUD {
 }
 
 extension HUD {
-    /// Show only the current card's receipt or an idle turn newer than narration.
-    /// HUD.refresh calls this after reading the card and the Bridge's activity together.
+    /// Show only the current Dialog's receipt or an idle turn newer than narration.
+    /// HUD.refresh calls this after reading the Dialog and the Bridge's activity together.
     func navigationReceipt(after status: Date?, activity: Activity, shortcut: String?) -> String? {
-        guard askID.isEmpty, !exists(askPath), !exists(demonstrationPath) else { return nil }
+        guard dialog.id.isEmpty, !exists(dialogPath), !exists(demonstrationPath) else { return nil }
         // A --then command can outlive its agent turn without taking the Mac.
         if preparedStepIsActing() { return NavigationRule.preparedStep }
         let stamp = status ?? .distantPast
@@ -386,8 +386,8 @@ extension HUD {
               let raw = try? String(contentsOfFile: "\(bridgeDir)/idle-since", encoding: .utf8),
               let ms = Double(raw), ms.isFinite,
               ms > max(stamp, receipt?.date ?? .distantPast).timeIntervalSince1970 * 1000 else { return receipt?.line }
-        if let line = try? String(contentsOfFile: askWaiterPath, encoding: .utf8),
-           let waiter = AskNotificationRule.waiter(contents: line), kill(waiter.pid, 0) == 0 { return nil }
+        if let line = try? String(contentsOfFile: dialogWaiterPath, encoding: .utf8),
+           let waiter = DialogNotificationRule.waiter(contents: line), kill(waiter.pid, 0) == 0 { return nil }
         return NavigationRule.waitingIdle(shortcut)
     }
 }

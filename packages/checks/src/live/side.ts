@@ -41,7 +41,7 @@ echo "ok (a stand-in): $*"
 /** What goes on beside the question. The Bridge sees a call that runs in three of them; the user sees four things. */
 export const SIDE_STATES = {
   idle: undefined,
-  'a reading card is open': 'wait-user --read "2 ページ目を読んでください"',
+  'a Next dialog is open': 'wait-user --next',
   'a command runs': 'term check -n main 90',
   'a demonstration runs': 'press cmd+s --in Code',
 } as const
@@ -229,7 +229,7 @@ export class SideCheck {
     )
   }
 
-  /** @param withSpoken - Ask the spoken sentences too, beside a reading card. */
+  /** @param withSpoken - Ask the spoken sentences too, beside a Next dialog. */
   async run(states: readonly SideState[], withSpoken: boolean): Promise<void> {
     await this.#inSession(async () => {
       for (const state of states) await this.#askAll(state)
@@ -299,7 +299,7 @@ export class SideCheck {
     if (command !== undefined) await this.#turns(turns + 1)
   }
 
-  /** The spoken sentences beside a reading card: questions, wishes, 次へ, and words that were for somebody else. */
+  /** The spoken sentences beside a Next dialog: questions, wishes, 次へ, and words that were for somebody else. */
   async #askSpoken(): Promise<void> {
     const spoken: Spoken[] = JSON.parse(
       readFileSync(path.join(ROOT, 'fixtures/side-live/spoken.json'), 'utf8'),
@@ -307,7 +307,7 @@ export class SideCheck {
     const wrong: string[] = []
     const pressed: string[] = []
     const firsts: number[] = []
-    await this.#beside('a reading card is open', async () => {
+    await this.#beside('a Next dialog is open', async () => {
       for (const { question, ends, right } of spoken) {
         const pieces = await this.#ask(question, { isSpoken: true, card: OPEN_CARD })
         const last = pieces.at(-1)

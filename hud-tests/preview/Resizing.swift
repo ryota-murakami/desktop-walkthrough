@@ -85,7 +85,7 @@ extension PreviewCheck {
         //   fails_when=the size is lost with the preview or with the HUD, a preview of that size covers the page or opens on
         //   the rows over the linked ones alone, or the reset leaves the size;
         //   why_new=no size of a preview was kept before;
-        //   seam=a second CodePreviews reads the file as the one of the next launch does; settings.perform, as the card's
+        //   seam=a second CodePreviews reads the file as the one of the next launch does; settings.perform, as the Settings card's
         //   リセット button calls it;
         //   no_claim=a whole restart of the HUD
         report.test("W77", "the next preview opens at the size of the last drag, on its linked rows, also after a restart, and リセット of 位置とサイズ gives the computed size back") { expect in

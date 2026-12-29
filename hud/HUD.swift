@@ -26,7 +26,7 @@
 //
 // Files: this one holds the paths shared with `dw` and the mod, and the HUD class with its
 // stored views, launch, settings, stop and lifecycle. Each surface adds its methods in a file of
-// its own: Bar.swift (status bar), Mirror.swift (conversation and message box), AskPrompt.swift
+// its own: Bar.swift (status bar), Mirror.swift (conversation and message box), Dialog.swift
 // (one-click answers), SettingsCard.swift (settings UI over Settings.swift), Controls.swift
 // (shared controls and the stop shortcut). Reading.swift holds the reading feedback (what was read,
 // achievements, the cleared page), with Sound.swift and Effects.swift for what answers it.
@@ -136,27 +136,34 @@ let layoutLastKeptMark = "\(layoutLastDir)/.kept"
 /// Keep 解除 available across restarts while restoring files from either kept set.
 let layoutRestorePendingPath = "\(stateDir)/layout-restore-pending"
 /// The frame files a layout moves, in the order `layout-before/` and `layout-last/` keep them.
-let layoutFrameFiles = [positionPath, widthPath, heightPath, explainFramePath, mirrorFramePath, askPositionPath]
-/// `dw ask` / `dw wait-user` write {"id","text"[,"ok","no","icon","buttons","read","anchor","page"]} here; the answer goes to askAnswerPath ("<id> ok|no").
+let layoutFrameFiles = [positionPath, widthPath, heightPath, explainFramePath, mirrorFramePath, dialogPositionPath]
+/// `dw ask` / `dw wait-user` write {"id","text"[,"ok","no","icon","buttons","read","anchor","page"]} here; the answer goes to dialogAnswerPath ("<id> ok|no").
 /// `dw` writes it under a name of its own and renames it into place, so it is never seen half written.
-let askPath = "\(stateDir)/ask.json"
-/// Where a press holds the card it took from `ask.json` by rename, for the length of that one call:
-/// removed when the press answered it, put back when it was another card ({@link AskHandover}).
-let askHeldPath = "\(stateDir)/.ask-pressed.json"
-/// The answer to one card, `"<id> ok|no"`, written by the HUD while a `dw` waits for that card. `dw` takes
-/// it by rename. The HUD also claims it by rename once the waiter leaves (`HUD.followAskAnswer`).
+let dialogPath = "\(stateDir)/ask.json"
+/// Where a press holds the Dialog it took from `ask.json` by rename, for the length of that one call:
+/// removed when the press answered it, put back when it was another Dialog ({@link DialogHandover}).
+let dialogHeldPath = "\(stateDir)/.ask-pressed.json"
+/// The answer to one Dialog, `"<id> ok|no"`, written by the HUD while a `dw` waits for that Dialog. `dw` takes
+/// it by rename. The HUD also claims it by rename once the waiter leaves (`HUD.followDialogAnswer`).
 ///
-/// @param cardID - The id of the card answered, as `ask.json` holds it.
+/// @param dialogID - The id of the Dialog answered, as `ask.json` holds it.
 /// @returns `ask-answer.<id>` in the state folder.
-func askAnswerPath(for cardID: String) -> String { "\(stateDir)/ask-answer.\(cardID)" }
+func dialogAnswerPath(for dialogID: String) -> String { "\(stateDir)/ask-answer.\(dialogID)" }
+/// The walkthrough in which the user's 出す to `dw ask --banner` counts, as {@link walkthroughPath} names it. A start and an
+/// end of a walkthrough take it away (issue 354).
+let bannerGrantPath = "\(stateDir)/banner-granted"
+/// The name of the walkthrough that runs: each `dw go` writes a new one, and an end takes the file away.
+let walkthroughPath = "\(bridgeDir)/watch.gen"
+/// What `dw` last told the agent of the two switches, in its second line (`keepToldSurfaces`).
+let surfacesToldPath = "\(stateDir)/surfaces-told"
 /// Where the user dragged the prompt ("x,y" in screen points); absent = it follows the status bar.
-let askPositionPath = "\(stateDir)/ask-position"
-/// `<pid> <card id>` of the `dw` process waiting for the answer to that card (absent, dead, or another card's =
-/// nobody waits for the card on screen). The `dw` that wrote it last is the one there; it removes its own line only.
-let askWaiterPath = "\(stateDir)/ask-waiter"
+let dialogPositionPath = "\(stateDir)/ask-position"
+/// `<pid> <Dialog id>` of the `dw` process waiting for the answer to that Dialog (absent, dead, or another Dialog's =
+/// nobody waits for the Dialog on screen). The `dw` that wrote it last is the one there; it removes its own line only.
+let dialogWaiterPath = "\(stateDir)/ask-waiter"
 let feedPath = "\(bridgeDir)/feed.jsonl"
 let statePath = "\(bridgeDir)/state.json"
-/// One Prompt per line, `{"at": ms, "text": "…"}`; a line from the Prompt card (an answer nobody waited for, a feedback
+/// One Prompt per line, `{"at": ms, "text": "…"}`; a line from the Dialog (an answer nobody waited for, a feedback
 /// button) adds `"card": true`, which the Bridge drops while Stop is set: a press may be a stray click on a
 /// question asked before the Stop, and only a typed Prompt lifts Stop.
 let inboxPath = "\(bridgeDir)/inbox.jsonl"
@@ -171,7 +178,7 @@ let stopLockPath = "\(bridgeDir)/stop.lock"
 let toolClassPath = "\(bridgeDir)/tool-class"
 /// Present while one or more tool calls of the owning session are executing (`{ count, class, startedAt }`).
 let toolRunningPath = "\(bridgeDir)/tool-running"
-/// The accepted Prompt card and the HUD's confirmation that the demonstration is visible.
+/// The accepted Dialog and the HUD's confirmation that the demonstration is visible.
 let demonstrationPath = "\(bridgeDir)/demonstration"
 let demonstrationShownPath = "\(bridgeDir)/demonstration-shown"
 /// Touched by `dw` whenever it acts on the screen (keys, clicks, windows, terminal commands)…
@@ -267,7 +274,7 @@ let recordDirPath = "\(stateDir)/record_dir"
 /// Why it exists: `dw timing` measures to the moment the user sees a thing, and `dw` only learns of that moment a
 /// poll later. The HUD writes it when it happens. The folder is `dw start`'s: with none (no walkthrough keeps a
 /// log) nothing is written, and the HUD never makes it. Called where the bar is first drawn, a page says it
-/// rendered, a Note's frame is reported, a card's button is pressed and a message leaves the Mirror.
+/// rendered, a Note's frame is reported, a Dialog's button is pressed and a message leaves the Mirror.
 ///
 /// @param event - What happened.
 /// @param detail - What the HUD says about it, out of its closed list: a title, a question or a message cannot be given.
@@ -359,7 +366,7 @@ func appendLine(_ path: String, _ object: [String: Any]) -> Bool {
 /// @returns The file's offset right behind the line; nil when the line could not be written.
 func appendedLineEnd(_ path: String, _ object: [String: Any]) -> Int? {
     try? FileManager.default.createDirectory(atPath: bridgeDir, withIntermediateDirectories: true)
-    // Keep the Mirror's send time. Presses on a Prompt card reach the inbox here too.
+    // Keep the Mirror's send time. Presses on a Dialog reach the inbox here too.
     var record = object
     if path == inboxPath && record["at"] == nil { record["at"] = Int(Date().timeIntervalSince1970 * 1000) }
     guard let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]),
@@ -455,13 +462,15 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let settingsCard = SettingsCard()
     /// Optional menu bar extra (`NSStatusItem`), enabled via the `bar.menuBarItem` toggle.
     let menuBarItem = MenuBarItemController()
-    /// Delivers a system notification when a prompt card is out of sight or unanswered for a while.
-    let askNotifier = AskNotifier()
+    /// The short question or 次へ that is open, its panel and its state (`dw ask`, `dw wait-user`).
+    let dialog = Dialog()
+    /// The user's yes to the banner for one walkthrough, and what the agent was told of the switch (BannerGrant.swift).
+    var bannerGrant = BannerGrant()
     /// Watches the About window's end ({@link HUD.showAbout}).
     var aboutClosing: NSObjectProtocol? { didSet { oldValue.map(NotificationCenter.default.removeObserver) } }
     /// Seam for notification delivery (tests may override this without touching Notification Center).
-    lazy var deliverAskNotification: (AskNotificationPayload) -> Void = { [unowned self] payload in
-        self.askNotifier.deliver(payload)
+    lazy var deliverDialogNotification: (DialogNotificationPayload) -> Void = { [unowned self] payload in
+        self.dialog.notifier.deliver(payload)
     }
 
     // Status bar
@@ -479,11 +488,13 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var isAskingForMicrophone = false
     lazy var mirrorButton = IconButton(symbol: "bubble.left.and.text.bubble.right", label: "ミラーを表示／隠す", target: self, action: #selector(toggleMirror))
     lazy var settingsButton = IconButton(symbol: "slider.horizontal.3", label: "設定", target: self, action: #selector(toggleSettings))
-    /// Shown only while a question is open: shows or hides the prompt card (see {@link HUD.showAsk}).
-    lazy var askButton = IconButton(symbol: "hand.raised", label: "確認の枠を表示／隠す", target: self, action: #selector(showAsk))
-    /// Width of {@link HUD.askButton} and its gap to the next button: both zero while no question is open.
-    var askButtonWidth: NSLayoutConstraint?
-    var askButtonGap: NSLayoutConstraint?
+    /// Shown only while a question is open: shows or hides the Dialog (see {@link HUD.showDialog}).
+    lazy var dialogButton = IconButton(symbol: "hand.raised", label: "確認の枠を表示／隠す", target: self, action: #selector(showDialog))
+    /// Width of {@link HUD.dialogButton} and its gap to the next button: both zero while no question is open.
+    var dialogButtonWidth: NSLayoutConstraint?
+    var dialogButtonGap: NSLayoutConstraint?
+    /// Width of {@link HUD.explainerButton}: zero while the Explainer is switched off.
+    var explainButtonWidth: NSLayoutConstraint?
     lazy var stopButton = StopButton(target: self, action: #selector(toggleStop))
     /// Shown in the stop button's place while the walkthrough is not acting (see {@link Activity}).
     let stateBadge = StateBadge()
@@ -614,10 +625,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var lastPerformingAt: Date?
     /// The input the user gave last, until the agent has reacted to it (see Pending.swift).
     var pendingInput: PendingInput?
-    /// Distinguish presses even when their labels match. Card answers use the card id instead.
+    /// Distinguish presses even when their labels match. Dialog answers use the Dialog id instead.
     var pendingPressID: UInt64 = 0
     /// Preserve ownership of a retry after the six-second failure notice disappears.
-    var latestPress: AskNotificationRule.InputID?
+    var latestPress: DialogNotificationRule.InputID?
     /// The inputs whose lines this HUD wrote into the Bridge's inbox, oldest first, twenty at most. When the Bridge
     /// gives a delivery up, its record names where the line ends, and this says which input that was
     /// ({@link HUD.noteFailedDeliveries}). Filled by {@link HUD.rememberSent}.
@@ -664,8 +675,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// False until the first sentence has been shown. That line fades and does not flash.
     var shownOnce = false
     var lastMode = ""
-    /// The open card's line, with that card's id. `updateAsk` keeps it. `refresh` reads it and does not read `ask.json` again.
-    var askBarLine: (id: String, line: String, announced: Bool)?
     var positioned = false
     /// True while the bar is shown in Default Layout because its saved frame is off every screen
     /// (`placeStatusBar`) and nothing has saved it since: its files still hold that frame.
@@ -686,12 +695,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When the status line began to say what Default Layout did (applied at this first launch, or turned
     /// off), on the HUD's clock, the time `status.txt` was last written then, and which of the two: a
     /// narration written after it takes the line back sooner ({@link HUD.layoutNoticeLine}).
-    var layoutNotice: (since: TimeInterval, statusStamp: Date?, askStamp: Date?, kind: LayoutNotice)?
+    var layoutNotice: (since: TimeInterval, statusStamp: Date?, dialogStamp: Date?, kind: LayoutNotice)?
     /// A failed restore leaves the bar outside Default Layout. Keep 解除 available independently
     /// of the layout checkmark until a restore or a fresh application succeeds.
     private var layoutRestorePending: Bool { exists(layoutRestorePendingPath) }
     /// Active surface-move animation count: > 0 while a chosen layout moves the surfaces so the prompt
-    /// card's own placing waits and `windowDidMove` does not mistake a step of the move for a drag.
+    /// Dialog's own placing waits and `windowDidMove` does not mistake a step of the move for a drag.
     private var movingSurfacesCount = 0
     var isMovingSurfaces: Bool { movingSurfacesCount > 0 }
     /// True when the screens changed while the surfaces moved: {@link HUD.screenParametersChanged} runs
@@ -739,7 +748,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var wholeHover: Date?
     var wholePinned = false
     var wholePlacement: (bar: NSRect, anchor: NSRect, bounds: NSRect)?
-    let askAnswerLine = NSButton()
     /// The app the user came from when the Input box took the keyboard: it gets the keyboard back.
     var mirrorPreviousApp: NSRunningApplication?
     /// Keys of long tool entries the user expanded (like an open <details>), kept while the HUD runs.
@@ -761,30 +769,6 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     // UI term label (show UI term on hover): the name of the part under the pointer, see UITermLabel.swift
     let uiTermLabel = UITermLabel()
 
-    // Approval prompt (dw ask)
-    let askPanel = AskPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    let askLabel = NSTextField(wrappingLabelWithString: "")
-    /// Writes a reading card's sentence out while the setting is on (issue 324).
-    lazy var askWriter = LabelWriter(askLabel)
-    /// Symbol before the question (a question mark, a raised hand); hidden when `dw` gave another icon.
-    let askIcon = NSImageView()
-    /// The question as the session is told about it: its icon as text, then the words.
-    var askQuestion = ""
-    let askOK = CapsuleButton(style: .primary)
-    let askNo = CapsuleButton(style: .secondary)
-    /// Feedback buttons of the current question (`--button`): a press sends its label to the agent and leaves the question open.
-    let askExtras = NSStackView()
-    var askExtraLabels: [String] = []
-    /// Tags of the feedback buttons pressed less than 4 s ago: they stay disabled until their own timer
-    /// re-enables them, whatever the card's parking does meanwhile.
-    var askFeedbackCooling = Set<Int>()
-    /// The place of what the open card explains (`dw ask --anchor`), nil when it names none.
-    var askAnchor: NSRect?
-    /// True while the open reading card is for the Explainer's page (`"page": true` in ask.json).
-    var askIsForPage = false
-    /// The card whose page the HUD has brought in front, or found there: once a card ({@link HUD.bringPageForCard}). The
-    /// page is lit from then on.
-    var askPageCameFor = ""
     /// When the Explainer was last seen on another Space than the user's, on the acting UI's clock.
     var pageAwayAt = -TimeInterval.infinity
     /// Seconds since the user last pressed a key, clicked, dragged or scrolled, in any app; 0 while a button is held. The
@@ -797,58 +781,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let enterNext = EnterNext()
     /// The user presses the keys of a new shortcut in the settings card ({@link ShortcutRecorder}): they are the recorder's.
     var isRecordingShortcut = false
-    /// The dark layer around what a card or a Note explains.
+    /// The dark layer around what a Dialog or a Note explains.
     let dimming = Dimming()
     /// Words beside what they are about, and the Guide pointer (issue 319).
     let annotations = AnnotationStage()
     /// What the user asks beside the work, and the field they ask it in (issue 320).
     let side = SideQuestions()
-    /// The card's background: dragging moves the prompt; clicking a parked strip opens it in full.
-    let askGrip = AskGrip()
-    let askGripMark = NSTextField(labelWithString: "⠿")
-    /// Size the card needs for the current question (see `layoutAsk`).
-    var askSize = NSSize(width: 420, height: 58)
-    var askID = ""
-    /// The icon `dw` gave the open question: "🙋" for a hand-over (read this, do this), "❓" for an approval.
-    var askIconText = "❓"
-    /// True while the open question is a reading card (`dw wait-user --read`, `"read": true` in ask.json),
-    /// whose second answer is a pause. Read by {@link HUD.answerAsk} for the message of a late answer.
-    var askIsReadingCard = false
-    var askStamp: Date?
-    /// Origin the HUD last gave the prompt: a different origin later means the user dragged it.
-    var askPlacedOrigin: NSPoint?
-    /// Last saved `ask-position` that resolved to an unparked card on screen: if a taller question arrives
-    /// for that same saved origin and pushes its top edge above the screen, it grows downward under the
-    /// usable top instead of suddenly parking at the top edge.
-    var askUnparkedOrigin: NSPoint?
-    /// True while the saved prompt position is parked partly off-screen at an edge.
-    var askParked = false
-    /// True while a prompt parked off-screen is shown in full because the pointer is on it.
-    var askRevealed = false
-    /// True while a parked prompt was explicitly opened (strip click or bar hand button) and stays open.
-    var askPinnedOpen = false
-    /// False from the moment the user drags the prompt until the pointer has left it once.
-    var askRevealArmed = true
-    /// True while the card is behind the explainer because the user clicked the explainer (see {@link HUD.tuckAsk}).
-    var askTucked = false
-    /// True while the card is on a desktop the user called it to with the hand button, away from the
-    /// page it asks about (see {@link HUD.showAsk}).
-    var askSummoned = false
-    /// True while the user has put the card away with the hand button: it stays off every desktop
-    /// until the button is pressed again or another question arrives (see {@link HUD.showAsk}).
-    var askPutAway = false
-    /// When the current question arrived (for unanswered notification timing).
-    var askArrivedAt: Date?
-    /// When a card that `dw` had replaced was last pressed (nil = the last press was on the open card):
-    /// presses within one double-click interval of it are passed over ({@link AskNotificationRule.ignoresPress}).
-    var askReplacedCardPressedAt: Date?
-    /// A new card may be answered while an earlier answer still waits for a writable inbox.
-    lazy var askAnswersOut: [AskAnswerOut] = AskAnswerOut.recovered()
-    /// When the current question was first observed continuously out of sight (nil while in sight).
-    var askOutOfSightSince: Date?
-    /// Id of the question for which a system notification was already delivered (at most one per question).
-    var askNotifiedID: String?
-
     /// Control-Option-Command-S stops the agent: while the agent moves the pointer, aiming at a
     /// button is hard; a key works wherever the pointer is. Moved off `⌃⌥⌘.` (HIG Increase screen contrast).
     let stopHotKey = HotKey(id: 1, keyCode: Shortcut.stop.keyCode, modifiers: Shortcut.stop.modifiers)
@@ -905,27 +843,29 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // While the copies are owed (they failed), the launch writes no frame: the next try copies the earlier ones
         framesOwed = needsFirstLaunch && !framesKept
         buildStatusBar()
+        updateExplainButton()
         // Every surface is placed and clamped inside the usable frame: in Default Layout, under the bar
         explainer.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         explainer.barFrame = { [unowned self] in self.panel.frame }
         explainer.barInLayout = { [unowned self] in self.isInDefaultLayout }
-        // On a warm resume, start loading the visible page while the Mirror and Prompt card are built.
+        // On a warm resume, start loading the visible page while the Mirror and Dialog are built.
         // The saved frame needs the bar above. The first refresh below still decides visibility.
         let loadBeforeMirror = !needsFirstLaunch && settings.isOn("explain.visible") && exists(explainIndexPath)
         if loadBeforeMirror { explainer.attach() }
         buildMirror()
         restoreMirrorDraft()
-        buildAskPanel()
+        buildDialog()
         notePanel.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         notePanel.barFrame = { [unowned self] in self.panel.frame }
+        notePanel.writtenWords = { [unowned self] in self.annotationWords() }
         notePanel.barInLayout = { [unowned self] in self.isInDefaultLayout }
         codePreviews.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         keyDisplay.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         uiTermLabel.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         uiTermLabel.apply(isOn: settings.isOn(UITermRule.setting))
         if !loadBeforeMirror { explainer.attach() }
-        // A click in the explainer puts it over the prompt card too
-        explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
+        // A click in the explainer puts it over the Dialog too
+        explainer.panel.onMouseDown = { [weak self] in self?.tuckDialog() }
         notePanel.attach()
         for (key, code) in zip(enterNext.keys, [kVK_Return, kVK_ANSI_KeypadEnter]) { key.onPress = { [weak self] in self?.enterPressed(code) } }
         dimming.clock = { [unowned self] in self.actingClock() }
@@ -943,7 +883,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.explainer.resetFrame()
             self?.codePreviews.forgetReaderSize()
         }
-        settings.actions["ask.reset"] = { [weak self] in self?.resetAskPosition() }
+        settings.actions["ask.reset"] = { [weak self] in self?.resetDialogPosition() }
         settings.actions["mirror.reset"] = { [weak self] in self?.resetMirrorFrame() }
         settings.actions["bar.reset"] = { [weak self] in self?.resetBarFrame() }
         settings.actions["hud.about"] = { [weak self] in self?.showAbout() }
@@ -978,17 +918,17 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             guard let self else { return }
             self.answers.receive(message, hud: self)
         }
-        askNotifier.onAnswer = { [weak self] id, answer in
+        dialog.notifier.onAnswer = { [weak self] id, answer in
             if id.hasPrefix("answer:") { self?.showNotifiedAnswer(id); return }
-            guard let self, self.askID == id else { return }
-            self.answerAsk(answer)
+            guard let self, self.dialog.id == id else { return }
+            self.answerDialog(answer)
         }
-        askNotifier.onReveal = { [weak self] id in
-            // The press brings the HUD to the front, and the card takes no keys
+        dialog.notifier.onReveal = { [weak self] id in
+            // The press brings the HUD to the front, and the Dialog takes no keys
             defer { self?.giveFocusBackAfterNotification() }
             if id.hasPrefix("answer:") { self?.showNotifiedAnswer(id); return }
-            guard let self, self.askID == id else { return }
-            self.revealAskOnActiveSpace()
+            guard let self, self.dialog.id == id else { return }
+            self.revealDialogOnActiveSpace()
         }
         // While the user records new keys the current ones must reach the recorder, not act
         NotificationCenter.default.addObserver(forName: ShortcutRecorder.recordingChanged, object: nil, queue: .main) { [weak self] note in
@@ -1074,6 +1014,17 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     func applySetting(_ id: String) {
         switch id {
         case "explain.visible": explainer.updateVisibility()
+        // At once, not at the next tick: what the user switched off is gone when the switch has moved (issue 354)
+        case "explain.on":
+            explainer.switched()
+            updateExplainButton()
+            codePreviews.surfaceSwitched()
+            updateDimming()
+        case "note.on":
+            if !bannerGrant.isMoving { bannerSwitchedByUser() }
+            notePanel.switched()
+            codePreviews.surfaceSwitched()
+            updateDimming()
         case "explain.floating": explainer.applyLevel()
         case "border.performing", "border.width", "border.glowStrength": updateScreenBorder()
         case "bar.flashStrength":
@@ -1100,7 +1051,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "bar.opacity": applyBarColor()
         case "bar.menuBarItem": menuBarItem.syncVisibility()
         case "bar.liquidGlass": applyBarMaterial()
-        case "ask.notify": if !settings.isOn(id), !askID.isEmpty { askNotifier.cancel(askID: askID) }
+        case "ask.notify": if !settings.isOn(id), !dialog.id.isEmpty { dialog.notifier.cancel(dialogID: dialog.id) }
         case "stop.hotkey":
             stopHotKey.setEnabled(settings.isOn(id))
             // A shortcut change leaves the sentence and activity intact, so refresh both hints here.
@@ -1123,7 +1074,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         applyBarMaterial()
         applyBarColor()
         applyMirrorOpacity()
-        applyAskLook()
+        applyDialogLook()
         settingsCard.applyLook()
         updateScreenBorder()
     }
@@ -1367,7 +1318,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         inputBox.flushDraft()
         pointerMoveWatcher.stop()
         menuBarItem.remove()
-        askNotifier.withdrawAll()
+        dialog.notifier.withdrawAll()
         for path in [typingPath, mirrorSuspendPath, quitRequestPath, pidPath, alivePath, hiddenPath, placeRequestPath] {
             try? FileManager.default.removeItem(atPath: path)
         }
@@ -1449,35 +1400,36 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
     func refresh() {
         // First: an answer whose dw is gone goes out as a late answer, and its line is on the bar below
-        followAskAnswer()
+        followDialogAnswer()
         healStuckModifiers()
         // While the surfaces move a place request waits for a tick after the move: the move's last step would
         // overwrite the frames it asks for
         if !isMovingSurfaces { applyPlaceRequest() }
         syncModState()
-        // The Prompt card follows the current Note or Explainer. Read its buttons and its line
+        followBannerGrant()
+        // The Dialog follows the current Note or Explainer. Read its buttons and its line
         // together before choosing the sentence for this refresh of the Status bar.
         explainer.refresh()
         updateExplaining()
         notePanel.refresh()
         codePreviews.refresh()
         answers.refresh(self)
-        let announcedQuestion = updateAsk()
-        // After the Prompt card: its hand on the bar takes room from the words of these buttons
+        let announcedQuestion = updateDialog()
+        // After the Dialog: the Dialog button takes room from the words of these buttons
         updateAnswerButtons()
-        bringPageForCard()
+        bringPageForDialog()
         let status = readStatus()
         let raw = status.flatMap { String(data: $0.data, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let flowText = (try? String(contentsOfFile: flowPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         let m = mode
         let notDelivered = notSentStatus().map { (symbol: $0.symbol ?? "exclamationmark.triangle.fill", sentence: $0.text) }
         var pending = pendingStatus().map { (symbol: $0.symbol, sentence: $0.text) }
-        let cardLine = openCardLine()
-        // Keep the receipt for a card press. An Answer can replace a typed Prompt's receipt.
+        let dialogLine = openDialogLine()
+        // Keep the receipt for a Dialog press. An Answer can replace a typed Prompt's receipt.
         if pending == nil || pendingInput?.isPrompt == true {
             // A newer question takes the line while the unread Answer stays on its button.
-            let cardStamp = cardLine == nil ? nil : askStamp
-            let written = max(status?.mtime ?? .distantPast, cardStamp ?? .distantPast)
+            let dialogStamp = dialogLine == nil ? nil : dialog.stamp
+            let written = max(status?.mtime ?? .distantPast, dialogStamp ?? .distantPast)
             let sent = pending == nil ? nil : pendingInput?.at
             if let line = answers.sentence(after: written, pendingPrompt: sent) {
                 pending = ("text.bubble.fill", line)
@@ -1494,7 +1446,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let resending = stopPending
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
-            layoutNotice: noticeLine, layoutSymbol: layoutNotice?.kind.symbol, noteNotice: voiceNoticeLine() ?? noteNoticeLine(), cardLine: cardLine,
+            layoutNotice: noticeLine, layoutSymbol: layoutNotice?.kind.symbol, noteNotice: voiceNoticeLine() ?? noteNoticeLine(), dialogLine: dialogLine,
             statusText: raw, statusWritten: status?.mtime, now: Date(),
             flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText(),
             receipt: receipt, stopPending: resending)
@@ -1535,9 +1487,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
         updateWholeLine()
         settingsButton.isActive = settingsCard.isOpen
-        // The card can arrive while typing, several ticks before its line shows. Only the
-        // current card's spoken question is redundant. Keep independent handoff announcements.
-        let repeatedQuestion = askBarLine?.announced == true && m == "running" && choice.sentence == cardLine
+        // The Dialog can arrive while typing, several ticks before its line shows. Only the
+        // current Dialog's spoken question is redundant. Keep independent handoff announcements.
+        let repeatedQuestion = dialog.barLine?.announced == true && m == "running" && choice.sentence == dialogLine
         // A Draft can lose the keyboard without leaving typing mode. Only speak a visible typing line.
         let visibleHold = m == "typing" && choice.symbol == "keyboard" ? draftHold : nil
         let typingChanged = BarAnnounceRule.typingChanged(from: lastTypingHold, to: visibleHold)
@@ -1556,11 +1508,11 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // the surfaces move: the bar's frame is then a step of the move, and the move writes the file at its end
         if !isMovingSurfaces { writeLayoutFile() }
         // Reordering the bar can block the main thread while the Mirror paints a sent Prompt.
-        // Keep a visible bar in place during typing and delivery unless a card can cover it.
+        // Keep a visible bar in place during typing and delivery unless a Dialog can cover it.
         let sendingPrompt = pendingInput?.isPrompt == true && pendingInput?.done == nil
-        let cardCoversBar = askPanel.isVisible && panel.frame.intersects(askPanel.frame)
+        let dialogCoversBar = dialog.panel.isVisible && panel.frame.intersects(dialog.panel.frame)
         if (!sendingPrompt && draftHold != .typing) || !panel.isVisible || !barReportedVisible()
-            || cardCoversBar || settingsCard.isOpen {
+            || dialogCoversBar || settingsCard.isOpen {
             panel.orderFrontRegardless()
         }
         // Out of sight while the user has hidden the HUD
@@ -1578,7 +1530,7 @@ extension HUD {
     /// Why it exists: in Default Layout the bar lies directly under the menu bar, where every surface
     /// placed in the visible frame had its top edge; a Code preview's header (path, copy, pin, close)
     /// ended under the bar. Every placing and clamping of a surface goes through here (the Code
-    /// preview, the Note, the Prompt card, the settings card, the resizes and the default frames of
+    /// preview, the Note, the Dialog, the settings card, the resizes and the default frames of
     /// the Explainer and the Mirror, the key display), and this is the one place under hud/ that
     /// reads a screen's visible frame: scripts/check fails on any other.
     ///
@@ -1678,7 +1630,7 @@ extension HUD {
     /// Why it exists: the owner keeps the bar directly under the menu bar, across the whole screen and
     /// about as high as the menu bar, and asked for that place as a named layout in a `Layout` menu
     /// (issue 14). The bar takes {@link LayoutRule.defaultBarFrame}; the Explainer (240 pt at least),
-    /// the Mirror (220) and a Prompt card the user placed (its own height) are moved out from under
+    /// the Mirror (220) and a Dialog the user placed (its own height) are moved out from under
     /// its strip ({@link LayoutRule.cleared}); surfaces that already have saved frames update them,
     /// while surfaces at their default frames keep following their defaults. The settings card closes
     /// first: it hangs on the bar and would jump under the pointer. Called when `Default Layout` is
@@ -1802,14 +1754,14 @@ extension HUD {
         else { proposed = defaultMirrorFrame(on: screen, restoringBar: plan.bar) }
         let conversation = mirrorFrameHoldingLeastHeight(proposed, in: visible)
         var moves: [(window: NSWindow, frame: NSRect)] = [(panel, plan.bar), (explainer.panel, page), (mirror, conversation)]
-        askUnparkedOrigin = nil
-        if case let .kept(_, origin) = plan.promptCard { askPlacedOrigin = origin }
-        else { askPlacedOrigin = nil }
-        if askPanel.isVisible {
-            let card = askFrame(restoring: (plan.bar, page, askPlacedOrigin))
-            moves.append((askPanel, card))
+        dialog.unparkedOrigin = nil
+        if case let .kept(_, origin) = plan.dialog { dialog.placedOrigin = origin }
+        else { dialog.placedOrigin = nil }
+        if dialog.panel.isVisible {
+            let target = dialogFrame(restoring: (plan.bar, page, dialog.placedOrigin))
+            moves.append((dialog.panel, target))
             // This move belongs to the HUD. The next placement check must not save it as a drag.
-            askPlacedOrigin = card.origin
+            dialog.placedOrigin = target.origin
         }
         moveSurfaces(moves, animated: true) { [weak self] in
             guard let self else { return }
@@ -1845,7 +1797,7 @@ extension HUD {
             (barLayoutPath, nil, nil),
             (explainFramePath, plan.explainer.set.map { sets[$0] }, nil),
             (mirrorFramePath, plan.mirror.set.map { sets[$0] }, nil),
-            (askPositionPath, plan.promptCard.set.map { sets[$0] }, nil)
+            (dialogPositionPath, plan.dialog.set.map { sets[$0] }, nil)
         ]
         return files.compactMap { restoreFrameFile($0.0, from: $0.1, fallback: $0.2) }
     }
@@ -1880,9 +1832,9 @@ extension HUD {
         }
     }
 
-    /// Move the Explainer, the Mirror and a Prompt card the user placed out from under a bar's strip
+    /// Move the Explainer, the Mirror and a Dialog the user placed out from under a bar's strip
     /// ({@link LayoutRule.cleared}: the Explainer keeps 240 pt at least, the Mirror the least height of
-    /// its zoom, the card its own height), and update saved frame files for surfaces that already have
+    /// its zoom, the Dialog its own height), and update saved frame files for surfaces that already have
     /// one (leaving default-frame surfaces without a file so they continue to follow display/Dock
     /// changes). A surface the strip does not touch is neither moved nor saved again; an open Note is
     /// placed again once they have moved ({@link NotePanel.placeAgain}).
@@ -1903,25 +1855,25 @@ extension HUD {
         let mirrorTarget = LayoutRule.cleared(mirror.frame, of: bar, minHeight: Double(mirrorLeastHeight), inLayout: true)
         let mirrorMoves = mirrorTarget != mirror.frame
         if mirrorMoves { moves.append((mirror, mirrorTarget)) }
-        // A Prompt card the user placed keeps its place unless the strip covers it; one that follows
+        // A Dialog the user placed keeps its place unless the strip covers it; one that follows
         // the bar follows it there by itself
         var writesOK = true
-        let cardSize = NSSize(width: ceil(askSize.width), height: ceil(askSize.height))
+        let dialogSize = NSSize(width: ceil(dialog.size.width), height: ceil(dialog.size.height))
         if let placed = savedAskOrigin() {
-            let card = NSRect(origin: placed, size: cardSize)
-            let target = LayoutRule.cleared(card, of: bar, minHeight: Double(cardSize.height), inLayout: true)
-            if target != card {
+            let place = NSRect(origin: placed, size: dialogSize)
+            let target = LayoutRule.cleared(place, of: bar, minHeight: Double(dialogSize.height), inLayout: true)
+            if target != place {
                 if persist {
                     do {
-                        try "\(target.minX),\(target.minY)".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
+                        try "\(target.minX),\(target.minY)".write(toFile: dialogPositionPath, atomically: true, encoding: .utf8)
                     } catch {
                         writesOK = false
                     }
                 }
                 // Its new place is the HUD's, not a drag by the user
-                askPlacedOrigin = target.origin
-                if persist { askUnparkedOrigin = target.origin }
-                if askPanel.isVisible { moves.append((askPanel, target)) }
+                dialog.placedOrigin = target.origin
+                if persist { dialog.unparkedOrigin = target.origin }
+                if dialog.panel.isVisible { moves.append((dialog.panel, target)) }
             }
         }
         moveSurfaces(moves, animated: animated) { [weak self] in
@@ -1981,9 +1933,9 @@ extension HUD {
         })
     }
 
-    /// Where the user dragged the Prompt card (`ask-position`), nil while it follows the bar.
+    /// Where the user dragged the Dialog (`ask-position`), nil while it follows the bar.
     func savedAskOrigin() -> NSPoint? {
-        guard let saved = try? String(contentsOfFile: askPositionPath, encoding: .utf8) else { return nil }
+        guard let saved = try? String(contentsOfFile: dialogPositionPath, encoding: .utf8) else { return nil }
         let parts = saved.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         return parts.count == 2 ? NSPoint(x: parts[0], y: parts[1]) : nil
     }
@@ -2067,7 +2019,7 @@ extension HUD {
     ///
     /// @param kind - Applied at the first launch, or turned off.
     func showLayoutNotice(_ kind: LayoutNotice) {
-        layoutNotice = (actingClock(), mtime(statusPath), mtime(askPath), kind)
+        layoutNotice = (actingClock(), mtime(statusPath), mtime(dialogPath), kind)
     }
 
     /// The status line's text while it says what Default Layout did.
@@ -2079,8 +2031,8 @@ extension HUD {
     func layoutNoticeLine() -> String? {
         guard let notice = layoutNotice else { return nil }
         // A narration replaces it sooner; the time is up otherwise
-        // A narration, or a card that opens, replaces the notice. The card's time is the file's, not the HUD clock.
-        guard mtime(statusPath) == notice.statusStamp, mtime(askPath) == notice.askStamp,
+        // A narration, or a Dialog that opens, replaces the notice. The Dialog's time is the file's, not the HUD clock.
+        guard mtime(statusPath) == notice.statusStamp, mtime(dialogPath) == notice.dialogStamp,
               actingClock() - notice.since < LayoutRule.noticeSeconds else {
             layoutNotice = nil
             return nil

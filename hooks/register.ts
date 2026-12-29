@@ -66,7 +66,7 @@ import {
  * - `bridge/rules.json`    mod → dw   the last hand-over of the rules: `{ session, state, at, why, files, missing, row, root }`
  *                                    (rulesRecord.ts keeps it for `dw rules` and `dw start`)
  * - `bridge/inbox.jsonl`   HUD → mod  `{"at": ms, "text": "..."}` lines typed in the HUD's message box, and `{"at": ms, "text": "...", "card": true}`
- *                                    for a press on the Prompt card (dropped while `bridge/stop` is on: a press never lifts Stop)
+ *                                    for a press on the Dialog (dropped while `bridge/stop` is on: a press never lifts Stop)
  * - `bridge/control.jsonl` HUD → mod  `{"at": ms, "cmd": "stop", "turnId"?: "..."}` | `{"cmd": "resume"}` lines from the stop button or shortcut
  * - `bridge/stop`          both       "on" / "off": the one source of truth for stop
  * - `bridge/stop-at`       HUD → mod  ms since 1970 of the last Stop, including one whose control line failed
@@ -74,7 +74,7 @@ import {
  * - `bridge/tool-class`    mod → HUD  what the newest tool call of the running turn is: "skill", "waiting" or "other"
  * - `bridge/tool-running`  mod → HUD  present while one or more tool calls run: `{ count, class, startedAt }`
  * - `bridge/tool-at`       mod → HUD  rewritten at every tool call: the agent reacted (ends the HUD's delivery progress)
- * - `bridge/ask-started`   dw → mod   session id, pid, card id and --until-answered flag at wait entry
+ * - `bridge/ask-started`   dw → mod   session id, pid, Dialog id and --until-answered flag at wait entry
  * - `bridge/after-question` dw → mod  the bar's line for a question in the chat, and the one to put in its place after the
  *                                    answer (issue 261)
  * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session.
@@ -87,17 +87,17 @@ import {
  *                                    with the inbox in the owner generation `owner`. A Bridge that is loaded again
  *                                    goes on from there. One file per session, so that a session that lost the
  *                                    walkthrough cannot write over the next owner's cursor; `dw start` removes them
- * - `bridge/inbox-failed.json`  mod → HUD  `{ failed: [{ at, text, card, startOffset, offset }] }`: the HUD messages
+ * - `bridge/inbox-failed.json`  mod → HUD  `{ failed: [{ at, text, Dialog, startOffset, offset }] }`: the HUD messages
  *                                    this Bridge did not hand over in the walkthrough it owns (given up after five
- *                                    tries, or a card's press dropped while Stop was on), twenty at most, each with
+ *                                    tries, or a Dialog's press dropped while Stop was on), twenty at most, each with
  *                                    where its line stands in the inbox. A file of its own, and a list: neither the
  *                                    next message's ack nor the next failure writes over one the HUD has not read.
  *                                    Removed when the session takes a new walkthrough
  * - `bridge/mirror-transcript.json`, `bridge/mirror-live.json`  mod → HUD  the Mirror's documents (see mirror.ts)
- * - `bridge/side-questions.jsonl`  HUD → mod  Side questions (side.ts): `{ kind: 'ask', at, id, question, screen, isSpoken?, card? }`, then
+ * - `bridge/side-questions.jsonl`  HUD → mod  Side questions (side.ts): `{ kind: 'ask', at, id, question, screen, isSpoken?, Dialog? }`, then
  *                                    `{ kind: 'cancel' | 'commit', at, id }`: taken back, or a spoken one is let go (issues 320, 323)
  * - `bridge/side-answer.json`  mod → HUD  how far the answer to the current one is: `{ v, id, attempt, rev, text, state, looking?, status? }`
- * - `bridge/side-spoken.json`  mod → HUD  `{ v, verdicts: [{ id, state, card? }] }`, five at most: a spoken one was received, was for
+ * - `bridge/side-spoken.json`  mod → HUD  `{ v, verdicts: [{ id, state, Dialog? }] }`, five at most: a spoken one was received, was for
  *                                    nobody here (`none`), or asks for 次へ (`next`)
  * - `bridge/held-for-question.*`  mod → dw  one for each command that waited for a Side question to be written, as long as it runs: the
  *                                    focus may be elsewhere
@@ -1524,12 +1524,12 @@ async function publishGivenUp($: EngineInterface, p: Paths): Promise<void> {
  * List a HUD message that was not handed to the session, for the HUD to say so (issue 126).
  *
  * Called by {@link pollInbox} where it moves the cursor past a line without a delivery: after five failed tries,
- * and for a card's press that is dropped because Stop is on. Without it the HUD saw nothing of the line, and took
+ * and for a Dialog's press that is dropped because Stop is on. Without it the HUD saw nothing of the line, and took
  * the ack of the next one for it.
  *
  * @param line - Where the line stands in the inbox.
  * @param text - The message.
- * @param card - True for a press on a Prompt card.
+ * @param Dialog - True for a press on a Dialog.
  */
 async function noteGivenUp(
   $: EngineInterface,
@@ -1594,8 +1594,8 @@ async function pollInbox($: EngineInterface) {
       break
     }
     const text = typeof item.parsed.text === 'string' ? item.parsed.text.trim() : ''
-    // A press on the Prompt card answers a question asked before the Stop and may be a stray click: while
-    // stopped it is dropped, and only a typed Prompt goes on (issue 71). Stop is read for card lines alone
+    // A press on the Dialog answers a question asked before the Stop and may be a stray click: while
+    // stopped it is dropped, and only a typed Prompt goes on (issue 71). Stop is read for Dialog lines alone
     const isCard = item.parsed.card === true
     if (text === '' || (isCard && (await isStopOn($)))) {
       if (S.inboxAnchoredKey !== ownerKey) return
@@ -1640,7 +1640,7 @@ async function pollInbox($: EngineInterface) {
         }
         if (!isCard && S.inboxAnchoredKey === ownerKey) acceptPrompt()
       } else if (isCard && (await isStopOn($))) {
-        // Stop came since the look above: the card's press is dropped here too, never submitted as a Prompt
+        // Stop came since the look above: the Dialog's press is dropped here too, never submitted as a Prompt
         droppedCard = true
       } else {
         // Idle (or stopped): snapshot Stop boundary before submit so a Stop pressed while pending is preserved
@@ -1657,7 +1657,7 @@ async function pollInbox($: EngineInterface) {
           stagePrompt(item.startOffset, text, item.parsed, afterTurn)
         }
         // A text that begins with "/" would run a command as the user, and the engine refuses to submit it
-        // (issue 126: a file's path pasted at the start of a message). It goes out under the mark a card's press
+        // (issue 126: a file's path pasted at the start of a message). It goes out under the mark a Dialog's press
         // carries, so the session reads it as what it is: a message from the HUD
         const prompt = text.startsWith('/') ? `[HUD] ${text}` : text
         // The engine may start the typed Prompt before it returns from submit.
@@ -1729,7 +1729,7 @@ async function pollInbox($: EngineInterface) {
         await deactivateIfSameGeneration($, ownerKey)
         return
       }
-      // Only a typed Prompt lifts Stop: a Stop set while a card's press was on its way stays, whichever way it was set
+      // Only a typed Prompt lifts Stop: a Stop set while a Dialog's press was on its way stays, whichever way it was set
       if (stopBoundary) {
         await liftStopIfSuperseded($, p, stopBoundary, ownerKey, true)
       }
@@ -1843,7 +1843,7 @@ export const register: Register = on => {
     // control polling runs independently of inbox IO/prompt submissions so Stop always aborts immediately.
     $.clock.every(100, () => {
       if (!S.wasActive) return
-      // A foreground wait can last minutes. End its Answer while the card is still open.
+      // A foreground wait can last minutes. End its Answer while the Dialog is still open.
       for (const tool of S.runningTools) void tool.checkWait?.().catch(() => undefined)
       if (!S.controlPolling && S.controlAnchoredKey !== undefined && S.controlAnchoredKey === S.anchoredOwnerKey) {
         S.controlPolling = true

@@ -222,7 +222,7 @@ final class Answers {
     /// Check the saved page again on a press, even if the Mirror still displays an earlier index.
     private func linkedPage(_ key: String, hud: HUD, onPress: Bool = false) -> Int? {
         let parts = key.split(separator: ":")
-        guard parts.count == 3, parts[0] == "page", let n = Int(parts[1]),
+        guard hud.explainer.isOn, parts.count == 3, parts[0] == "page", let n = Int(parts[1]),
             hud.explainer.answerPageKey(n, onPress: onPress) == key else { return nil }
         return n
     }
@@ -230,14 +230,14 @@ final class Answers {
     /// A page or kept Note is related material only within the interval the Bridge reported.
     private func surfaces(_ hud: HUD) -> [(String, String, Date)] {
         var shown: [(String, String, Date)] = []
-        if hud.explainer.shown > 0, let stamp = mtime(explainIndexPath),
+        if hud.explainer.isOn, hud.explainer.shown > 0, let stamp = mtime(explainIndexPath),
             let key = hud.explainer.answerPageKey(hud.explainer.shown) {
             let page = hud.explainer.shown
             shown.append((key, "ページ \(page) を開く", stamp))
         }
-        for note in hud.notePanel.rows where note.kept {
+        for note in hud.notePanel.rows where note.kept && settings.isOn("note.on") {
             if let stamp = mtime("\(noteKeptDir)/\(note.id).json") {
-                shown.append(("note:" + note.id, "メモ「\(note.title.prefix(12))」を開く", stamp))
+                shown.append(("note:" + note.id, "説明バナー「\(note.title.prefix(12))」を開く", stamp))
             }
         }
         return shown
@@ -261,7 +261,7 @@ final class Answers {
             }
         }
         let stamp =
-            "\(mtime(explainIndexPath)?.timeIntervalSince1970 ?? 0)/\(mtime(noteKeptDir)?.timeIntervalSince1970 ?? 0)/\(hud.explainer.shown)"
+            "\(mtime(explainIndexPath)?.timeIntervalSince1970 ?? 0)/\(mtime(noteKeptDir)?.timeIntervalSince1970 ?? 0)/\(hud.explainer.shown)/\(hud.explainer.isOn)/\(settings.isOn("note.on"))"
         if surfaceStamp != stamp {
             surfaceStamp = stamp
             refreshDue = true
@@ -318,7 +318,7 @@ final class Answers {
                 let waiting =
                     (mtime(toolClassPath) ?? .distantPast) >= since
                     && (try? String(contentsOfFile: toolClassPath, encoding: .utf8)) == "waiting"
-                if idle || waiting || (mtime(askPath) ?? .distantPast) >= since || shown.contains(where: { $0.2 >= since }) {
+                if idle || waiting || (mtime(dialogPath) ?? .distantPast) >= since || shown.contains(where: { $0.2 >= since }) {
                     if receipts.legacy.insert(prompt.id).inserted { dirty = true }
                 }
                 if receipts.legacy.contains(prompt.id) {
@@ -465,11 +465,11 @@ final class Answers {
             if hudHidden {
                 let group = list.first { $0["id"] as? Int == id }
                 let question = (group?["items"] as? [Fields])?.first?["text"] as? String ?? ""
-                hud.deliverAskNotification(
-                    AskNotificationPayload(
-                        askID: "answer:\(id)", title: "回答が届きました",
+                hud.deliverDialogNotification(
+                    DialogNotificationPayload(
+                        dialogID: "answer:\(id)", title: "回答が届きました",
                         question: String(question.prefix(16)), okLabel: "回答欄を開く", noLabel: "",
-                        urgency: AskNotificationRule.urgency(waiterAlive: false)))
+                        urgency: DialogNotificationRule.urgency(waiterAlive: false)))
             }
         }
     }
@@ -549,13 +549,13 @@ extension HUD {
         if explainer.isInSight, explainer.shown > 0 {
             fields["page"] = "ページ \(explainer.shown)「\(explainer.title(of:explainer.shown).prefix(20))」"
         }
-        if notePanel.isOpenAndPlaced { fields["note"] = "メモ「\(notePanel.title.prefix(20))」" }
+        if notePanel.isOpenAndPlaced { fields["note"] = "説明バナー「\(notePanel.title.prefix(20))」" }
         return fields
     }
 
     /// A press shows one Answer on this Space. Unlike a summon it leaves focus where it is.
     @objc func showAnswer(_ sender: NSButton) {
-        let showsProgress = sender === answerPreparingButton || (sender === askAnswerLine && answers.progressIsNewer)
+        let showsProgress = sender === answerPreparingButton || (sender === dialog.answerLine && answers.progressIsNewer)
         let target = showsProgress ? answers.preparing.first : answers.unread.first ?? answers.preparing.first
         if let target { revealAnswer(target) }
     }
@@ -582,9 +582,9 @@ extension HUD {
         dimming.useMirror()
     }
 
-    /// One line under the card, even when several questions overlap.
-    func updateCardAnswer() {
-        guard !askID.isEmpty else { return }
+    /// One line under the Dialog, even when several questions overlap.
+    func updateDialogAnswer() {
+        guard !dialog.id.isEmpty else { return }
         let ready = !answers.unread.isEmpty
         let title: String
         if answers.progressIsNewer {
@@ -594,11 +594,11 @@ extension HUD {
         } else {
             title = ""
         }
-        guard askAnswerLine.title != title || askAnswerLine.isHidden != title.isEmpty else { return }
-        askAnswerLine.title = title
-        askAnswerLine.isHidden = title.isEmpty
-        askAnswerLine.isEnabled = ready || !answers.preparing.isEmpty
-        askSize = layoutAsk()
+        guard dialog.answerLine.title != title || dialog.answerLine.isHidden != title.isEmpty else { return }
+        dialog.answerLine.title = title
+        dialog.answerLine.isHidden = title.isEmpty
+        dialog.answerLine.isEnabled = ready || !answers.preparing.isEmpty
+        dialog.size = dialog.layout()
     }
 
     /// Two small controls keep unread Answers reachable after a new Status bar sentence.
@@ -612,9 +612,9 @@ extension HUD {
         let long = buttons.filter { $0.count > 0 }.map { AnswerButton.width(of: words($0.title, $0.count)) + answerButtons.spacing }
         var wide = true
         if !long.isEmpty {
-            // The hand may have come or gone in this refresh
+            // The Dialog button may have come or gone in this refresh
             box.layoutSubtreeIfNeeded()
-            let beside = screenRect(of: askButton.isHidden ? explainerButton : askButton)
+            let beside = screenRect(of: besideAnswers)
             wide = AnswerWordsRule.areLong(bar: panel.frame, trailing: Double(beside.minX - answerButtons.spacing),
                                            width: Double(long.reduce(Self.wholeLineButtonWidth, +)), notches: sentenceNotches())
         }

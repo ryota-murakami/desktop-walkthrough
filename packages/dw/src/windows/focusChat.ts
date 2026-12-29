@@ -30,9 +30,9 @@ end run
 
 /**
  * `dw focus-chat`: brings the Terminal tab that Claude Code runs in to the front, for a question that takes a longer
- * answer. The card goes, and the bar sends the user to the terminal.
+ * answer. The Dialog goes, and the bar sends the user to the terminal.
  *
- * The tab is found by the tty of Claude Code's process (issue 165). Without one the card stays, and nothing is guessed.
+ * The tab is found by the tty of Claude Code's process (issue 165). Without one the Dialog stays, and nothing is guessed.
  */
 export async function focusChat(dw: Dw): Promise<number> {
   await gate(dw)

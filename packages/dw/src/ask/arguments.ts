@@ -1,13 +1,13 @@
-import { die } from '../exit.ts'
+import { die, Exit } from '../exit.ts'
 
-/** The two commands that show a Prompt card. */
-export type CardKind = 'ask' | 'wait-user'
+/** The two commands that show a Dialog. */
+export type DialogKind = 'ask' | 'wait-user'
 
 /** What dw ask or dw wait-user was asked, before anything of it is checked. */
-export interface CardArguments {
-  /** The words of the card */
+export interface DialogArguments {
+  /** The words of the Dialog */
   text: string
-  /** --wait alone: wait for the card that is open */
+  /** --wait alone: wait for the Dialog that is open */
   again: boolean
   /** The labels of the two answers, undefined when none was given */
   ok: string | undefined
@@ -17,10 +17,12 @@ export interface CardArguments {
   /** `X,Y,W,H` as it was given, '' for none */
   anchor: string
   noAnchor: boolean
-  /** A reading card */
-  read: boolean
-  /** The card names the current step of the section's run */
+  /** A Next dialog: 次へ alone, in dw's own words */
+  next: boolean
+  /** The Dialog names the current step of the section's run */
   ofStep: boolean
+  /** The question whether the banner may show beside code, in dw's own words */
+  banner: boolean
   /** No time limit of its own */
   untilAnswered: boolean
   /** The words behind --then: the prepared step */
@@ -35,14 +37,18 @@ const VALUED = {
   '--anchor': '--anchor needs X,Y,W,H',
 }
 
+/** Said to an agent that still has the manual from before issue 354. */
+const READ_IS_GONE =
+  'dw wait-user: --read is gone: a Dialog holds no text to read. Fix: write the text beside the thing with dw annotate, then dw wait-user --next [--step] [--until-answered] [--then …] where the user has to press 次へ.'
+
 const isValued = (word: string): word is keyof typeof VALUED => Object.hasOwn(VALUED, word)
 
 /**
  * Reads the arguments of dw ask and dw wait-user. Ends the command for an option without its value.
  *
- * Everything behind --then belongs to the step. A word that is no option is a word of the card.
+ * Everything behind --then belongs to the step. A word that is no option is a word of the Dialog.
  */
-export function cardArguments(args: readonly string[]): CardArguments {
+export function dialogArguments(args: readonly string[]): DialogArguments {
   const flags = new Set<string>()
   const values: Partial<Record<keyof typeof VALUED, string>> = {}
   const buttons: string[] = []
@@ -58,7 +64,9 @@ export function cardArguments(args: readonly string[]): CardArguments {
       const value = args[++at] || die(VALUED[word])
       if (word === '--button') buttons.push(...value.split('\n'))
       else values[word] = value
-    } else if (['--no-anchor', '--read', '--until-answered', '--step'].includes(word)) flags.add(word)
+    } else if (word === '--read') throw new Exit(2, READ_IS_GONE)
+    else if (['--no-anchor', '--next', '--until-answered', '--step', '--banner'].includes(word))
+      flags.add(word)
     else text = text === '' ? word : `${text} ${word}`
   }
   return {
@@ -69,8 +77,9 @@ export function cardArguments(args: readonly string[]): CardArguments {
     buttons,
     anchor: values['--anchor'] ?? '',
     noAnchor: flags.has('--no-anchor'),
-    read: flags.has('--read'),
+    next: flags.has('--next'),
     ofStep: flags.has('--step'),
+    banner: flags.has('--banner'),
     untilAnswered: flags.has('--until-answered'),
     stepWords,
   }

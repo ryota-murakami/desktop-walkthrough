@@ -55,7 +55,7 @@ extension ActingCheck {
         Session.stop(false)
         Session.endAct()
         clearNotes()
-        try? FileManager.default.removeItem(atPath: askPath)
+        try? FileManager.default.removeItem(atPath: dialogPath)
         hud.refresh()
         finishFade()
 
@@ -93,11 +93,11 @@ extension ActingCheck {
         // Value: protects=issue 356: a control of the HUD without a name in GLOSSARY.md fails here, so that a new button gets
         //   one; fails_when=a button, a grip or an edge says only which surface it is on; seam=the views of the surfaces;
         //   no_claim=the parts of the pages (W503), and that a name fits its part
-        report.test("W501", "every control of the Status bar, the Mirror, the Explainer, a Note, a Code preview, the Prompt card and the Settings card has a name of its own") { expect in
-            // Arrange: a card with every kind of button
-            let card: [String: Any] = ["id": "term-card", "text": "消しますか？", "ok": "消す", "no": "やめる", "icon": "❓", "buttons": ["読んでいます"], "read": false]
-            try? JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: askPath), options: .atomic)
-            reach { self.hud.askPanel.isVisible }
+        report.test("W501", "every control of the Status bar, the Mirror, the Explainer, a Note, a Code preview, the Dialog and the Settings card has a name of its own") { expect in
+            // Arrange: a Dialog with every kind of button
+            let question: [String: Any] = ["id": "term-card", "text": "消しますか？", "ok": "消す", "no": "やめる", "icon": "❓", "buttons": ["読んでいます"], "read": false]
+            try? JSONSerialization.data(withJSONObject: question).write(to: URL(fileURLWithPath: dialogPath), options: .atomic)
+            reach { self.hud.dialog.panel.isVisible }
             hud.settingsCard.list.window?.contentView?.layoutSubtreeIfNeeded()
             let header = NoteHeader(id: "term")
             let preview = CodePreviewPanel()
@@ -105,7 +105,7 @@ extension ActingCheck {
                 ("Status bar", hud.panel.contentView), ("Mirror", hud.mirror.contentView), ("Explainer", hud.explainer.panel.contentView),
                 // The controls of a Note are those of its rows' headers
                 ("Note", header), ("Code preview", preview.panel.contentView),
-                ("Prompt card", hud.askPanel.contentView), ("Settings card", hud.settingsCard.list.window?.contentView),
+                ("Dialog", hud.dialog.panel.contentView), ("Settings card", hud.settingsCard.list.window?.contentView),
             ]
             // Act
             var counts: [Int] = [], without: [String] = []
@@ -120,7 +120,7 @@ extension ActingCheck {
                     if terms.isEmpty || (terms.count == 1 && name != "Note") { without.append("\(name): \(type(of: control)) \(control.accessibilityLabel() ?? "")") }
                 }
             }
-            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: dialogPath)
             hud.refresh()
             // Assert
             expect.equal(without, [], "controls without a name of their own")
@@ -157,7 +157,7 @@ extension ActingCheck {
                 reach { self.hud.keyDisplay.panel.isVisible }
                 keys = self.rest(at: NSPoint(x: self.hud.keyDisplay.panel.frame.minX + 30, y: self.hud.keyDisplay.panel.frame.midY))?.words
                 self.hud.keyDisplay.hide()
-                // Act: a card about a place in an app
+                // Act: a Dialog about a place in an app
                 // Where no surface of the HUD stands
                 let taken = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0 && $0.frame.width < screen.frame.width * 0.95 }.map(\.frame)
                 let area = self.hud.usableFrame(of: screen).insetBy(dx: 20, dy: 20)
@@ -166,9 +166,9 @@ extension ActingCheck {
                 self.hud.dimming.windows = { [DimmingWindow(number: 700_002, frame: editor)] }
                 self.hud.dimming.landsOnHUD = { _ in false }
                 let lines = NSRect(x: editor.minX + 100, y: editor.midY, width: 240, height: 40)
-                let card: [String: Any] = ["id": "term-dim", "text": "この行です", "ok": "次へ", "no": "", "icon": "📖", "buttons": [], "read": true,
+                let question: [String: Any] = ["id": "term-dim", "text": "この行です", "ok": "次へ", "no": "", "icon": "📖", "buttons": [], "read": true,
                                            "anchor": [lines.minX, screen.frame.height - lines.maxY, lines.width, lines.height].map(Double.init)]
-                try? JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: askPath), options: .atomic)
+                try? JSONSerialization.data(withJSONObject: question).write(to: URL(fileURLWithPath: dialogPath), options: .atomic)
                 self.hud.refresh()
                 self.finishFade()
                 reach { self.hud.dimming.opacity == 1 }
@@ -176,7 +176,7 @@ extension ActingCheck {
                 lit = self.rest(at: NSPoint(x: lines.midX, y: lines.midY))?.words
                 onMirror = self.rest(at: self.middle(of: self.hud.mirrorCloseButton))?.words
             }
-            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: dialogPath)
             hud.refresh()
             finishFade()
             // Assert

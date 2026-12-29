@@ -37,7 +37,7 @@ const refuse = (reason: string, fix: string): never => {
  * Reads and checks what stands after `dw pause`, before anything is asked of the IDE. Ends the command with 2, and the line
  * that says what to fix, for arguments that dw pause cannot run with.
  *
- * One check for dw pause, and for a card that is asked to run a prepared Pause at 次へ (issue 172).
+ * One check for dw pause, and for a Dialog that is asked to run a prepared Pause at 次へ (issue 172).
  */
 export function pauseArguments(dw: Dw, args: readonly string[]): PauseArguments {
   const [session = '', ...rest] = args

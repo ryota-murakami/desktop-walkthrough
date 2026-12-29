@@ -2,7 +2,7 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { cardOf, cardWalkthrough, received, stepIs } from './testing.ts'
+import { dialogOf, dialogWalkthrough, received, stepIs } from './testing.ts'
 
 /** A GitHub blob URL at a full commit. */
 const BLOB = 'https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts'
@@ -198,38 +198,38 @@ const REFUSED: [string, 2, string[], string][] = [
   ['explain-values-file', 2, ['explain', 'DIR/wrong.md'], WRONG_VALUES],
 ]
 
-// Value: protects=issues 172 and 197: a step that cannot run as given is refused before its card opens, not after the user
+// Value: protects=issues 172 and 197: a step that cannot run as given is refused before its Dialog opens, not after the user
 //   read and pressed 次へ. The line behind it offers the text inline for a refusal of the source alone
-//   fails_when=the card opens with such a step, which fails or shows nothing new at 次へ; or every refusal offers the text
+//   fails_when=the Dialog opens with such a step, which fails or shows nothing new at 次へ; or every refusal offers the text
 //   inline, which changes nothing for the other words
 //   no_claim=the form of --page, which dw explain checks at 次へ, and what only the run or the IDE can tell
 test.each(REFUSED)('wait-user --then: %s (exit %i)', async (_name, wanted, words, said) => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   const inFolder = (text: string): string => text.replaceAll('DIR', scratch.folder)
   scratch.writeAt(path.join(scratch.folder, 'meaning.md'), 'この行で注文を保存します。\n')
   const wrong = scratch.writeAt(path.join(scratch.folder, 'wrong.md'), WRONG_PAGE)
   // Act
   const { status, output } = await scratch.start(
-    ['wait-user', '--read', 'read', '--then', ...words.map(inFolder)],
-    // A card that opens all the same ends its wait at once
+    ['wait-user', '--next', '--then', ...words.map(inFolder)],
+    // A Dialog that opens all the same ends its wait at once
     { env: { DW_ASK_WAIT: '0' }, inputFrom: { file: wrong } },
   ).done
   // Assert
   expect([status, output]).toEqual([wanted, inFolder(said)])
-  expect(cardOf(scratch)).toBeUndefined()
+  expect(dialogOf(scratch)).toBeUndefined()
 })
 
-// Value: protects=issue 80: only a reading card arms a step: a new one, or the one that is open
-//   fails_when=the answer of an approval, or of a step that the user does, could run it; or a refusal leaves a card or a
+// Value: protects=issue 80: only a Next dialog arms a step: a new one, or the one that is open
+//   fails_when=the answer of an approval, or of a step that the user does, could run it; or a refusal leaves a Dialog or a
 //   waiter behind
-test('wait-user refuses --then without --read, with no card open and on an open card that is no reading card, and leaves the card as it was', async () => {
+test('wait-user refuses --then without --next, with no Dialog open and on an open Dialog that is no Next dialog, and leaves the Dialog as it was', async () => {
   // Arrange
   const question = '{"id": "1-1", "text": "続けますか", "ok": "続ける", "no": "キャンセル"}\n'
-  const refusal = async (card: string | undefined, ...args: string[]): Promise<unknown[]> => {
-    const { scratch } = cardWalkthrough()
+  const refusal = async (dialog: string | undefined, ...args: string[]): Promise<unknown[]> => {
+    const { scratch } = dialogWalkthrough()
     stepIs(scratch)
-    if (card !== undefined) scratch.write('ask.json', card)
+    if (dialog !== undefined) scratch.write('ask.json', dialog)
     const { status, output } = await scratch.dw(...args, '--until-answered', '--then', 'note', 'next')
     return [status, output, scratch.read('ask.json'), scratch.read('ask-waiter'), received(scratch)]
   }
@@ -238,19 +238,25 @@ test('wait-user refuses --then without --read, with no card open and on an open 
   const noneOpen = await refusal(undefined, 'wait-user', '--wait')
   const notReading = await refusal(question, 'wait-user', '--wait')
   // Assert
-  const said = 'dw wait-user: --then needs a reading card'
+  const said = 'dw wait-user: --then needs a Next dialog'
   expect([plain, noneOpen, notReading]).toEqual([
     [
       2,
-      `${said}. Fix: use --read before --then, or --wait for the card that is open.\n`,
+      `${said}. Fix: use --next before --then, or --wait for the Dialog that is open.\n`,
       undefined,
       undefined,
       undefined,
     ],
-    [1, 'dw: no pending question to wait for\n', undefined, undefined, undefined],
+    [
+      77,
+      'dw: no pending question to wait for. A press while nobody waited comes as a message of the HUD: read it, or go on from what the HUD shows now\n',
+      undefined,
+      undefined,
+      undefined,
+    ],
     [
       2,
-      `${said}, and the card that is open is none. Fix: run the step after the answer yourself.\n`,
+      `${said}, and the Dialog that is open is none. Fix: run the step after the answer yourself.\n`,
       question,
       undefined,
       undefined,

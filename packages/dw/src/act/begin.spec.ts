@@ -2,7 +2,7 @@ import { rmSync } from 'node:fs'
 
 import { expect, test } from 'vitest'
 
-import { arm, asking, cardOf, send } from '../ask/testing.ts'
+import { arm, asking, dialogOf, send } from '../ask/testing.ts'
 import { contained } from '../exit.ts'
 import { beginDemonstration, demonstrationContext, demonstrationRequest } from '../session/demonstration.ts'
 import { runs } from '../testing/runs.ts'
@@ -29,7 +29,7 @@ function crashed(): Scratch {
 }
 
 // Value: protects=issue 346: a demonstration begins by itself, whatever screen it names, and says on the bar what it shows
-//   fails_when=one of the forms opens a card or waits for a press, or the user does not read what comes
+//   fails_when=one of the forms opens a Dialog or waits for a press, or the user does not read what comes
 //   no_claim=the real HUD (the VM)
 test.each([
   ['--left', 'w-1', '--right', 'w-2'],
@@ -41,14 +41,14 @@ test.each([
   const { scratch, hud } = pretendMac()
   scratch.write('explain/index.json', '{"current":1,"pages":[{"n":1}]}')
   scratch.record()
-  let cards = 0
+  let dialogs = 0
   hud.also(() => {
-    if (scratch.read('ask.json') !== undefined) cards++
+    if (scratch.read('ask.json') !== undefined) dialogs++
   })
   // Act
   const { status, stdout } = await act(scratch, ['注文を 1 件開きます', ...screen])
   // Assert
-  expect([status, cards]).toEqual([0, 0])
+  expect([status, dialogs]).toEqual([0, 0])
   expect(stdout).toMatch(/^demonstration started/)
   expect(scratch.read('status.txt')).toBe('注文を 1 件開きます\n')
   expect(scratch.journal()).toContain('▶ 注文を 1 件開きます')
@@ -83,10 +83,10 @@ test('dw act leaves a HUD closed by the user alone', async () => {
   expect([scratch.hudStarts(), requestOf(scratch)]).toEqual([[], undefined])
 })
 
-// Value: protects=issue 346: the agent reads why nothing starts while the HUD is out of sight, and the user's card stays
-//   fails_when=dw act ends with "did not confirm", which names no reason, or takes the open card away first
+// Value: protects=issue 346: the agent reads why nothing starts while the HUD is out of sight, and the user's Dialog stays
+//   fails_when=dw act ends with "did not confirm", which names no reason, or takes the open Dialog away first
 //   no_claim=the HUD taking its border off as it hides (W24)
-test('dw act says that the user has hidden the HUD, names the keys that bring it back, and leaves the open card', async () => {
+test('dw act says that the user has hidden the HUD, names the keys that bring it back, and leaves the open Dialog', async () => {
   // Arrange
   const { scratch } = walkthrough()
   scratch.write('hud-hidden', '⌃⌥H')
@@ -150,7 +150,7 @@ test.each(FIELDS)(
 //   fails_when=the size of the inbox is measured again after the wait, so that "not that one" starts the demonstration
 //   no_claim=the Bridge's delivery
 test.each(FIELDS)(
-  'a message that comes while dw act waits (%s) ends it with 75, and the open card stays',
+  'a message that comes while dw act waits (%s) ends it with 75, and the open Dialog stays',
   async (field) => {
     // Arrange
     const { scratch } = walkthrough()
@@ -176,7 +176,7 @@ test.each([
   ['another walkthrough', 'bridge/watch.gen', 'generation-2\n'],
   ['another session', 'bridge/owner', 'another-session'],
   ['another turn', 'bridge/state.json', '{"busy":true,"turnId":"two"}'],
-])('dw act that waited starts nothing in %s, and leaves its card', async (_what, file, now) => {
+])('dw act that waited starts nothing in %s, and leaves its dialog', async (_what, file, now) => {
   // Arrange
   const { scratch } = walkthrough()
   scratch.write('bridge/state.json', '{"busy":true,"turnId":"one"}')
@@ -193,11 +193,11 @@ test.each([
   expect([scratch.read('ask.json'), requestOf(scratch)]).toEqual(['{"id":"2-1"}', undefined])
 })
 
-// Value: protects=issue 185: the card of a walkthrough that began in this very moment stays
-//   fails_when=dw act trusts the look before it had the lock under which that card went out
+// Value: protects=issue 185: the Dialog of a walkthrough that began in this very moment stays
+//   fails_when=dw act trusts the look before it had the lock under which that Dialog went out
 //   seam=the test holds the lock and names another owner meanwhile; no_claim=two live sessions
-test('dw act that waited for the lock of the card leaves the card of a session that took the walkthrough over', async () => {
-  // Arrange: a demonstration runs, whose end says that dw act has come to the card
+test('dw act that waited for the lock of the dialog leaves the dialog of a session that took the walkthrough over', async () => {
+  // Arrange: a demonstration runs, whose end says that dw act has come to the Dialog
   const { scratch, hud } = walkthrough()
   hud.demonstrate()
   const release = scratch.hold('.ask-lock')
@@ -209,31 +209,30 @@ test('dw act that waited for the lock of the card leaves the card of a session t
   release()
   const { status, output } = await acting.done
   // Assert
-  expect([status, output]).toEqual([1, expect.stringContaining('its card stays')])
+  expect([status, output]).toEqual([1, expect.stringContaining('its Dialog stays')])
   expect([scratch.read('ask.json'), requestOf(scratch)]).toEqual(['{"id":"2-1"}', undefined])
 })
 
-// Value: protects=issue 346: an open card does not keep the demonstration away, and nobody waits for a card that is gone
-//   fails_when=the HUD ends the demonstration beside the card, or the wait of the background task never ends
-//   no_claim=the HUD taking the card off the screen (W-test of the acting check)
+// Value: protects=issue 346: an open Dialog does not keep the demonstration away, and nobody waits for a Dialog that is gone
+//   fails_when=the HUD ends the demonstration beside the Dialog, or the wait of the background task never ends
+//   no_claim=the HUD taking the Dialog off the screen (W-test of the acting check)
 test.each<[string, number, (scratch: Scratch) => Promise<Running>]>([
   [
-    'a reading card without a limit',
+    'a Next dialog without a limit',
     77,
-    (scratch) =>
-      asking(scratch, ['wait-user', '--read', '読んでください', '--no-anchor', '--until-answered']),
+    (scratch) => asking(scratch, ['wait-user', '--next', '--no-anchor', '--until-answered']),
   ],
   [
     'a question with a limit',
     75,
     (scratch) => asking(scratch, ['ask', '続けますか'], { env: { DW_ASK_WAIT: '4' } }),
   ],
-  ['a card with a prepared step', 77, (scratch) => arm(scratch, ['note', 'one; two'])],
+  ['a dialog with a prepared step', 77, (scratch) => arm(scratch, ['note', 'one; two'])],
 ])('dw act takes %s away and starts, and the wait for it ends with %i', async (_card, wanted, open) => {
-  // Arrange: the HUD shows no demonstration beside a card
+  // Arrange: the HUD shows no demonstration beside a Dialog
   const { scratch, hud } = walkthrough()
   hud.also(() => {
-    if (cardOf(scratch) !== undefined) rmSync(scratch.at('bridge/demonstration'), { force: true })
+    if (dialogOf(scratch) !== undefined) rmSync(scratch.at('bridge/demonstration'), { force: true })
   })
   const waiting = await open(scratch)
   // Act

@@ -335,7 +335,7 @@ extension ActingCheck {
             let sound = HandSound()
             _ = listen(sound, (0..<6).map { _ in HandEar(nil) }, mode: .whileExplaining)
             defer { stopListening() }
-            hud.askPanel.orderOut(nil)
+            hud.dialog.panel.orderOut(nil)
             hud.notePanel.panel.orderOut(nil)
             let wasUp = hud.explainer.panel.isVisible
             hud.explainer.panel.orderOut(nil)
@@ -419,7 +419,7 @@ extension ActingCheck {
 
         // Value: protects=nothing is asked after the user switched the setting off; fails_when=the end of the hold that the setting
         //   brings about counts as letting the keys go, or a sentence that is written down meanwhile is asked; seam=the setting as
-        //   the card writes it
+        //   the Dialog writes it
         report.test("W474", "switching the setting off asks nothing, in the middle of a hold or while the words are written down") { expect in
             let sound = HandSound()
             let steps = listen(sound, [HandEar("消して。"), HandEar("これも消して。"), HandEar(nil)], mode: .whileHeld)

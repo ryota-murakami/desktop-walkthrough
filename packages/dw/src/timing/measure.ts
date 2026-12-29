@@ -34,6 +34,7 @@ const AFTER_START = new Set([
   'dw.hud',
   'dw.page',
   'dw.note',
+  'dw.annotate',
   'tool.start',
   'tool.end',
   'turn.start',
@@ -49,14 +50,16 @@ interface Mark extends Spent {
  * Measures the waits in the lines of a log.
  *
  * - hud, first-page: from the prompt that ran /desktop-walkthrough (without one: from dw go) to the bar's first drawing,
- *   and to the first page or Note after it.
- * - next-prepared, next: from 次へ to the next page or Note; prepared when no tool call began in between.
- * - question: from a message that left the Mirror to the first text of the reply, or to the answer's kept Note.
+ *   and to the first explanation after it: a page, a Note or an Annotation.
+ * - next-prepared, next: from 次へ to the next one of these; prepared when no tool call began in between.
+ * - question: from a message that left the Mirror to the first text of the reply, to the answer's kept Note, or to its
+ *   Annotation.
  * - side: from the Return of a Side question to the first character of its answer, or to the line that says what is looked
  *   up. side-lookup: from the same Return to the first character of an answer that needed a lookup.
  *
  * A page counts when a dw explain put it in front (dw.page), a Note when it arrived on screen (note.shown). A log
- * without the HUD's own lines is measured to dw's (dw.hud, dw.note). Called by dw timing, for a table and for --tsv.
+ * without the HUD's own lines is measured to dw's (dw.hud, dw.note). An Annotation is always measured to dw's
+ * (dw.annotate). Called by dw timing, for a table and for --tsv.
  */
 export function measure(lines: readonly TimingLine[]): Measurement[] {
   const found: Measurement[] = []
@@ -176,6 +179,12 @@ export function measure(lines: readonly TimingLine[]): Measurement[] {
           asked = undefined
         }
         break
+      // Written once a call, at its first words: they explain, and after a question they are the answer
+      case 'dw.annotate':
+        onScreen(at)
+        if (asked) emit('question', at, asked)
+        asked = undefined
+        break
       case 'card.press':
         press = detail === 'ok read' ? { ...from(at), began: false } : undefined
         break
@@ -223,7 +232,7 @@ function answerTimes(lines: readonly TimingLine[]): Map<number, boolean> {
 export function rowOf(wait: Wait): { limit: number; words: string } {
   return match(wait)
     .with('hud', () => ({ limit: 5000, words: '/desktop-walkthrough → the HUD on screen' }))
-    .with('first-page', () => ({ limit: 20_000, words: '/desktop-walkthrough → the first page or Note' }))
+    .with('first-page', () => ({ limit: 20_000, words: '/desktop-walkthrough → the first explanation' }))
     .with('next-prepared', () => ({ limit: 3000, words: '次へ → the next Note or page, prepared' }))
     .with('next', () => ({ limit: 10_000, words: '次へ → the next Note or page, not prepared' }))
     .with('question', () => ({ limit: 5000, words: 'a Mirror question → the first line of the answer' }))

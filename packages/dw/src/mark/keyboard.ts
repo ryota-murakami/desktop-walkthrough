@@ -26,7 +26,7 @@ export type MovedOut =
  * WebStorm), else by giving the focus to the Project tool window through accessibility.
  *
  * Both are addressed to the IDE. A click could land on a surface of the HUD that lies over the tool window, an answer of a
- * Prompt card among them.
+ * Dialog among them.
  */
 export async function moveKeyboardOut(dw: Dw, lines: LinesToMark, editor: EditorWindow): Promise<MovedOut> {
   try {

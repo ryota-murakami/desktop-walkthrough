@@ -81,10 +81,10 @@ async function twoProjects(): Promise<{ debugging: DebugWalkthrough; second: str
 }
 
 // Value: protects=issue 172: --at says which project's file it names: a relative one that lies in two watched projects is refused
-//   before anything resumes, and before a prepared Pause's card; a full one is compared with the paused session's own file; a
+//   before anything resumes, and before a prepared Pause's Dialog; a full one is compared with the paused session's own file; a
 //   relative one that lies in one project is that project's
 //   fails_when=project B's Pause is shown with the meaning that was written for project A's file, a full --at never matches, a
-//   prepared Pause with such an --at opens its card, or the refusal names two places as the same relative one
+//   prepared Pause with such an --at opens its Dialog, or the refusal names two places as the same relative one
 //   no_claim=the IDE's own report of a place
 test('dw pause tells the project of --at when two watched projects pause at one relative place', async () => {
   // Arrange
@@ -95,8 +95,8 @@ test('dw pause tells the project of --at when two watched projects pause at one 
   const inBoth = await pauseAt(debugging, 'a.ts:3')
   const resumedThen = resumed(debugging)
   const step = ['pause', 's', ...prepared(debugging, 'a.ts:3')]
-  const beforeCard = await scratch.dw('wait-user', '--read', '読んでください', '--then', ...step)
-  const hadCard = scratch.read('ask.json')
+  const beforeDialog = await scratch.dw('wait-user', '--next', '--then', ...step)
+  const hadDialog = scratch.read('ask.json')
   // t's file in full, then that of s
   const fullOfT = await pauseAt(debugging, `${second}/a.ts:3`, '--first')
   const notedThen = noted(debugging)
@@ -109,8 +109,8 @@ test('dw pause tells the project of --at when two watched projects pause at one 
   expect(inBoth.stderr).toBe(
     `dw pause: a.ts is a file of more than one watched project (s: ${project}, t: ${second}): --at cannot tell which.\n${GIVE_FULL_PATH}${project}/a.ts:3, or the other project's.\n`,
   )
-  expect([beforeCard.status, hadCard]).toEqual([2, undefined])
-  expect(beforeCard.stderr).toContain(GIVE_FULL_PATH)
+  expect([beforeDialog.status, hadDialog]).toEqual([2, undefined])
+  expect(beforeDialog.stderr).toContain(GIVE_FULL_PATH)
   expect([fullOfT.status, notedThen]).toEqual([0, ['t', 'a.ts:3']])
   expect(fullOfS.status).toBe(4)
   expect(inOne.status).toBe(4)
@@ -195,16 +195,16 @@ test('dw pause ends with 3 and its Fix line when no Pause comes after its resume
   expect([resumedBefore, resumed(debugging)]).toEqual([['sess-1'], ['sess-1']])
 })
 
-// Value: protects=issue 80: a prepared Pause whose card the user left with Stop or a message leaves the debugger where it is
+// Value: protects=issue 80: a prepared Pause whose Dialog the user left with Stop or a message leaves the debugger where it is
 //   fails_when=the program runs on after the user asked something, and only a later look ends the step
-//   seam=the values that the waiter of the card hands to its step; no_claim=a Stop or a message while the IDE is waited for: the
+//   seam=the values that the waiter of the Dialog hands to its step; no_claim=a Stop or a message while the IDE is waited for: the
 //   waiter ends the step's process group
 test('a prepared dw pause after Stop or a message exits 130 or 76 and sends the IDE nothing', async () => {
-  // Arrange: dw is the step of card-1, and the user acts between 次へ and its first look
+  // Arrange: dw is the step of dialog-1, and the user acts between 次へ and its first look
   const stepAfter = async (act: (debugging: DebugWalkthrough) => void): Promise<[number, unknown[]]> => {
     const debugging = await DebugWalkthrough.attached()
     const { scratch } = debugging
-    const waiter = `${process.pid} card-1`
+    const waiter = `${process.pid} dialog-1`
     scratch.write('ask-waiter', `${waiter}\n`)
     act(debugging)
     const args = ['pause', 's', ...prepared(debugging, 'a.ts:3')]
@@ -221,4 +221,20 @@ test('a prepared dw pause after Stop or a message exits 130 or 76 and sends the 
   // Assert
   expect(stopped).toEqual([130, []])
   expect(asked).toEqual([76, []])
+})
+
+// Value: protects=issue 354: a prepared Pause whose page is all there is counts as shown
+//   fails_when=dw pause waits for the receipt of a Note that never comes, and ends with 4
+test('dw pause succeeds by the page while the banner is off', async () => {
+  // Arrange
+  const debugging = await DebugWalkthrough.attached()
+  debugging.pauses()
+  debugging.scratch.write('settings.json', '{}')
+  const place = ['--at', 'a.ts:3', '--title', 'Next', '--meaning', debugging.meaning]
+  // Act
+  const { status, stdout } = await debugging.scratch.dw('pause', 's', '--first', ...place)
+  // Assert
+  expect(status).toBe(0)
+  expect(stdout).toContain('debug show: pause 1 a.ts:3\n')
+  expect(debugging.noteIsThere()).toBe(false)
 })

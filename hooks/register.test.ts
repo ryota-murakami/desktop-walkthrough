@@ -301,11 +301,11 @@ test('a question left waiting in the background does not count as waiting', () =
 // Value: protects=the Status bar and the end of the current Answer
 //   fails_when=examples, background commands or a demonstration count as waits, or a real question goes missing
 //   no_claim=whether the running HUD accepts the request
-test('the Status bar counts only foreground Prompt cards as waits', () => {
+test('the Status bar counts only foreground Dialogs as waits', () => {
   // Arrange
   const waiting = [
     'dw ask "Ready & willing?"',
-    'command "$DW" "wait-user" --read "Read"',
+    'command "$DW" "wait-user" --next',
     'true && bash scripts/dw ask "Show the file?"',
     "printf '%s\\n' w-12 | xargs -I WIN dw ask 'Show WIN?'",
     "bash -c 'dw ask \"Open the editor?\"'",
@@ -346,11 +346,11 @@ test('the Status bar counts only foreground Prompt cards as waits', () => {
 // Value: protects=the first real wait in a script supplied to a shell (#96, #103);
 // fails_when=the reader misses a shell's input or scans arguments and other here-documents as commands;
 // no_claim=reading a file or evaluating dynamic shell variables
-test('the Status bar recognizes a Prompt card in shell input and skips inert text beside it', () => {
+test('the Status bar recognizes a Dialog in shell input and skips inert text beside it', () => {
   // Arrange
   const waiting = [
     "bash <<'EOF'\ndw ask 'Ready?'\nEOF",
-    'env bash -s <<EOF\n"$DW" wait-user --read\nEOF',
+    'env bash -s <<EOF\n"$DW" wait-user --next\nEOF',
     "echo 'dw ask Ready' | bash",
     "echo 'dw ask Ready' | # continue\n\n  bash",
     "cat <<'EOF' |\ndw ask Ready\nEOF\nbash -s",
@@ -2080,11 +2080,11 @@ test('a Stop pressed after a Claude Code Prompt stays on without a control line'
   expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
 })
 
-// Value: protects=issue 71: a press on the Prompt card that reached the inbox while Stop is set (a line marked
-//   "card": true, queued before the Stop or pressed in the moment the card still showed) neither reaches the session nor
+// Value: protects=issue 71: a press on the Dialog that reached the inbox while Stop is set (a line marked
+//   "card": true, queued before the Stop or pressed in the moment the Dialog still showed) neither reaches the session nor
 //   lifts Stop, and the cursor moves past it; the press is listed in bridge/inbox-failed.json with the place of its
-//   line, so the HUD says that it went nowhere (issue 126); once Stop is off, a card's line is delivered as before;
-//   fails_when=pollInbox submits every line while stopped (prompt.submit lifts Stop), or drops card lines whether or not
+//   line, so the HUD says that it went nowhere (issue 126); once Stop is off, a Dialog's line is delivered as before;
+//   fails_when=pollInbox submits every line while stopped (prompt.submit lifts Stop), or drops Dialog lines whether or not
 //   Stop is set, or leaves the cursor on the dropped line, or drops the press without a word (the HUD took the ack of
 //   the next line for it and said that it had arrived: CodeRabbit on pull request 138);
 //   no_claim=which presses the HUD marks (W95 in hud-acting-check)
@@ -2095,7 +2095,7 @@ test("a card's press queued while Stop is set does not reach the session and doe
   await h.clock.advance(600)
   const pressed = '{"card":true,"text":"[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"}\n'
 
-  // Act: the card's line while stopped, then the same kind of line once Stop is off
+  // Act: the Dialog's line while stopped, then the same kind of line once Stop is off
   h.appendFile(`${h.bridge}/inbox.jsonl`, pressed)
   await h.clock.advance(100)
   const submittedWhileStopped = [...h.submitted]
@@ -2123,10 +2123,10 @@ test("a card's press queued while Stop is set does not reach the session and doe
   expect((JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: unknown[] }).failed?.length).toBe(1)
 })
 
-// Value: protects=issue 71: a Stop that comes while a card's press is on its way stays set: pressed after the Bridge
+// Value: protects=issue 71: a Stop that comes while a Dialog's press is on its way stays set: pressed after the Bridge
 //   looked at Stop for the line, the press is dropped at the second look; pressed while the Prompt is being submitted
 //   (bridge/stop alone, as when the control line could not be written), the delivery does not lift it;
-//   fails_when=pollInbox looks at Stop once for a card's line, or lifts Stop after any submit (liftStopIfSuperseded);
+//   fails_when=pollInbox looks at Stop once for a Dialog's line, or lifts Stop after any submit (liftStopIfSuperseded);
 //   no_claim=a typed Prompt (it lifts Stop: the cases around this one)
 test("a Stop that comes while a card's press is on its way stays set", async ($, on) => {
   // Arrange
@@ -2166,10 +2166,10 @@ test("a Stop that comes while a card's press is on its way stays set", async ($,
   expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
 })
 
-// Value: protects=issue 71: in one batch read while Stop is set, a card's press is dropped and a typed Prompt after it is
+// Value: protects=issue 71: in one batch read while Stop is set, a Dialog's press is dropped and a typed Prompt after it is
 //   delivered and lifts Stop, as a typed Prompt always does;
-//   fails_when=the drop of card lines takes the typed Prompt with it, or the typed Prompt no longer lifts Stop;
-//   no_claim=a batch whose card line comes after the typed Prompt (Stop is lifted by then, and the line is delivered)
+//   fails_when=the drop of Dialog lines takes the typed Prompt with it, or the typed Prompt no longer lifts Stop;
+//   no_claim=a batch whose Dialog line comes after the typed Prompt (Stop is lifted by then, and the line is delivered)
 test('a batch of a card press and a typed Prompt while Stop is set delivers the Prompt alone and lifts Stop', async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
@@ -2745,7 +2745,7 @@ test("a session that lost the walkthrough writes its place into its own file onl
 
 // Value: protects=issue 126: a message from the Mirror that begins with "/" (a file's path, pasted first) reaches an
 //   idle session as a message. The engine refuses to submit such a text as the user's prompt (it would run a
-//   command), so the Bridge sends it under the mark a card's press carries;
+//   command), so the Bridge sends it under the mark a Dialog's press carries;
 //   fails_when=the message is tried five times and dropped (the user's screenshot path with "Issue登録" on
 //   2026-12-17), or a message that begins with another letter is changed;
 //   seam=the Bridge's own inbox poll with no turn running; the test's bottom hook refuses a text that begins with
@@ -3821,7 +3821,7 @@ test('the mark of a held command is written anew every 5 s while it runs, and ne
 })
 
 // Value: protects=issue 96: only a command that acts on another app waits while the person types a message: a line
-//   on the bar, a page, a Note, a card and a file written into the record folder go through at once, also when
+//   on the bar, a page, a Note, a Dialog and a file written into the record folder go through at once, also when
 //   their quoted text names an acting command; a program called by its path, a command whose program cannot be
 //   read off its words but whose text names an acting command, and the commands that close the HUD or start it
 //   anew (the text being typed would go with its Input box) wait;
@@ -3892,7 +3892,7 @@ test('only the commands that act on another app are named as waiting while the p
     '$DW step "答えの節"',
     '$DW explain /tmp/answer.md --title "質問の答え"',
     '$DW note /tmp/answer.md --title "質問の答え" --keep',
-    '$DW wait-user --read --step "読んでください" --until-answered',
+    '$DW wait-user --next --step --until-answered',
     '$DW ask "続けますか"',
     'cat >> "$HOME/.config/desktop-walkthrough/walkthroughs/x/README.md" <<EOF\nnote\nEOF',
     'tail -5 /private/tmp/claude-501/tasks/abc.output',
@@ -4651,11 +4651,11 @@ async function askModel(
 
 // Value: protects="a Mirror question → the first line of the answer" ends at the first text the model writes after
 //   it was asked again with the message: text of the request that ran when the message came does not count, white
-//   space is no line, one answer is counted once, and a card's press asks nothing;
+//   space is no line, one answer is counted once, and a Dialog's press asks nothing;
 //   fails_when=text the model was already writing ends the stretch (a question looked answered in no time), the
-//   answer is never counted, every later piece of text is counted again, or a press of a card's button counts as a
+//   answer is never counted, every later piece of text is counted again, or a press of a Dialog's button counts as a
 //   question;
-//   seam=the Bridge's own hooks: a typed line and a card line in inbox.jsonl delivered into the running turn, and
+//   seam=the Bridge's own hooks: a typed line and a Dialog line in inbox.jsonl delivered into the running turn, and
 //   turn.step raised twice with pieces of text (the model itself is the test's bottom hook);
 //   no_claim=a message delivered as a prompt while no turn runs (the same wait, set right before the prompt goes)
 test('the first text after the model was asked again with a typed HUD message is written once, and a card press asks nothing', async ($, on) => {
@@ -4667,7 +4667,7 @@ test('the first text after the model was asked again with a typed HUD message is
   await h.clock.advance(600)
   await h.setRunningTurn($, 'turn-1')
 
-  // Act: a card's press arrives and the model writes; then a typed message arrives while the model still writes
+  // Act: a Dialog's press arrives and the model writes; then a typed message arrives while the model still writes
   h.appendFile(`${h.bridge}/inbox.jsonl`, '{"card":true,"text":"[HUD] フィードバック「読んでいます」"}\n')
   await h.clock.advance(100)
   await askModel($, 'turn-1', 0, ['I am reading the file.', 'Still the same request.'], async (piece) => {
@@ -6781,7 +6781,7 @@ function enterWait(h: TestHarness) {
 
 // Value: protects=the explanation of a rejected wait and the end of a real one (#94)
 //   fails_when=an old, foreign or background wait closes the Answer, or Bash must exit before Yield
-//   seam=the stamp written by dw; no_claim=rendering of the Prompt card
+//   seam=the stamp written by dw; no_claim=rendering of the Dialog
 test('a rejected dw wait-user --wait keeps the Answer open through the next foreground wait', async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
@@ -6813,7 +6813,7 @@ test('a rejected dw wait-user --wait keeps the Answer open through the next fore
     during = answer()
     return { result: 'ok' }
   })
-  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --read --step "Read" --until-answered' } as never)
+  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --next --step --until-answered' } as never)
 
   // Assert
   expect(during).toMatchObject({ end: { reason: 'wait' } })
@@ -6850,7 +6850,7 @@ test('the Answer includes a mid-turn reply before append resolves only after acc
 })
 
 // Value: protects=the answer the user sees during a tool call (#94, #96, #99);
-// fails_when=an earlier request, a card or a later turn joins the Answer, or a wait before the last Prompt closes it;
+// fails_when=an earlier request, a Dialog or a later turn joins the Answer, or a wait before the last Prompt closes it;
 // no_claim=the Mirror's pixels or the model's choice of words
 test('the Answers area shows only replies to delivered Prompts, through the first wait after the last one', async ($, on) => {
   // Arrange
@@ -6870,11 +6870,11 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
   enterWait(h)
   h.appendFile(inbox, '{"text":"/tmp/一.png"}\n')
   await h.clock.advance(100)
-  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --read' } as never)
+  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --next' } as never)
   await h.clock.advance(200)
   const before = answers()
   await askModel($, 'run', 2, ['[Issue #127](https://example.org/127)'])
-  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --read' } as never)
+  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --next' } as never)
   await askModel($, 'run', 3, ['unrelated'])
   await h.completeRunningTurn($, 'run')
   await h.clock.advance(200)
@@ -6897,7 +6897,7 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
 // Value: protects=the Answer goes on until the agent waits for the user (Yield): through narration, background work and a
 //   demonstration, which waits for nobody
 //   fails_when=quoted words or dw act cut off the reply, or text after a question joins the Answer
-//   no_claim=the Prompt card's display
+//   no_claim=the Dialog's display
 test('the Answer includes replies through narration, background waits and a demonstration, and ends at dw ask', async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
@@ -7107,7 +7107,7 @@ test('a follow-up during a reply comes after every block of that reply and waits
     await h.clock.advance(100)
   })
   enterWait(h)
-  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --read' } as never)
+  await $.tool.run({ tool: 'Bash', command: 'dw wait-user --next' } as never)
   await h.clock.advance(200)
   const waiting = answer()
   await askModel($, 'run', 1, ['コメントに添付しました。'])

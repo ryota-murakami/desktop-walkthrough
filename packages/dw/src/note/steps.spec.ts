@@ -397,7 +397,7 @@ test("a prepared Note's step and its Note are both in place when TERM comes betw
 })
 
 // Value: protects=a step's name is one line wherever it shows: a name of two lines broke the list on a Pause's page and the
-//   reading card; no_claim=how the pages draw it
+//   Next dialog; no_claim=how the pages draw it
 test("a step's name and place are kept as one line", async () => {
   // Arrange
   const { scratch } = notesAreShown('一行')

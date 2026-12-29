@@ -12,7 +12,7 @@ extension ActingCheck {
             // Arrange
             guard let screen = NSScreen.main else { expect.equal(false, true, "a display"); return }
             let area = hud.usableFrame(of: screen)
-            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: dialogPath)
             Session.stop(false)
             Session.busy(true, turnId: "caption")
             Session.act(turnId: "caption")

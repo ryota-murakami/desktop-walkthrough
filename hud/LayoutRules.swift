@@ -86,7 +86,7 @@ enum LayoutRule {
     /// A surface's frame moved out from under the Status bar's strip.
     ///
     /// Why it exists: in Default Layout the bar lies over the top of the screen, where the Explainer,
-    /// the Mirror and the Prompt card had their top edge. Applying the layout and the default frames
+    /// the Mirror and the Dialog had their top edge. Applying the layout and the default frames
     /// of the Explainer and the Mirror take each frame through this rule. Its top edge is lowered to
     /// the bar's lower edge; when that leaves less than `minHeight`, the frame keeps `minHeight` with
     /// its top edge at the bar's lower edge and moves down instead. Clearing the bar wins over staying
@@ -95,7 +95,7 @@ enum LayoutRule {
     /// @param surface - The surface's frame.
     /// @param bar - The Status bar's frame.
     /// @param minHeight - The least height the surface keeps (the Explainer 240, the Mirror the least
-    ///   height of its zoom, 220 before its Input box is laid out, the Prompt card its own height).
+    ///   height of its zoom, 220 before its Input box is laid out, the Dialog its own height).
     /// @param inLayout - True when `bar` is a Default Layout bar: any intersecting surface is cleared
     ///   even when the bar crosses its lower half.
     ///   False for a floating bar: only clears when the bar overlaps the surface's header strip.
@@ -299,7 +299,7 @@ enum LayoutRule {
         return isOnScreen(saved, screen: screen) ? .saved(saved) : .offScreenFallback(layout)
     }
 
-    /// Result of placing a user-dragged Prompt card: its resting frame, whether it is parked off a
+    /// Result of placing a user-dragged Dialog: its resting frame, whether it is parked off a
     /// screen edge, and where it reveals on hover (inside the usable frame, never behind the bar).
     struct AskPlacement: Equatable {
         let resting: CGRect
@@ -307,61 +307,61 @@ enum LayoutRule {
         let revealed: CGRect
     }
 
-    /// Place a user-dragged Prompt card on a display, deciding parking before clamping under the
-    /// usable top and revealing a parked card inside `visible` (clear of the Status bar).
+    /// Place a user-dragged Dialog on a display, deciding parking before clamping under the
+    /// usable top and revealing a parked Dialog inside `visible` (clear of the Status bar).
     ///
     /// @param origin - Saved bottom-left origin (`ask-position`).
-    /// @param size - Card width and height in whole points.
+    /// @param size - Dialog width and height in whole points.
     /// @param screen - Full display frame.
     /// @param visible - Usable frame of the display (`HUD.usableFrame`).
     /// @param strip - Points kept on screen when parked (default 44).
     /// @param grewFromUnparked - True when this exact saved origin was previously placed unparked on
     ///   screen and only grew upward on a taller question: grows down under `visible.maxY` instead of parking.
-    static func askPlacement(origin: CGPoint, size: CGSize, screen: CGRect, visible: CGRect,
+    static func dialogPlacement(origin: CGPoint, size: CGSize, screen: CGRect, visible: CGRect,
                              strip: Double = 44, grewFromUnparked: Bool = false) -> AskPlacement {
         let w = Double(size.width), h = Double(size.height)
         let clampedX = min(max(Double(screen.minX) - w + strip, Double(origin.x)), Double(screen.maxX) - strip)
         let clampedY = min(max(Double(screen.minY) - h + strip, Double(origin.y)), Double(screen.maxY) - strip)
         var frame = CGRect(x: clampedX, y: clampedY, width: w, height: h)
-        // An unparked card that grew taller grows down under visible.maxY before checking screen edges,
+        // An unparked Dialog that grew taller grows down under visible.maxY before checking screen edges,
         // so upward height growth keeps it unparked while horizontal or bottom overflow still parks it
         if grewFromUnparked, Double(frame.maxY) > Double(visible.maxY) {
             frame.origin.y = CGFloat(Double(visible.maxY) - h)
         }
-        // Decide parked BEFORE pulling non-grown cards under visible.maxY so a card saved partly
+        // Decide parked BEFORE pulling non-grown Dialogs under visible.maxY so a Dialog saved partly
         // above the top edge stays parked
         let parked = !screen.contains(frame)
         if !parked, Double(frame.maxY) > Double(visible.maxY) {
             // Keep its upper edge at the usable frame's top: never inside the bar's strip
             frame.origin.y = CGFloat(Double(visible.maxY) - h)
         }
-        // Reveal inside the usable frame so a card parked at the top opens under the bar, not behind it
+        // Reveal inside the usable frame so a Dialog parked at the top opens under the bar, not behind it
         let revealX = min(max(Double(visible.minX), Double(frame.minX)), Double(visible.maxX) - w)
         let revealY = min(max(Double(visible.minY), Double(frame.minY)), Double(visible.maxY) - h)
         let revealed = CGRect(x: revealX, y: revealY, width: w, height: h)
         return AskPlacement(resting: frame, parked: parked, revealed: revealed)
     }
 
-    /// Where a Prompt card that is not parked goes when it would cover the Explainer: a card that follows
+    /// Where a Dialog that is not parked goes when it would cover the Explainer: a Dialog that follows
     /// the bar steps aside to the first side of the Explainer with room (left, right, under, over), 8 pt
-    /// from it; a card the user placed stays where they dropped it, over the Explainer too.
+    /// from it; a Dialog the user placed stays where they dropped it, over the Explainer too.
     ///
-    /// Why it exists: a card dropped in the middle of the screen went back to the left edge. A card over
+    /// Why it exists: a Dialog dropped in the middle of the screen went back to the left edge. A Dialog over
     /// the Explainer stepped aside on every refresh, the one the user had just placed included. Such a
-    /// card now goes behind the Explainer at a click in the page instead (`HUD.tuckAsk`). Called by
-    /// `HUD.askFrame` at every refresh of an unparked card.
+    /// Dialog now goes behind the Explainer at a click in the page instead (`HUD.tuckDialog`). Called by
+    /// `HUD.dialogFrame` at every refresh of an unparked Dialog.
     ///
-    /// @param card - The card's frame.
+    /// @param dialog - The Dialog's frame.
     /// @param reading - The Explainer's frame while it is on screen; nil while it is not.
-    /// @param visible - The usable frame of the card's screen (`HUD.usableFrame`).
-    /// @param userPlaced - True when the card stands where the user dragged it (`ask-position`).
-    /// @returns The card's frame: moved along one axis, or as it was.
-    static func askStepAside(_ card: CGRect, reading: CGRect?, visible: CGRect, userPlaced: Bool) -> CGRect {
-        // A place the user chose is kept; a card clear of the Explainer has nothing to step aside from
-        guard !userPlaced, let reading, card.intersects(reading) else { return card }
-        var frame = card
-        let w = card.width, h = card.height
-        // The nearest side that has room for the whole card, in this order
+    /// @param visible - The usable frame of the Dialog's screen (`HUD.usableFrame`).
+    /// @param userPlaced - True when the Dialog stands where the user dragged it (`ask-position`).
+    /// @returns The Dialog's frame: moved along one axis, or as it was.
+    static func dialogStepAside(_ dialog: CGRect, reading: CGRect?, visible: CGRect, userPlaced: Bool) -> CGRect {
+        // A place the user chose is kept; a Dialog clear of the Explainer has nothing to step aside from
+        guard !userPlaced, let reading, dialog.intersects(reading) else { return dialog }
+        var frame = dialog
+        let w = dialog.width, h = dialog.height
+        // The nearest side that has room for the whole Dialog, in this order
         if reading.minX - w - 8 >= visible.minX { frame.origin.x = reading.minX - w - 8 }
         else if reading.maxX + 8 + w <= visible.maxX { frame.origin.x = reading.maxX + 8 }
         else if reading.minY - h - 8 >= visible.minY { frame.origin.y = reading.minY - h - 8 }
@@ -446,8 +446,8 @@ struct LayoutOffPlan: Equatable {
     let barSet: Int?
     let explainer: LayoutReturn<CGRect>
     let mirror: LayoutReturn<CGRect>
-    /// A Prompt card the user placed: the card's lower-left corner (`ask-position`).
-    let promptCard: LayoutReturn<CGPoint>
+    /// A Dialog the user placed: the Dialog's lower-left corner (`ask-position`).
+    let dialog: LayoutReturn<CGPoint>
 }
 
 extension LayoutRule {
@@ -518,8 +518,8 @@ extension LayoutRule {
         return LayoutOffPlan(bar: bar?.frame ?? frameBeforeLayouts(screen: screen), barSet: bar?.set,
                              explainer: surface("explain-frame", read: rect, fits: onScreen),
                              mirror: surface("mirror-frame", read: rect, fits: onScreen),
-                             // A card keeps a strip of itself on screen wherever its place is (HUD.askFrame)
-                             promptCard: surface("ask-position", read: point, fits: { _ in true }))
+                             // A Dialog keeps a strip of itself on screen wherever its place is (HUD.dialogFrame)
+                             dialog: surface("ask-position", read: point, fits: { _ in true }))
     }
 }
 
@@ -638,7 +638,7 @@ enum BarPointerRule {
 /// What the status line says for 4 s after Default Layout changed, and what VoiceOver hears then.
 ///
 /// Why it exists: the first launch applies the layout by itself, and turning it off closes the settings
-/// card before the surfaces move; both times the user is told what happened and where to change it. Shown
+/// Dialog before the surfaces move; both times the user is told what happened and where to change it. Shown
 /// by {@link HUD.showLayoutNotice}, read by {@link HUD.layoutNoticeLine}.
 enum LayoutNotice {
     /// Applied by the first launch of a HUD with layouts.

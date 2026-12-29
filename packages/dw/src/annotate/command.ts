@@ -12,6 +12,8 @@ import { readStandardInput } from '../os/stdin.ts'
 import { journal } from '../record/store.ts'
 import { hiddenNote, hudAlive, inboxSize } from '../session/state.ts'
 import { stopGate } from '../session/stop.ts'
+import { surfaceOn } from '../session/surfaces.ts'
+import { timingMark } from '../session/timing.ts'
 import { isWindowId } from '../windows/list.ts'
 import { shotFrame } from '../windows/shot.ts'
 import {
@@ -31,6 +33,8 @@ const USAGE = `usage: dw annotate [--in <w-ID> | --shot <png>] [--no-wait] <file
 
 /** A target line that gives a place on the display: nobody scrolls that into view. */
 const RECTANGLE = /^@-?[0-9]/
+/** A target line that names a block of an Explainer page. */
+const PAGE_BLOCK = /^@p[0-9]/
 /** How often the receipt is looked at. */
 const LOOK_MS = 50
 /** The HUD says nothing new for this long beyond the time the words take: it hangs. */
@@ -163,8 +167,14 @@ async function waitForReceipt(
   let heard = ''
   let heardAt = dw.now()
   let renewedAt = dw.now()
+  let isTimed = false
   while (true) {
     const receipt = readReceipt(dw, id)
+    // The first words are on the screen: what the user waited for since the request, or since 次へ (issue 354)
+    if (receipt && receipt.drawn > 0 && !isTimed) {
+      isTimed = true
+      timingMark(dw, 'dw.annotate')
+    }
     const said = JSON.stringify(receipt)
     // The time that a Side question takes does not count
     if (said !== heard || receipt?.state === 'waiting') [heard, heardAt] = [said, dw.now()]
@@ -232,6 +242,10 @@ function statusOf(dw: Dw, receipt: AnnotateReceipt, waits: boolean): number | un
 
 function missingLine(dw: Dw, { line, why, near }: MissingTarget): string {
   const reason = match(why)
+    .when(
+      () => PAGE_BLOCK.test(line) && !surfaceOn(dw, 'explainer'),
+      () => "the Explainer is OFF in the user's settings: name a place in an app, or none",
+    )
     .with('notFound', () => 'not found')
     .with('asleep', () => 'its app does not say yet what is on its page: try again in a few seconds')
     .when(

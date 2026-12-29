@@ -46,7 +46,7 @@ let explainFramePath = "\(stateDir)/explain-frame"
 /// panel aside while the app is the thing to watch (hidden, or behind the app's window like any
 /// other window), and brings it back. Applied once, then removed.
 let explainVisibilityRequestPath = "\(explainDir)/visibility-request"
-/// There while {@link Explainer.isAside}, for `dw` (`cardIsForPage`, packages/dw/src/note/shown.ts).
+/// There while {@link Explainer.isAside}, for `dw` (`dialogIsForPage`, packages/dw/src/note/shown.ts).
 let explainAsidePath = "\(explainDir)/aside"
 
 /// Panel that never takes keyboard focus, and still comes forward when clicked.
@@ -57,8 +57,8 @@ let explainAsidePath = "\(explainDir)/aside"
 /// other apps' windows like an ordinary window (click it and it is in front, click the app and the
 /// app is in front).
 final class ReadingPanel: NSPanel {
-    /// Called on every click in the panel, after it came forward. The HUD sends the prompt card
-    /// behind the panel here ({@link HUD.tuckAsk}).
+    /// Called on every click in the panel, after it came forward. The HUD sends the Dialog
+    /// behind the panel here ({@link HUD.tuckDialog}).
     var onMouseDown: (() -> Void)?
 
     override var canBecomeKey: Bool { false }
@@ -584,7 +584,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private var answerPageKeys = [Int: String]()
     /// Number of the page on screen, the top one (0 = none).
     var shown: Int { top.page }
-    /// Number of the page under every stacked one: the page a reading card is about.
+    /// Number of the page under every stacked one: the page a Next dialog is about.
     var basePage: Int { base.page }
     /// `current` of the last index read: a change means `dw explain` added a page.
     private var announced = 0
@@ -593,8 +593,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private(set) var arrivals = 0
     /// True while the agent has turned to an app since the page came: after `dw explain --back` or `--hide`, and from the
     /// start of a demonstration ({@link HUD.applyActivity}). A new page and `--show` end it; what the user does with the
-    /// panel says nothing about the agent's next card. The file says it alone, for `dw` writes it too, with a Note that has a
-    /// place, and reads it: a reading card that comes meanwhile is not for the page (issue 243).
+    /// panel says nothing about the agent's next Dialog. The file says it alone, for `dw` writes it too, with a Note that has a
+    /// place, and reads it: a Next dialog that comes meanwhile is not for the page (issue 243).
     var isAside: Bool {
         get { exists(explainAsidePath) }
         set {
@@ -811,6 +811,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
                 lower = true
                 backAskedAt = ProcessInfo.processInfo.systemUptime
             case .show:
+                guard isOn else { break }
                 settings.set("explain.visible", 1)
                 raise = true
             case nil: break
@@ -838,7 +839,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
                 let came = ExplainStackRule.arrivals(after: known, upTo: current, in: pages)
                 announced = current
                 arrivals += 1
-                if current > 0 { settings.set("explain.visible", 1) }
+                // Switched off it stays as the reader left it, and its pages wait
+                if current > 0, isOn { settings.set("explain.visible", 1) }
                 // dw explain <file> --back asks first and lists its page a moment later: a tick between the two must not
                 // bring that page in front
                 if let backAskedAt, ProcessInfo.processInfo.systemUptime - backAskedAt < 3 { lower = true }
@@ -1082,9 +1084,19 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         closeButton.setAccessibilityLabel(closeButton.helpText)
     }
 
+    /// Whether the user lets the Explainer show at all: the switch in the settings. Open or closed is `explain.visible`.
+    var isOn: Bool { settings.isOn("explain.on") }
+
+    /// The switch moved: the panel goes at once, or comes back as the user left it, behind the app it was behind.
+    /// Called by {@link HUD.applySetting}.
+    func switched() {
+        updateVisibility()
+        if isOn, isAside { sendBehind() }
+    }
+
     /// Show the panel when it is switched on and has a page; conceal it while `dw click-xy` needs it out of the way.
     func updateVisibility() {
-        let wanted = settings.isOn("explain.visible") && shown > 0
+        let wanted = isOn && settings.isOn("explain.visible") && shown > 0
         // Concealed before it is ordered in: a panel that opens while the HUD is hidden never shows
         panel.setConcealed(exists(mirrorSuspendPath))
         if wanted, !panel.isVisible { panel.orderFrontRegardless() }
@@ -1099,7 +1111,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     /// In front of the other apps' windows on the desktop the user is looking at, without taking focus
     /// from them. A new page, `dw explain --show` and the Explainer button call it: a panel left open on
-    /// another desktop comes here. Nothing else moves the panel between desktops: {@link HUD.bringPageForCard}
+    /// another desktop comes here. Nothing else moves the panel between desktops: {@link HUD.bringPageForDialog}
     /// calls it only for a panel that is on this one.
     func bringToFront() {
         if panel.isVisible { panel.orderFrontOnActiveSpace() }
@@ -1445,7 +1457,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// @param scrolls - Turn to the page and scroll the block into view: the panel is the HUD's own, so it needs no demonstration.
     /// @param then - Gets the block's frame in points from the top left of the display, on the main thread.
     func block(_ n: Int, _ number: Int, scrolls: Bool, then: @escaping (AnnotationLookResult) -> Void) {
-        guard pages.contains(where: { $0.n == n }) else { then(.gone); return }
+        guard isOn, pages.contains(where: { $0.n == n }) else { then(.gone); return }
         if scrolls {
             // Closed by the reader: what the words are about has to be there
             if !settings.isOn("explain.visible") { settings.set("explain.visible", 1) }
@@ -1499,7 +1511,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             guard found["inView"] as? Bool == true else { then(.outOfView); return }
             let frame = CGRect(x: place.minX, y: height - place.maxY, width: place.width, height: place.height)
             let rest = AnnotationRule.rest(on: frame)
-            // Under the Mirror or a card nobody sees it
+            // Under the Mirror or a Dialog nobody sees it
             let isUnder = NSApp.windows.contains {
                 $0 !== self.panel && $0.isVisible && $0.alphaValue > 0 && !$0.ignoresMouseEvents && $0.isOnActiveSpace && $0.level > self.panel.level
                     && $0.frame.contains(NSPoint(x: rest.x, y: height - rest.y))

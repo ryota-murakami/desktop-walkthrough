@@ -19,7 +19,7 @@ export type SideAsk = {
    * an effect before a line `commit` lets it go ({@link commitSide}).
    */
   isSpoken?: boolean
-  /** The reading card that is open as it is spoken: `>next` presses that one alone. */
+  /** The Next dialog that is open as it is spoken: `>next` presses that one alone. */
   card?: string
 }
 

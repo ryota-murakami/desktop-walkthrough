@@ -1227,7 +1227,7 @@ function actMovesWindows(args: readonly string[]): boolean {
 }
 
 /**
- * Identify a foreground Prompt card for the Status bar and the current Answer.
+ * Identify a foreground Dialog for the Status bar and the current Answer.
  * classifyTool calls this only for foreground Bash calls. The shell can still start a background job.
  */
 export function waitsForUser(command: string): boolean {
@@ -1273,7 +1273,7 @@ const NOTE_TEXT = new RegExp(`${DW_IN_TEXT}note["']?\\s`, 'g')
 const WAIT_TEXT = new RegExp(`${DW_IN_TEXT}wait-user["']?\\s`, 'g')
 
 /**
- * Detect the flag that makes a Note or reading card act when a shell command is ambiguous.
+ * Detect the flag that makes a Note or Next dialog act when a shell command is ambiguous.
  * Keep both scans moving forward even when a line names the same command thousands of times.
  *
  * @param command - A global pattern that matches the start of the command.
@@ -1300,7 +1300,7 @@ function looksLikeActionWithFlag(text: string, command: RegExp, flag: RegExp): b
   return false
 }
 
-/** Text that looks like an action, apart from Notes and reading cards with a specific option. */
+/** Text that looks like an action, apart from Notes and Next dialogs with a specific option. */
 const ACTING_TEXT = actingText(HELD_SUBCOMMANDS)
 
 /** Text that looks like a command that acts on another app: {@link ACTING_TEXT} without the commands that begin or end a walkthrough. */

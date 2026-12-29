@@ -9,6 +9,8 @@ import { diff } from './diff/command.ts'
 import type { Dw } from './dw.ts'
 import type { DemonstrationNeed } from './session/demonstration.ts'
 import type { Access } from './session/owner.ts'
+import { stopGate } from './session/stop.ts'
+import { refuseWhenOff } from './session/surfaces.ts'
 import { doctor } from './doctor/command.ts'
 import { ensureHud } from './hud/launch.ts'
 import { die } from './exit.ts'
@@ -98,7 +100,14 @@ export const COMMANDS = {
   note: {
     run: note,
     access: (args) => (args[0] === '--clear' && args.length <= 2 ? 'ends' : 'changes'),
-    demonstration: (_dw, args) => (opensCode(args) ? 'acts' : 'none'),
+    demonstration: (dw, args) => {
+      if (!opensCode(args)) return 'none'
+      // Switched off it is refused here, before the word that it needs a demonstration (issue 354). Read once: a switch that
+      // moves meanwhile must not let it act without one
+      stopGate(dw)
+      refuseWhenOff(dw, 'dw note', 'banner')
+      return 'acts'
+    },
   },
   pause: { run: (dw, args) => pause(dw, args), demonstration: () => 'ends' },
   record: { run: record, access: (args) => (args.length === 0 ? 'reads' : 'changes') },

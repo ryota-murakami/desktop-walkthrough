@@ -87,7 +87,7 @@ func runFirstLaunch(folder: String) -> Never {
             exit(1)
         }
         // The settings' actions the check asked for after the launch (`first-launch-then`, one a line), in their order,
-        // as the card's controls call them
+        // as the Settings card's controls call them
         let actions = ((try? String(contentsOfFile: "\(folder)/first-launch-then", encoding: .utf8)) ?? "")
             .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         // Start dw note without waiting for WebKit. Check hidden startup on a separate launch.
@@ -197,6 +197,7 @@ extension ActingCheck {
           "keycast.show": 0,
           "mirror.summonKey": 0, "side.askKey": 0,
           "mirror.visible": 0,
+          "note.on": 1,
           "stop.hotkey": 0
         }
         """
@@ -578,9 +579,9 @@ extension ActingCheck {
         //   whose size the reset keeps), so the next launch gives 1240 by 60 at the layout's corner, over the menu bar, and
         //   dw stage loses its top;
         //   why_new=W39 reads the reset in the check's own HUD, which is never started again;
-        //   seam=a first launch of this program that performs bar.reset as the card's リセット button does
+        //   seam=a first launch of this program that performs bar.reset as the Settings card's リセット button does
         //   (`first-launch-then`), then a second launch on the same folder (FirstLaunch.swift);
-        //   no_claim=the press on the card's button itself (W34 chooses in the same card); a launch by dw
+        //   no_claim=the press on the Settings card's button itself (W34 chooses in the same Settings card); a launch by dw
         report.test("W49", "after 位置と幅 → リセット the HUD started again starts in Default Layout, and layout.json has top") { expect in
             // Arrange: the layout applied once, and the bar of the layout's size dragged 100 pt down: the reset then keeps
             // its size, and AppKit tells the HUD of the move (windowDidMove)
