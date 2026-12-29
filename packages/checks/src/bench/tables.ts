@@ -142,7 +142,7 @@ export function commandTable(
     : '次へ → the next Note or page, prepared'
   const rows: readonly [Row, string][] = [
     ['hud', '/desktop-walkthrough → the HUD on screen'],
-    ['first-page', '/desktop-walkthrough → the first page or Note'],
+    ['first-page', '/desktop-walkthrough → the first explanation'],
     ['next-prepared', prepared],
   ]
   const ids = rows.map(([row]) => row)

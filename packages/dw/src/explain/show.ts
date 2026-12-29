@@ -24,6 +24,7 @@ import { panelAtBegin, panelRefusal } from '../session/panel.ts'
 import { preparedStepGate } from '../session/preparedStep.ts'
 import { hiddenNote } from '../session/state.ts'
 import { stopGate } from '../session/stop.ts'
+import { offLine, surfaceOn, SURFACE_OFF } from '../session/surfaces.ts'
 import type { PageRequest } from './arguments.ts'
 import { filterMarkdown, firstHeading, problemLines } from './filter.ts'
 import { buildPage, templateFile } from './page.ts'
@@ -353,12 +354,18 @@ const reportFile = (dw: Dw, build: string): string => path.join(dw.paths.explain
  * A page rewritten where the reader does not have it before them, as the HUD says, is not waited for: nobody draws it.
  */
 export async function confirmPage(dw: Dw, page: PublishedPage): Promise<number> {
-  const { number, title, build, under, shown, rewrites } = page
+  const { number, title, build, under, shown, rewrites, record } = page
   if (rewrites && number !== (pageOnScreen(dw, 'top') ?? shown)) {
     dw.out(`explainer: page ${number} rewritten (${title}); the reader sees it when they open it again\n`)
     return 0
   }
   const report = await waitForReport(dw, number, build)
+  if (!report && !surfaceOn(dw, 'explainer')) {
+    // Without a Record the page lies in the panel alone, and comes up there with the switch
+    const where = record === undefined ? 'kept in the panel' : 'saved in the Record'
+    dw.err(`${offLine('dw explain', ['explainer'], `page ${number} is ${where} and is not on the screen`)}\n`)
+    return SURFACE_OFF
+  }
   if (!report) {
     dw.out(
       `explainer: page ${number} written, but the panel did not confirm it rendered (HUD closed?): ${pageHtml(dw, number)}\n`,
@@ -392,6 +399,8 @@ export async function waitForReport(
   const files = [reportFile(dw, build), path.join(dw.paths.explain, 'rendered.json')]
   for (let look = 0; look <= 200; look++) {
     if (look > 0) await dw.sleep(50)
+    // Switched off meanwhile: it is not before the user, also when the panel has drawn it
+    if (!surfaceOn(dw, 'explainer')) return undefined
     for (const file of files) {
       const report = fieldsOf(readJson(file))
       if (report['page'] === number && report['buildId'] === build) return report

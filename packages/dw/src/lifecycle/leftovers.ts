@@ -20,7 +20,12 @@ export const OF_A_WALKTHROUGH = [
   'go-notice',
   'go-checks',
   'go-rules',
-  // The Prompt card, its waiter and its answer
+  // The user's yes to the banner, for this walkthrough alone (dw ask --banner)
+  'banner-granted',
+  // What it said of the two switches (issue 354)
+  'surfaces-told',
+  '.surfaces-told.*',
+  // The Dialog, its waiter and its answer
   'bridge/acting',
   // The Annotations asked for, and how far each request is (issue 319)
   'bridge/annotate',

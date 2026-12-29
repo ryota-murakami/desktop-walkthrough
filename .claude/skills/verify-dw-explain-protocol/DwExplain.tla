@@ -98,7 +98,7 @@ TypeOK ==
     /\ renderedLatest \in {<<0, 0>>} \cup (PageIds \X (1..MaxPages))
     /\ builds \in 0..MaxPages
     /\ pageBuild \in [PageIds -> 0..MaxPages]
-    /\ exitCode \in [Calls -> {-1, 0, 1, 3, 75, 76, 77, 130}]
+    /\ exitCode \in [Calls -> {-1, 0, 1, 3, 75, 76, 77, 78, 130}]
 
 Init ==
     /\ lock7 = NoCall
@@ -260,6 +260,20 @@ TimedOut(c) ==
     /\ UNCHANGED <<staleAck, lock7, pages, current, record, renderedLatest, builds, pageBuild,
                    loaded, reported, num, shown, myBuild>>
 
+(* The user switched the Explainer off during the wait (issue 354): each look
+   reads the switch before the reports, and the call ends at once with
+   "page N is saved in the Record and is not on the screen", exit 78, also
+   when a report of its page is there. It writes nothing: the page stays in
+   the panel and in the record. The switch can go off at any moment of the
+   wait. It claims nothing about a report, so it loses none (AckSound is
+   about exit 3) *)
+SwitchedOff(c) ==
+    /\ pc[c] = "wait"
+    /\ rendered' = rendered \ {<<num[c], myBuild[c]>>}
+    /\ Finish(c, 78)
+    /\ UNCHANGED <<lostAck, staleAck, lock7, pages, current, record, renderedLatest, builds, pageBuild,
+                   loaded, reported, num, shown, myBuild>>
+
 (* --clear: clearRecord (lock 8) *)
 ClearRecord(c) ==
     /\ pc[c] = "clearRecord"
@@ -309,7 +323,7 @@ Next ==
     \/ \E c \in Calls :
          \/ TakeLock(c) \/ LockBusy(c) \/ Number(c) \/ CancelPrepared(c) \/ UnlockEarly(c)
          \/ RmRendered(c) \/ Build(c) \/ Record(c) \/ Unlock(c)
-         \/ CodeRead(c) \/ Confirmed(c) \/ TimedOut(c)
+         \/ CodeRead(c) \/ Confirmed(c) \/ TimedOut(c) \/ SwitchedOff(c)
          \/ ClearRecord(c) \/ ClearIndex(c) \/ ClearRendered(c)
     \/ PanelLoads \/ PanelReports
 

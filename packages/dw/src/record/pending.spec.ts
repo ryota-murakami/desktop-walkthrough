@@ -591,17 +591,9 @@ test("after a forced end the wait gives up within seconds on a lock another dw h
     const next = scratch.writeAt(path.join(scratch.folder, 'next.md'), '# 次\n\n本文\n')
     const file = path.join(record, 'pages/.dw-lock')
     scratch.hold(lock === 'record' ? path.relative(scratch.state, file) : 'explain/.dw-lock')
-    const waiting = scratch.start([
-      'wait-user',
-      '--read',
-      '読んでください',
-      '--until-answered',
-      '--then',
-      'explain',
-      next,
-    ])
-    const card = await eventually(() => scratch.read('ask.json'), 20_000)
-    const { id } = JSON.parse(card) as { id: string }
+    const waiting = scratch.start(['wait-user', '--next', '--until-answered', '--then', 'explain', next])
+    const dialog = await eventually(() => scratch.read('ask.json'), 20_000)
+    const { id } = JSON.parse(dialog) as { id: string }
     scratch.write(`ask-answer.${id}`, `${id} ok\n`)
     // The step has fetched its libraries: it asks for the lock next
     await eventually(() => scratch.calls('curl').length >= 5, 20_000)

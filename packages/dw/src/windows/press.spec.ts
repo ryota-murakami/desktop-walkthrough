@@ -402,9 +402,9 @@ test('dw press and dw click-xy refuse a window while another window of the same 
   expect(actions(sent)).toEqual(['press cmd+return --window-id w-1'])
 })
 
-// Value: protects=issue 165: the Terminal tab of this Claude Code's process comes to the front, and the card goes
+// Value: protects=issue 165: the Terminal tab of this Claude Code's process comes to the front, and the Dialog goes
 //   fails_when=dw chooses another tty, or leaves the old question over the chat; seam=ps and osascript have stand-ins
-test("dw focus-chat selects the Terminal tab by the Claude Code process's tty and retires the Prompt card", async () => {
+test("dw focus-chat selects the Terminal tab by the Claude Code process's tty and retires the Dialog", async () => {
   // Arrange
   const { scratch } = demonstration()
   scratch.write('ask.json', '{"id":"previous"}')
@@ -421,9 +421,9 @@ test("dw focus-chat selects the Terminal tab by the Claude Code process's tty an
   )
 })
 
-// Value: protects=an unanswered card when Claude Code has no tty of the Terminal
-//   fails_when=dw takes the card away, or guesses a chat window from an old window id
-test('dw focus-chat keeps the Prompt card when it cannot find a Terminal tty', async () => {
+// Value: protects=an unanswered Dialog when Claude Code has no tty of the Terminal
+//   fails_when=dw takes the Dialog away, or guesses a chat window from an old window id
+test('dw focus-chat keeps the Dialog when it cannot find a Terminal tty', async () => {
   // Arrange
   const { scratch } = demonstration()
   scratch.write('ask.json', '{"id":"keep"}')

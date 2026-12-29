@@ -10,6 +10,7 @@ import { bridgeAnswers, bridgeWasLoaded } from '../session/bridge.ts'
 import { effortSetting } from '../session/effort.ts'
 import { waitForBridge } from '../session/notices.ts'
 import { hudAlive } from '../session/state.ts'
+import { keepToldSurfaces, surfacesText } from '../session/surfaces.ts'
 import { lateSessionLine } from '../windows/desktopSession.ts'
 import { focusedBrief } from '../windows/focus.ts'
 import { leaveBehind } from './behind.ts'
@@ -30,6 +31,10 @@ export async function reportGo(dw: Dw, started: Started): Promise<void> {
   dw.out(`record:   ${record}\n`)
   if (!restored) dw.out('new:      no pages restored\n')
   dw.out(ownerLine(started))
+  // The next command says it when the user presses a switch after this (`sayChangedSurfaces`)
+  const surfaces = surfacesText(dw)
+  dw.out(`surfaces: ${surfaces}\n`)
+  keepToldSurfaces(dw, generation, surfaces)
   if (session.kind === 'late') dw.out(`${lateSessionLine(dw, session)}\n`)
   else if (session.id === '') dw.out('session:  agent-desktop did not start. Fix: run dw doctor.\n')
   dw.out(`${await rulesOfGo(dw, generation)}\n`)

@@ -269,7 +269,7 @@ private func stateTests(_ report: TestReport) {
         // Arrange: the notch, and a bar whose buttons begin 8 pt right of it and its margin with the long plate beside 停止
         let notch = CGRect(x: 771.5, y: 1085, width: 185, height: 32), bar = CGRect(x: 0, y: 1081, width: 1385, height: 36)
         let keepsPlate = { (hasVoice: Bool) in
-            TrailingSlot.plan(barFrame: bar, plateWidth: 145, hasAskButton: false, hasVoiceButton: hasVoice, notches: [notch]).useFullSlot
+            TrailingSlot.plan(barFrame: bar, plateWidth: 145, hasDialogButton: false, hasVoiceButton: hasVoice, notches: [notch]).useFullSlot
         }
         // Act & Assert: 44 pt more would reach under the notch
         expect.equal([keepsPlate(false), keepsPlate(true)], [true, false], "the long plate stays without the microphone, and makes room for it")
@@ -344,7 +344,7 @@ private func stateTests(_ report: TestReport) {
         expect.equal(turn.beginsQuestion, false, "the same question")
     }
 
-    // Value: protects=issue 323: a question that waited behind many others still knows its card and its place; fails_when=what is
+    // Value: protects=issue 323: a question that waited behind many others still knows its Dialog and its place; fails_when=what is
     //   kept of the first ones goes before their words were asked; seam=samples as numbers
     report.test("U685", "of ten questions whose words come at once each knows where it began") { expect in
         var turn = VoiceTurn()

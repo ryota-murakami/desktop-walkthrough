@@ -12,7 +12,7 @@ func navigationTests(_ report: TestReport) {
 
     // Value: protects=Status bar Navigation; fails_when=a state loses its place or next move; no_claim=rendering
     report.test("U448", "every Status bar state gives its place and next move") { expect in
-        verify(.bar, "starting narration flow aged wholeLine askOpen waitUserOpen answered paused chatQuestion stopped stopPending typing draftWaiting draftLeft sending delivered late notSent retrying restored keptDraft cardFailed layoutApplied layoutTurnedOff layoutRestoreFailed noteClosedNotice waitingIdle preparedStep performing caption preparing compactPreparing other thinking skillUpdating waiting answerPreparing answerArrived", &expect)
+        verify(.bar, "starting narration flow aged wholeLine askOpen waitUserOpen answered paused chatQuestion stopped stopPending typing draftWaiting draftLeft sending delivered late notSent retrying restored keptDraft dialogFailed layoutApplied layoutTurnedOff layoutRestoreFailed noteClosedNotice waitingIdle preparedStep performing caption preparing compactPreparing other thinking skillUpdating waiting answerPreparing answerArrived", &expect)
         expect.equal(Activity.allCases.map { $0 == .skill ? "skillUpdating" : $0.rawValue }.filter { id in
             !NavigationRule.states(.bar).contains { $0.id == id }
         }, [], "unmapped Activity")
@@ -39,9 +39,9 @@ func navigationTests(_ report: TestReport) {
     report.test("U450", "every Note state gives its place and next move") { expect in
         verify(.note, "shown stepper stepperEarlier stepperSelectionElsewhere stepperFolded stepperExpanded folded understood cut codeLink editorLocationUnconfirmed editorFileOfAnotherVersion editorFileUnconfirmed codeLinkUnverified", &expect)
     }
-    // Value: protects=Prompt card Navigation; fails_when=a state loses its place or next move; no_claim=rendering
-    report.test("U451", "every Prompt card state gives its place and next move") { expect in
-        verify(.card, "question userStep reading readingStep feedbackPressed outOfSight notified timedOut waiterGone answered withdrawnByStop", &expect)
+    // Value: protects=Dialog Navigation; fails_when=a state loses its place or next move; no_claim=rendering
+    report.test("U451", "every Dialog state gives its place and next move") { expect in
+        verify(.dialog, "question userStep reading readingStep feedbackPressed outOfSight notified timedOut waiterGone answered withdrawnByStop", &expect)
     }
     // Value: protects=Mirror Navigation; fails_when=a state loses its place or next move; no_claim=rendering
     report.test("U452", "every Mirror state gives its place and next move") { expect in

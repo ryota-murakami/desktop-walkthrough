@@ -5,18 +5,27 @@ import { expect, test } from 'vitest'
 
 import { notesAreShown, plainNoteOf, showsNotes } from '../note/testing.ts'
 import { SESSION, type Outcome, type Scratch } from '../testing/scratch.ts'
-import { acknowledge, asking, type CardJson, cardOf, cardWalkthrough, press, send, YES } from './testing.ts'
+import {
+  acknowledge,
+  asking,
+  type DialogJson,
+  dialogOf,
+  dialogWalkthrough,
+  press,
+  send,
+  YES,
+} from './testing.ts'
 
-/** A wait that ends at once and leaves its card. */
-const LEAVES_CARD = { env: { DW_ASK_WAIT: '0' } }
+/** A wait that ends at once and leaves its Dialog. */
+const LEAVES_DIALOG = { env: { DW_ASK_WAIT: '0' } }
 
-/** What a card asks: its words, its answers, its buttons, and whether it is a reading card. */
-const asks = ({ text, ok, no, buttons, read }: CardJson): unknown[] => [text, ok, no, buttons, read]
+/** What a Dialog asks: its words, its answers, its buttons, and whether it is a Next dialog. */
+const asks = ({ text, ok, no, buttons, read }: DialogJson): unknown[] => [text, ok, no, buttons, read]
 
-/** The card that `dw wait-user` with ARGS puts on the HUD. */
-async function cardFor(scratch: Scratch, ...args: string[]): Promise<CardJson> {
-  await scratch.start(['wait-user', ...args], LEAVES_CARD).done
-  return cardOf(scratch)!
+/** The Dialog that `dw wait-user` with ARGS puts on the HUD. */
+async function dialogFor(scratch: Scratch, ...args: string[]): Promise<DialogJson> {
+  await scratch.start(['wait-user', ...args], LEAVES_DIALOG).done
+  return dialogOf(scratch)!
 }
 
 const PAGE = 'explain/pages/001.md'
@@ -33,78 +42,85 @@ const EXPLAINS_CODE: [string, Record<string, string>][] = [
   ['the Note of a Pause', { 'explain/note.json': `${NOTE},"step":1}`, 'debug/note-pause': 's n a.ts:3\n' }],
 ]
 
-// Value: protects=issue 316: the reading card has 次へ alone and the feedback button 読んでいます, whatever it explains
-//   fails_when=--read is a word of the question, a label is missing, read is not in the card, or code beside the card puts
-//   another button or a field about it on the card
-//   seam=the Notes and pages are written as dw leaves them; no_claim=how the HUD draws the card (W98, W228)
-test('dw wait-user --read opens the reading card: 次へ alone and the feedback button 読んでいます, also while a Note or a page explains code', async () => {
+// Value: protects=issues 316 and 354: a Next dialog has 次へ alone and words of dw's own: the page's number with 読んでいます,
+//   else the plain question, whatever stands beside it
+//   fails_when=a label is missing, read is not in the Dialog, or code beside the Dialog puts another button or a field about
+//   it on the Dialog
+//   seam=the Notes and pages are written as dw leaves them; no_claim=how the HUD draws the Dialog (W98, W228)
+test('dw wait-user --next asks for 次へ alone, with 読んでいます beside a page or a Note, and names the page by its number', async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   // Act
-  const { card, done } = await asking(scratch, ['wait-user', '--read', 'ページ 3 を読んでください'])
-  press(scratch, card)
+  const { dialog, done } = await asking(scratch, ['wait-user', '--next'])
+  press(scratch, dialog)
   const { status } = await done
   const besideCode: unknown[] = []
   for (const [name, files] of EXPLAINS_CODE) {
-    const { scratch: other } = cardWalkthrough()
+    const { scratch: other } = dialogWalkthrough()
     other.record()
     for (const [file, text] of Object.entries(files)) other.write(file, text)
     if (files['explain/note.json']) other.write('explain/note-shown.json', '{"id":"n"}')
-    const beside = await cardFor(other, '--read', '読んでください')
+    const beside = await dialogFor(other, '--next')
     besideCode.push([name, asks(beside), 'code' in beside, other.journal().trimEnd().split('\n').at(-1)])
   }
   // Assert
-  expect([status, asks(card)]).toEqual([0, ['ページ 3 を読んでください', '次へ', '', ['読んでいます'], true]])
+  expect([status, asks(dialog)]).toEqual([0, ['続けますか', '次へ', '', [], true]])
   expect(besideCode).toEqual(
-    EXPLAINS_CODE.map(([name]) => [
-      name,
-      ['読んでください', '次へ', '', ['読んでいます'], true],
-      false,
-      expect.stringMatching(/読んでください（次へ／読んでいます）$/),
-    ]),
+    EXPLAINS_CODE.map(([name]) =>
+      name.startsWith('a page')
+        ? [
+            name,
+            ['解説 1 を読み終えたら', '次へ', '', ['読んでいます'], true],
+            false,
+            expect.stringMatching(/解説 1 を読み終えたら（次へ／読んでいます）$/),
+          ]
+        : [
+            name,
+            ['続けますか', '次へ', '', ['読んでいます'], true],
+            false,
+            expect.stringMatching(/続けますか（次へ／読んでいます）$/),
+          ],
+    ),
   )
 })
 
-// Value: protects=a question goes through the Mirror and leaves the card open, whatever the order of the options (#96)
+// Value: protects=a question goes through the Mirror and leaves the Dialog open, whatever the order of the options (#96)
 //   fails_when=a second answer comes back beside 次へ; no_claim=the press
 test.each([
-  ['before', ['--no', '今日はここまで', '--read', 'X']],
-  ['after', ['--read', 'X', '--no', '今日はここまで']],
-])("--no %s --read is refused with the reading card's rule", async (_order, args) => {
+  ['before', ['--no', '今日はここまで', '--next']],
+  ['after', ['--next', '--no', '今日はここまで']],
+])("--no %s --next is refused with the Next dialog's rule", async (_order, args) => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   // Act
   const { status, output } = await scratch.dw('wait-user', ...args)
   // Assert
   expect([status, output]).toEqual([
-    1,
-    'dw: --no does not go with --read: a reading card has one answer, 次へ. The user asks in the Mirror\n',
+    2,
+    'dw: --no does not go with --next: a Next dialog has one answer, 次へ. The user asks in the Mirror\n',
   ])
-  expect(cardOf(scratch)).toBeUndefined()
+  expect(dialogOf(scratch)).toBeUndefined()
 })
 
-/** A reading card that its wait left open, and a new wait for it. */
+/** A Next dialog that its wait left open, and a new wait for it. */
 async function waitAgain(): Promise<{ scratch: Scratch; line: string; left: number; again: Outcome }> {
-  const { scratch } = cardWalkthrough()
-  const { status: left } = await scratch.start(
-    ['wait-user', '--read', 'ページ 4 を読んでください'],
-    LEAVES_CARD,
-  ).done
-  const { pid, card, done } = await asking(scratch, ['wait-user', '--wait'])
-  const line = scratch.read('bridge/ask-started')!.replace(`${pid} ${card.id}`, '<pid> <card>')
-  press(scratch, card)
+  const { scratch } = dialogWalkthrough()
+  const { status: left } = await scratch.start(['wait-user', '--next'], LEAVES_DIALOG).done
+  const { pid, dialog, done } = await asking(scratch, ['wait-user', '--wait'])
+  const line = scratch.read('bridge/ask-started')!.replace(`${pid} ${dialog.id}`, '<pid> <dialog>')
+  press(scratch, dialog)
   return { scratch, line, left, again: await done }
 }
 
-test('the Bridge sees a new wait on the original reading card', async () => {
+test('the Bridge sees a new wait on the original Next dialog', async () => {
   // Act
   const { line } = await waitAgain()
   // Assert
-  expect(line).toBe(`${SESSION} <pid> <card> 0`)
+  expect(line).toBe(`${SESSION} <pid> <dialog> 0`)
 })
 
-// Value: protects=--wait takes the card's own words; fails_when=it loses the label of 次へ or that it is a reading card
-test('dw wait-user --wait accepts 次へ on the original reading card', async () => {
+// Value: protects=--wait takes the Dialog's own words; fails_when=it loses the label of 次へ or that it is a Next dialog
+test('dw wait-user --wait accepts 次へ on the original Next dialog', async () => {
   // Act
   const { left, again } = await waitAgain()
   // Assert
@@ -112,77 +128,80 @@ test('dw wait-user --wait accepts 次へ on the original reading card', async ()
 })
 
 // Value: protects=an Answer in the Mirror stays when no wait began; fails_when=the Bridge sees a wait before there is a waiter
-test('a missing or already answered card never signals wait entry to the Bridge', async () => {
+test('a missing or already answered Dialog never signals wait entry to the Bridge', async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   // Act
   const missing = await scratch.dw('ask', '--wait')
   scratch.write('ask.json', '{"id":"already","text":"answered"}\n')
   scratch.write('ask-answer.already', 'already ok\n')
   const answered = await scratch.dw('ask', '--wait')
   // Assert
-  expect([missing.status, missing.output]).toEqual([1, 'dw: no pending question to wait for\n'])
+  expect([missing.status, missing.output]).toEqual([
+    77,
+    'dw: no pending question to wait for. A press while nobody waited comes as a message of the HUD: read it, or go on from what the HUD shows now\n',
+  ])
   expect(answered.status).toBe(0)
   expect(scratch.read('bridge/ask-started')).toBeUndefined()
 })
 
-// Value: protects=a card for the user's own step is no reading card; fails_when=it has read or the reading card's buttons,
+// Value: protects=a Dialog for the user's own step is no Next dialog; fails_when=it has read or the Next dialog's buttons,
 //   or its second answer is a pause
-test("できない・中断 on a card for the user's own step still asks what happened", async () => {
+test("できない・中断 on a Dialog for the user's own step still asks what happened", async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
-  const { card, done } = await asking(scratch, ['wait-user', 'ログインしてください'])
+  const { scratch } = dialogWalkthrough()
+  const { dialog, done } = await asking(scratch, ['wait-user', 'ログインしてください'])
   // Act
-  press(scratch, card, 'no')
+  press(scratch, dialog, 'no')
   const { status, output } = await done
   // Assert
-  expect(asks(card)).toEqual(['ログインしてください', '完了しました', 'できない・中断', [], undefined])
+  expect(asks(dialog)).toEqual(['ログインしてください', '完了しました', 'できない・中断', [], undefined])
   expect([status, output]).toEqual([
     1,
     '❌ できない・中断: the user declined / could not do it: ask on the HUD what happened\n',
   ])
 })
 
-// Value: protects=the reading card's own labels go in once every option is read
-//   fails_when=they write over a label given before --read, or a button lands before 読んでいます
-test('--ok and --button beside --read, before it and after it, rename the answers and add a button', async () => {
+// Value: protects=the Next dialog's own labels go in once every option is read
+//   fails_when=they write over a label given before --next
+test('--ok and --button beside --next, before it and after it, rename the answers and add a button', async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   // Act
-  const after = await cardFor(scratch, '--read', 'X', '--ok', '読みました', '--button', 'あとで')
-  const before = await cardFor(scratch, '--ok', '読みました', '--button', 'あとで', '--read', 'X')
+  const after = await dialogFor(scratch, '--next', '--ok', '読みました', '--button', 'あとで')
+  const before = await dialogFor(scratch, '--ok', '読みました', '--button', 'あとで', '--next')
   // Assert
-  const wanted = ['X', '読みました', '', ['読んでいます', 'あとで'], true]
+  const wanted = ['続けますか', '読みました', '', ['あとで'], true]
   expect([asks(after), asks(before)]).toEqual([wanted, wanted])
 })
 
-// Value: protects=a question from the Mirror is answered first, and the card stays for --wait
-//   fails_when=the card ignores it, goes, or loses read; no_claim=the Bridge's delivery
-test('a message from the mirror while a reading card is open ends the wait with 76 and leaves the card', async () => {
+// Value: protects=a question from the Mirror is answered first, and the Dialog stays for --wait
+//   fails_when=the Dialog ignores it, goes, or loses read; no_claim=the Bridge's delivery
+test('a message from the mirror while a Next dialog is open ends the wait with 76 and leaves the Dialog', async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
-  const { done } = await asking(scratch, ['wait-user', '--read', 'ページ 5 を読んでください'])
+  const { scratch } = dialogWalkthrough()
+  const { done } = await asking(scratch, ['wait-user', '--next'])
   // Act
   acknowledge(scratch, send(scratch, 'この関数は何を返しますか'))
   const { status, stderr } = await done
   // Assert
-  expect([status, cardOf(scratch)?.read]).toEqual([76, true])
+  expect([status, dialogOf(scratch)?.read]).toEqual([76, true])
   expect(stderr).toContain('read it and answer it first')
 })
 
-test('dw ask takes no --read', async () => {
+test('dw ask takes no --next', async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   // Act
-  const { status, output } = await scratch.dw('ask', '--read', '読んだら押してください')
+  const { status, output } = await scratch.dw('ask', '--next')
   // Assert
-  expect([status, output, cardOf(scratch)]).toEqual([1, 'dw: dw ask takes no --read\n', undefined])
+  expect([status, output, dialogOf(scratch)]).toEqual([2, 'dw: dw ask takes no --next\n', undefined])
 })
 
-// Value: protects=issue 81: a card for a step says which one of how many: a count that the agent typed was wrong once the run
+// Value: protects=issue 81: a Dialog for a step says which one of how many: a count that the agent typed was wrong once the run
 //   grew
-//   fails_when=the card has a total that the run has not, or the name of another step; no_claim=how the HUD draws it
-test('dw wait-user --read --step names the step of the Note on screen and its count from the run, with the total only for a planned run', async () => {
+//   fails_when=the Dialog has a total that the run has not, or the name of another step; no_claim=how the HUD draws it
+test('dw wait-user --next --step names the step of the Note on screen and its count from the run, with the total only for a planned run', async () => {
   // Arrange
   const { scratch } = notesAreShown('注文の検証')
   const plan = scratch.writeAt(
@@ -193,38 +212,36 @@ test('dw wait-user --read --step names the step of the Note on screen and its co
   await scratch.dw('note', '二つ目', '--step', 'ServiceB')
   await scratch.dw('note', '三つ目', '--step', 'RuleC')
   // Act
-  const planned = await cardFor(scratch, '--read', '--step')
-  const withWords = await cardFor(scratch, '--read', '--step', '読み終えたら 次へ')
+  const planned = await dialogFor(scratch, '--next', '--step')
   scratch.write('step', '計画のない節')
   await scratch.dw('note', '一つ目', '--step', 'First')
   await scratch.dw('note', '二つ目', '--step', 'Second')
-  const unplanned = await cardFor(scratch, '--read', '--step')
+  const unplanned = await dialogFor(scratch, '--next', '--step')
   // The Note on screen is the one to read, also when it is not the step the run is at
   await scratch.dw('note', '一つ目を直した', '--step', 'First（直した）', '--replace', '1')
-  const rewritten = await cardFor(scratch, '--read', '--step')
+  const rewritten = await dialogFor(scratch, '--next', '--step')
   // Assert
-  expect([planned, withWords, unplanned, rewritten].map(({ text }) => text)).toEqual([
-    'ステップ 3/5「RuleC」のメモを読んでください',
-    'ステップ 3/5「RuleC」のメモを読んでください 読み終えたら 次へ',
-    'ステップ 2「Second」のメモを読んでください',
-    'ステップ 1「First（直した）」のメモを読んでください',
+  expect([planned, unplanned, rewritten].map(({ text }) => text)).toEqual([
+    'ステップ 3/5「RuleC」',
+    'ステップ 2「Second」',
+    'ステップ 1「First（直した）」',
   ])
   expect(asks(planned).slice(1)).toEqual(['次へ', '', ['読んでいます'], true])
 })
 
-/** Runs `dw wait-user` with ARGS and says whether it refused them for WHY without a card. */
+/** Runs `dw wait-user` with ARGS and says whether it refused them for WHY without a Dialog. */
 async function isRefused(scratch: Scratch, why: string, ...args: string[]): Promise<boolean> {
   scratch.write('ask.json', '')
-  const { status, stderr } = await scratch.start(['wait-user', ...args], LEAVES_CARD).done
-  return status === 1 && stderr.includes(why) && scratch.read('ask.json') === ''
+  const { status, stderr } = await scratch.start(['wait-user', ...args], LEAVES_DIALOG).done
+  return status === 2 && stderr.includes(why) && scratch.read('ask.json') === ''
 }
 
-// Value: protects=no card asks the user to read a step that is not on the screen
-//   fails_when=the card names step 2 beside an aside or a closed Note, has an empty name, or names a step of an earlier
+// Value: protects=no Dialog asks the user to read a step that is not on the screen
+//   fails_when=the Dialog names step 2 beside an aside or a closed Note, has an empty name, or names a step of an earlier
 //   section; seam=note-shown.json goes as the HUD takes it at ×
-test('dw wait-user --read --step opens no card while an aside shows, after the Note was closed, or in a new section, and --step needs --read', async () => {
+test('dw wait-user --next --step opens no Dialog while an aside shows, after the Note was closed, or in a new section, and --step needs --next', async () => {
   // Arrange: the HUD shows each Note once, so one that is closed stays closed
-  const { scratch, hud } = cardWalkthrough()
+  const { scratch, hud } = dialogWalkthrough()
   let closed = ''
   hud.also(() => {
     const id = plainNoteOf(scratch)?.id
@@ -237,31 +254,31 @@ test('dw wait-user --read --step opens no card while an aside shows, after the N
   // Act
   await scratch.dw('note', '一つ目', '--step', 'First')
   await scratch.dw('note', '脇道', '--title', '補足')
-  const besideAnAside = await isRefused(scratch, NO_STEP, '--read', '--step')
+  const besideAnAside = await isRefused(scratch, NO_STEP, '--next', '--step')
   await scratch.dw('note', '二つ目', '--step', 'Second')
-  const shownAgain = await cardFor(scratch, '--read', '--step')
+  const shownAgain = await dialogFor(scratch, '--next', '--step')
   closed = plainNoteOf(scratch)!.id
   scratch.write('explain/note-shown.json', '{}')
-  const afterClose = await isRefused(scratch, NO_STEP, '--read', '--step')
+  const afterClose = await isRefused(scratch, NO_STEP, '--next', '--step')
   await scratch.dw('note', '二つ目をもう一度', '--step', 'Second', '--replace', '2')
   scratch.write('step', '次の節')
-  const inNewSection = await isRefused(scratch, NO_STEP, '--read', '--step')
-  const withoutRead = await isRefused(scratch, '--step goes with --read', '--step', '手順')
+  const inNewSection = await isRefused(scratch, NO_STEP, '--next', '--step')
+  const withoutNext = await isRefused(scratch, '--step goes with --next', '--step', '手順')
   // Assert
-  expect([besideAnAside, afterClose, inNewSection, withoutRead]).toEqual([true, true, true, true])
-  expect(shownAgain.text).toBe('ステップ 2「Second」のメモを読んでください')
+  expect([besideAnAside, afterClose, inNewSection, withoutNext]).toEqual([true, true, true, true])
+  expect(shownAgain.text).toBe('ステップ 2「Second」')
 })
 
-// Value: protects=a reading card that an earlier version left has a second answer, and its press asks nothing of the user
+// Value: protects=a Next dialog that an earlier version left has a second answer, and its press asks nothing of the user
 //   fails_when=the press reads as "could not do it", so the agent asks what happened; no_claim=which versions wrote one
-test('the second answer of a reading card that an earlier version left pauses the reading', async () => {
+test('the second answer of a Next dialog that an earlier version left pauses the reading', async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   const older = '{"id":"older","read":true,"ok":"次へ","no":"今回はここまで","text":"次を試してください"}'
   scratch.write('ask.json', older)
   // Act
-  const { card, done } = await asking(scratch, ['wait-user', '--wait'])
-  press(scratch, card, 'no')
+  const { dialog, done } = await asking(scratch, ['wait-user', '--wait'])
+  press(scratch, dialog, 'no')
   const { status, stdout } = await done
   // Assert
   expect([status, stdout]).toEqual([
@@ -319,68 +336,107 @@ function shows(scratch: Scratch, all: readonly Shown[]): void {
   for (const one of all) files[one]()
 }
 
-const TEXT = '読んでください'
-const NO_PLACE = `note: nothing is dark around this card: it names no place on the screen. Give the place with --anchor X,Y,W,H. --no-anchor: the text is about nothing on the screen.\n`
-const NO_PLACE_BESIDE_PAGE = `note: nothing is dark around this card: it names no place on the screen. Give the place with --anchor X,Y,W,H, or run dw explain --show before a card for the page. --no-anchor: the text is about nothing on the screen.\n`
-
-/** What stands on the screen, the card that comes, what it says of the page and of its place, and what the agent hears. */
-const CARDS: [Shown[], string[], [boolean | undefined, number[] | null], string][] = [
-  [['page'], ['wait-user', '--read', TEXT], [true, null], ''],
-  [['page', 'older kept Note'], ['wait-user', '--read', TEXT], [true, null], ''],
-  [['page', 'dimming is off'], ['wait-user', '--read', TEXT], [true, null], ''],
-  [['page', 'aside'], ['wait-user', '--read', TEXT], [undefined, null], NO_PLACE_BESIDE_PAGE],
-  [['page', 'back'], ['wait-user', '--read', TEXT], [undefined, null], NO_PLACE_BESIDE_PAGE],
-  [['page', 'hide'], ['wait-user', '--read', TEXT], [undefined, null], NO_PLACE_BESIDE_PAGE],
-  [['page', 'note with a place'], ['wait-user', '--read', TEXT], [undefined, null], ''],
-  [['page', 'aside', 'show'], ['wait-user', '--read', TEXT], [true, null], ''],
-  [['page', 'note without a place'], ['wait-user', '--read', TEXT], [undefined, null], NO_PLACE],
-  [['page', 'kept Note right after the page'], ['wait-user', '--read', TEXT], [undefined, null], ''],
-  [['page', 'note about nothing on the screen'], ['wait-user', '--read', TEXT], [undefined, null], ''],
-  [['page'], ['wait-user', '--read', TEXT, '--no-anchor'], [undefined, null], ''],
-  [['page'], ['wait-user', '--read', TEXT, '--anchor', '1,2,3,4'], [undefined, [1, 2, 3, 4]], ''],
-  [['page'], ['ask', '続けますか'], [undefined, null], ''],
-  [['page'], ['wait-user', 'ログインしてください'], [undefined, null], ''],
-  [['older kept Note'], ['wait-user', '--read', TEXT], [undefined, null], ''],
-  [[], ['wait-user', '--read', TEXT], [undefined, null], NO_PLACE],
-  [[], ['wait-user', '--read', TEXT, '--no-anchor'], [undefined, null], ''],
-  [['dimming is off'], ['wait-user', '--read', TEXT], [undefined, null], ''],
+/** What stands on the screen, the Dialog that comes, and what it says of the page and of its place. */
+const DIALOGS: [Shown[], string[], [boolean | undefined, number[] | null]][] = [
+  [['page'], ['wait-user', '--next'], [true, null]],
+  [
+    ['page', 'older kept Note'],
+    ['wait-user', '--next'],
+    [true, null],
+  ],
+  [
+    ['page', 'dimming is off'],
+    ['wait-user', '--next'],
+    [true, null],
+  ],
+  [
+    ['page', 'aside'],
+    ['wait-user', '--next'],
+    [undefined, null],
+  ],
+  [
+    ['page', 'back'],
+    ['wait-user', '--next'],
+    [undefined, null],
+  ],
+  [
+    ['page', 'hide'],
+    ['wait-user', '--next'],
+    [undefined, null],
+  ],
+  [
+    ['page', 'note with a place'],
+    ['wait-user', '--next'],
+    [undefined, null],
+  ],
+  [
+    ['page', 'aside', 'show'],
+    ['wait-user', '--next'],
+    [true, null],
+  ],
+  [
+    ['page', 'note without a place'],
+    ['wait-user', '--next'],
+    [undefined, null],
+  ],
+  [
+    ['page', 'kept Note right after the page'],
+    ['wait-user', '--next'],
+    [undefined, null],
+  ],
+  [
+    ['page', 'note about nothing on the screen'],
+    ['wait-user', '--next'],
+    [undefined, null],
+  ],
+  [['page'], ['wait-user', '--next', '--no-anchor'], [undefined, null]],
+  [['page'], ['wait-user', '--next', '--anchor', '1,2,3,4'], [undefined, [1, 2, 3, 4]]],
+  [['page'], ['ask', '続けますか'], [undefined, null]],
+  [['page'], ['wait-user', 'ログインしてください'], [undefined, null]],
+  [['older kept Note'], ['wait-user', '--next'], [undefined, null]],
+  [[], ['wait-user', '--next'], [undefined, null]],
+  [[], ['wait-user', '--next', '--no-anchor'], [undefined, null]],
+  [['dimming is off'], ['wait-user', '--next'], [undefined, null]],
 ]
 
-// Value: protects=issue 243: a reading card is for the page when the page is what the agent showed last, and only then; and
-//   the agent hears of a place it forgot, once, and of nothing else
-//   fails_when=a card after a Note, dw explain --back or a demonstration brings the page over what it explains, an older
-//   kept Note holds the page back, a question counts, or the line comes beside a page, beside a Note with a place or with the
-//   switch off; no_claim=what the HUD does with "page", and who writes explain/aside
-test('a reading card is for the page when the page was shown last, and dw says in one line when nothing will be dark', async () => {
+// Value: protects=issue 243: a Next dialog is for the page when the page is what the agent showed last, and only then
+//   fails_when=a Dialog after a Note, dw explain --back or a demonstration brings the page over what it explains, an older
+//   kept Note holds the page back, or a question counts; no_claim=what the HUD does with "page", and who writes explain/aside
+test('a Next dialog is for the page when the page was shown last, and for none after a Note, a demonstration or --back', async () => {
   // Act
   const seen: unknown[] = []
-  for (const [shown, args] of CARDS) {
-    const { scratch } = cardWalkthrough()
+  for (const [shown, args] of DIALOGS) {
+    const { scratch } = dialogWalkthrough()
     shows(scratch, shown)
-    const { stderr } = await scratch.start(args, LEAVES_CARD).done
-    const { page, anchor } = cardOf(scratch)!
-    seen.push([shown, args, [page, anchor], stderr.replace(/^⏳.*\n/m, '')])
+    await scratch.start(args, LEAVES_DIALOG).done
+    const { page, anchor } = dialogOf(scratch)!
+    seen.push([shown, args, [page, anchor]])
   }
-  // The card that is open keeps its own word on it: --wait says nothing
-  const { scratch } = cardWalkthrough()
-  shows(scratch, ['page', 'aside'])
-  scratch.write('ask.json', '{"id":"open","text":"前のカード","read":true}\n')
-  const again = await scratch.start(['wait-user', '--wait', '--read'], LEAVES_CARD).done
+  // A page the user switched off is not on the screen
+  const { scratch: switchedOff } = dialogWalkthrough()
+  shows(switchedOff, ['page'])
+  switchedOff.write('settings.json', '{"explain.on": 0}')
+  await switchedOff.start(['wait-user', '--next'], LEAVES_DIALOG).done
+  // The Dialog that is open keeps its own word on it
+  const { scratch } = dialogWalkthrough()
+  shows(scratch, ['page'])
+  scratch.write('ask.json', '{"id":"open","text":"前の質問","read":true}\n')
+  await scratch.start(['wait-user', '--wait', '--next'], LEAVES_DIALOG).done
   // Assert
-  expect(seen).toEqual(CARDS)
-  expect(again.stderr).not.toContain('nothing is dark')
-  expect(scratch.read('ask.json')).toBe('{"id":"open","text":"前のカード","read":true}\n')
+  expect(seen).toEqual(DIALOGS)
+  expect([dialogOf(switchedOff)?.text, dialogOf(switchedOff)?.page]).toEqual(['続けますか', undefined])
+  expect(scratch.read('ask.json')).toBe('{"id":"open","text":"前の質問","read":true}\n')
 })
 
-/** What dw note says of a place, whether its file says that it needs none, and whether the next card is about an app. */
+/** What dw note says of a place, whether its file says that it needs none, and whether the next Dialog is about an app. */
 async function notePlace(
-  before: Shown | 'card for a page' | undefined,
+  before: Shown | 'a Dialog for a page' | undefined,
   ...args: string[]
 ): Promise<unknown[]> {
-  const { scratch, hud } = cardWalkthrough()
+  const { scratch, hud } = dialogWalkthrough()
   scratch.program('curl', 'exit 22')
   showsNotes(scratch, hud)
-  if (before === 'card for a page') scratch.write('ask.json', '{"id":"c","page":true}')
+  if (before === 'a Dialog for a page') scratch.write('ask.json', '{"id":"c","page":true}')
   else if (before) shows(scratch, [before])
   const { status, stderr } = await scratch.dw('note', ...args)
   return [
@@ -391,19 +447,19 @@ async function notePlace(
   ]
 }
 
-// Value: protects=issue 243: dw note says the same of a Note without a place, and a card after a Note with a place brings no
+// Value: protects=issue 243: dw note says the same of a Note without a place, and a Dialog after a Note with a place brings no
 //   page over that place, also once the user has closed the Note
-//   fails_when=the line comes with --no-anchor, with --anchor, beside a page or while a card for a page is open, or the Note
+//   fails_when=the line comes with --no-anchor, with --anchor, beside a page or while a Dialog for a page is open, or the Note
 //   does not keep that it needs none; no_claim=the Note with --code, whose place dw reads itself
-test('dw note says when it names no place: not with --anchor or --no-anchor, nor beside a page; one with a place turns the next card to the app', async () => {
+test('dw note says when it names no place: not with --anchor or --no-anchor, nor beside a page; one with a place turns the next Dialog to the app', async () => {
   // Act
   const plain = await notePlace(undefined, 'この行です')
   const placed = await notePlace(undefined, 'この行です', '--anchor', '1,2,3,4')
   const aboutNothing = await notePlace(undefined, '用意しています', '--no-anchor')
   const besidePage = await notePlace('page', '用意しています')
-  const besideCard = await notePlace('card for a page', '用意しています')
+  const besideDialog = await notePlace('a Dialog for a page', '用意しています')
   // Assert: the status, the line, noAnchor, and explain/aside
-  expect([plain, placed, aboutNothing, besidePage, besideCard]).toEqual([
+  expect([plain, placed, aboutNothing, besidePage, besideDialog]).toEqual([
     [0, true, undefined, false],
     [0, false, undefined, true],
     [0, false, true, false],
@@ -414,20 +470,20 @@ test('dw note says when it names no place: not with --anchor or --no-anchor, nor
 
 // Value: protects=issue 243: --no-anchor beside a place is a mistake that the agent hears of before anything shows, also for
 //   a prepared Note
-//   fails_when=one of the two wins without a word, a question takes --no-anchor, or the open card is written over
-test('--no-anchor with a place, or on a card that is not a new one to read, is refused, and the open card stays', async () => {
+//   fails_when=one of the two wins without a word, a question takes --no-anchor, or the open Dialog is written over
+test('--no-anchor with a place, or on a Dialog that is no new Next dialog, is refused, and the open Dialog stays', async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   shows(scratch, ['page'])
-  const open = '{"id":"open","text":"前のカード","read":true}\n'
+  const open = '{"id":"open","text":"前の質問","read":true}\n'
   scratch.write('ask.json', open)
   const calls: [string, string][] = [
-    ['wait-user --read x --no-anchor --anchor 1,2,3,4', 'leave out --anchor, or leave out --no-anchor'],
-    ['ask x --no-anchor', '--no-anchor goes with --read'],
-    ['wait-user --wait --no-anchor', '--no-anchor goes with --read'],
-    ['wait-user --wait --read --no-anchor', '--no-anchor goes with --read'],
+    ['wait-user --next --no-anchor --anchor 1,2,3,4', 'leave out --anchor, or leave out --no-anchor'],
+    ['ask x --no-anchor', '--no-anchor goes with --next'],
+    ['wait-user --wait --no-anchor', '--no-anchor goes with --next'],
+    ['wait-user --wait --next --no-anchor', '--no-anchor goes with --next'],
     ['note x --no-anchor --anchor 1,2,3,4', 'leave out --anchor and --code'],
-    ['wait-user --read x --then note x --no-anchor --anchor 1,2,3,4', 'leave out --anchor and --code'],
+    ['wait-user --next --then note x --no-anchor --anchor 1,2,3,4', 'leave out --anchor and --code'],
   ]
   // Act
   const refused = await Promise.all(calls.map(([words]) => scratch.dw(...words.split(' '))))
@@ -449,20 +505,20 @@ const marks = (scratch: Scratch, event: string): number[] =>
     .map(([time]) => Number(time))
 
 // Value: protects=issue 80: the time the user reads is not dw's: the first page's time under dw holds what came before the
-//   card and after the press alone
+//   Dialog and after the press alone
 //   fails_when=dw.out comes when the command ends, or a second one is written at its end
-//   no_claim=a real card on a real HUD (the bench)
+//   no_claim=a real Dialog on a real HUD (the bench)
 test('a wait of 3 s and the note after it count under dw only what came after the press', async () => {
   // Arrange
-  const { scratch, hud } = cardWalkthrough()
+  const { scratch, hud } = dialogWalkthrough()
   scratch.program('curl', 'exit 22')
   showsNotes(scratch, hud)
   scratch.write('timing/dw.tsv', `${Date.now()}\tdw.start\t\n`)
   // Act
-  const { card, done } = await asking(scratch, ['wait-user', '--read', 'read this'])
+  const { dialog, done } = await asking(scratch, ['wait-user', '--next'])
   await new Promise((resolve) => setTimeout(resolve, 3000))
   scratch.write('timing/hud.tsv', `${Date.now()}\tcard.press\tok read\n`)
-  press(scratch, card)
+  press(scratch, dialog)
   const waited = await done
   const noted = await scratch.dw('note', '# A note\n\nRead.')
   const { stdout } = await scratch.dw('timing', '--tsv')
@@ -474,4 +530,22 @@ test('a wait of 3 s and the note after it count under dw only what came after th
   const [, total, , , byDw] = /^first-page.*$/m.exec(stdout)![0].split('\t').map(Number)
   expect(total).toBeGreaterThanOrEqual(2500)
   expect(byDw).toBeLessThanOrEqual(total! - 2000)
+})
+
+// Value: protects=issue 354: the Dialog of a step is as short as any other, and speaks of no Note that the user switched off
+//   fails_when=a long name of a step makes the Dialog higher than its text has room for, or the step of a banner that is off
+//   is named
+test('dw wait-user --next --step cuts a long name of a step, and is refused while the banner is off', async () => {
+  // Arrange
+  const { scratch } = notesAreShown('注文の検証')
+  await scratch.dw('note', '一つ目', '--step', '長'.repeat(200))
+  // Act
+  const { text } = await dialogFor(scratch, '--next', '--step')
+  scratch.write('settings.json', '{"note.on": 0}')
+  scratch.write('ask.json', '')
+  const { status, stderr } = await scratch.start(['wait-user', '--next', '--step'], LEAVES_DIALOG).done
+  // Assert
+  expect(text).toBe(`ステップ 1「${'長'.repeat(52)}…」`)
+  expect([status, stderr]).toEqual([78, expect.stringContaining('説明バナー is OFF')])
+  expect(scratch.read('ask.json')).toBe('')
 })

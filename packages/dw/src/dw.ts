@@ -48,7 +48,7 @@ export interface CallState {
   githubStopped: boolean
   /** A signal ends this call: the command goes no further, and its clean-up runs. */
   ending: boolean
-  /** Between its `dw.in` and its `dw.out` a call counts as running; `user` while a card waits for its answer. */
+  /** Between its `dw.in` and its `dw.out` a call counts as running; `user` while a Dialog waits for its answer. */
   timing: 'off' | 'running' | 'user'
 }
 

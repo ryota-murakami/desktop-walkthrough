@@ -26,7 +26,7 @@ enum StatusLineLayoutRule {
 ///
 /// Why it exists: a check that shows the real HUD plays its sounds too, on this Mac or in a VM beside whoever works or
 /// sleeps there (issue 264). scripts/gui-lock, which every such check goes through, sets DW_HUD_MUTE=1; the user's own
-/// HUD never has it. Read by {@link SoundPlayer}, the Prompt card and its notification.
+/// HUD never has it. Read by {@link SoundPlayer}, the Dialog and its notification.
 enum SoundRule {
     /// @param environment - The HUD's own environment.
     static func isMuted(_ environment: [String: String]) -> Bool { environment["DW_HUD_MUTE"] == "1" }
@@ -60,8 +60,8 @@ enum BridgeAckRule {
     struct FailedDelivery: Equatable {
         /// The message as the Bridge read it from the inbox.
         let text: String
-        /// True for a press on a Prompt card: its words are the card's, not text the user typed.
-        let isCard: Bool
+        /// True for a press on a Dialog: its words are the Dialog's, not text the user typed.
+        let isDialog: Bool
         /// Where the message's line ends in the inbox.
         let lineEnd: Int
         /// When the Bridge gave it up.
@@ -84,7 +84,7 @@ enum BridgeAckRule {
               let failed = obj["failed"] as? [[String: Any]] else { return nil }
         return failed.compactMap { entry in
             guard let lineEnd = entry["offset"] as? Int, let at = entry["at"] as? Double else { return nil }
-            return FailedDelivery(text: entry["text"] as? String ?? "", isCard: entry["card"] as? Bool ?? false,
+            return FailedDelivery(text: entry["text"] as? String ?? "", isDialog: entry["card"] as? Bool ?? false,
                                   lineEnd: lineEnd, at: Date(timeIntervalSince1970: at / 1000))
         }
     }
@@ -314,8 +314,8 @@ enum ActivityRule {
     ///     or `nil` for an older Bridge without `tools: true` (preserves pre-tool-running rules).
     ///   - toolClass: Trimmed contents of `bridge/tool-class` (`"skill"`, `"waiting"`, `"other"`, or `""`).
     ///   - demonstrating: A current demonstration request from dw act.
-    ///   - askOpen: True when a Prompt card is open.
-    ///   - answering: The reading card stayed open after a Prompt ended the wait.
+    ///   - askOpen: True when a Dialog is open.
+    ///   - answering: The Next dialog stayed open after a Prompt ended the wait.
     static func raw(stopped: Bool, busy: Bool?, toolRunning: Bool?, toolClass: String,
                     demonstrating: Bool, askOpen: Bool, answering: Bool = false) -> Activity {
         if stopped { return .stopped }
@@ -745,7 +745,7 @@ extension ActingRule {
 
 /// Which words the Status bar's Answer buttons carry: 質問の回答を準備中 and 回答が届きました, or 準備中 and 回答.
 ///
-/// Why it exists: the buttons grow to the left from the hand or the Explainer's button, and on a bar beside the display
+/// Why it exists: the buttons grow to the left from the Dialog button or the Explainer's button, and on a bar beside the display
 /// notch the long words of both reached under it (issue 353). Asked by {@link HUD.updateAnswerButtons} at every refresh.
 enum AnswerWordsRule {
     /// True when the long words have room.
@@ -835,14 +835,14 @@ enum TrailingSlot {
     ///
     /// @param barFrame - The bar's frame in screen points.
     /// @param plateWidth - Wider of the acting and preparing plate widths.
-    /// @param hasAskButton - True while the prompt hand button is shown on the bar.
+    /// @param hasDialogButton - True while the prompt Dialog button is shown on the bar.
     /// @param hasVoiceButton - True while the microphone is (`voice.mode`, issue 323).
     /// @param notches - Notch rectangles of every display the bar touches, in screen points.
     /// @param margin - Horizontal clearance around each notch ({@link ActingRule.notchMargin}).
     /// @returns Plan describing whether to keep the full slot and any notch-avoidance offsets.
-    static func plan(barFrame: CGRect, plateWidth: Double, hasAskButton: Bool, hasVoiceButton: Bool = false,
+    static func plan(barFrame: CGRect, plateWidth: Double, hasDialogButton: Bool, hasVoiceButton: Bool = false,
                      notches: [CGRect], margin: Double = ActingRule.notchMargin) -> NotchControlPlan {
-        // fixedChrome has room for the hand, not for the microphone
+        // fixedChrome has room for the Dialog button, not for the microphone
         let baseFits = labelFits(barWidth: Double(barFrame.width) - (hasVoiceButton ? 44 : 0), plateWidth: plateWidth)
         let activeNotches = notches.filter { barFrame.minY < $0.maxY && barFrame.maxY > $0.minY }
         guard !activeNotches.isEmpty else {
@@ -850,8 +850,8 @@ enum TrailingSlot {
         }
 
         // Fixed bar layout constants matching buildStatusBar():
-        // barResizeHandle(12) + gap(6) + slot + gap(12) + divider(1) + gap(12) + icons(126, and 44 for each of the hand and the microphone) + gap(12) + status + gap(4) + grip(34)
-        let iconsWidth = 126.0 + (hasAskButton ? 44.0 : 0.0) + (hasVoiceButton ? 44.0 : 0.0)
+        // barResizeHandle(12) + gap(6) + slot + gap(12) + divider(1) + gap(12) + icons(126, and 44 for each of the Dialog button and the microphone) + gap(12) + status + gap(4) + grip(34)
+        let iconsWidth = 126.0 + (hasDialogButton ? 44.0 : 0.0) + (hasVoiceButton ? 44.0 : 0.0)
         let minControlsX = Double(barFrame.minX) + 34.0 + 4.0 + 12.0
 
         func stopRect(trailingInset: Double) -> CGRect {

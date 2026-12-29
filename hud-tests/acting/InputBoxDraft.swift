@@ -435,7 +435,7 @@ extension ActingCheck {
         //   seam=bridge/inbox-failed.json, bridge/feed.jsonl and bridge/ack written as the Bridge writes them, with the
         //   places of the lines the box really wrote; `HUD.updatePending` called as the HUD's 30 Hz timer calls it;
         //   no_claim=that the Bridge writes that record (hooks/register.test.ts), which input a record names by its
-        //   bytes (U369), the card's own controls (W178), and a real key (P-cases);
+        //   bytes (U369), the Dialog's own controls (W178), and a real key (P-cases);
         //   detail=`HUD.noteFailedDeliveries`, `HUD.noteNotDelivered` and `InputBox.restoreUnsent` (issue 126)
         var w177 = Expectation()
         /// The inbox's size: where its last line ends.
@@ -444,8 +444,8 @@ extension ActingCheck {
         var givenUp: [[String: Any]] = []
         /// Write what the Bridge leaves when it gives a message up, in its order: the record that lists it, then a
         /// row in the feed.
-        func bridgeGaveUp(text: String, lineEnd: Int, isCard: Bool = false) {
-            givenUp.append(["at": Date().timeIntervalSince1970 * 1000, "startOffset": 0, "offset": lineEnd, "text": text, "card": isCard])
+        func bridgeGaveUp(text: String, lineEnd: Int, isDialog: Bool = false) {
+            givenUp.append(["at": Date().timeIntervalSince1970 * 1000, "startOffset": 0, "offset": lineEnd, "text": text, "card": isDialog])
             try? JSONSerialization.data(withJSONObject: ["failed": givenUp]).write(to: URL(fileURLWithPath: bridgeInboxFailedPath))
             _ = appendLine(feedPath, ["role": "hud", "text": "✉️ メッセージを渡せませんでした", "ts": 1])
             hud.updatePending()
@@ -513,7 +513,7 @@ extension ActingCheck {
         bridgeGaveUp(text: "二通目", lineEnd: secondEnd)
         settle()
         let writtenSince = [hud.inputBox.text, boxHint, hud.sentenceLabel.stringValue]
-        // Act: a Prompt is sent, then a card's button is pressed (its line written as the card writes it), and the
+        // Act: a Prompt is sent, then a Dialog's button is pressed (its line written as the Dialog writes it), and the
         // Bridge gives the Prompt up
         startOver()
         let beforeButtonEnd = send("ボタンの前に送った文")
@@ -1141,7 +1141,7 @@ extension ActingCheck {
         //   choice cuts the strip's height off a Mirror that is at its least height already;
         //   why_new=W164 changes the zoom; no case changed the layout at a zoom above 100 %;
         //   seam=first launches of this program on a folder of its own, which perform layout.name and layout.name.off
-        //   as the card's items do (FirstLaunch.swift); the zoom is written into settings.json between them;
+        //   as the Settings card's items do (FirstLaunch.swift); the zoom is written into settings.json between them;
         //   no_claim=the menu itself and the move's steps (W72);
         //   detail=chosen, a Mirror at 441 pt clears the bar's strip at 441 pt (`HUD.turnOffLayout`,
         //   `HUD.clearSurfaces`)

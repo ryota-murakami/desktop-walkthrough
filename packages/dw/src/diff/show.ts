@@ -10,6 +10,7 @@ import { isFile, replaceFile, works } from '../os/files.ts'
 import { underLock } from '../os/lock.ts'
 import { journal } from '../record/store.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
+import { offLine, refuseWhenOff, SURFACE_OFF, surfaceOn } from '../session/surfaces.ts'
 import { diffMarkdown, diffPage, type DiffPage } from './page.ts'
 import { diffFile, diffLock, isPace, readDiff, shownCount, type DiffRecord } from './store.ts'
 
@@ -21,7 +22,8 @@ import { diffFile, diffLock, isPace, readDiff, shownCount, type DiffRecord } fro
  * ends the wait.
  */
 export async function showDiff(dw: Dw, args: string[]): Promise<number> {
-  const { n, pace } = showAsk(args)
+  const { n, pace } = showDialog(args)
+  refuseWhenOff(dw, 'dw diff show', 'explainer')
   const file = diffFile(dw)
   if (!isFile(file)) die('dw diff show: this walkthrough has no pull request yet: run dw diff open first')
   const diff = readDiff(file)
@@ -43,7 +45,7 @@ export async function showDiff(dw: Dw, args: string[]): Promise<number> {
   return explained === 0 ? waitForFiles(dw, n, page) : explained
 }
 
-function showAsk(args: readonly string[]): { n: number; pace: number | undefined } {
+function showDialog(args: readonly string[]): { n: number; pace: number | undefined } {
   let n = ''
   let pace = ''
   for (let at = 0; at < args.length; at++) {
@@ -92,7 +94,8 @@ function countShown(file: string, n: number): DiffRecord {
 }
 
 /**
- * Waits until the page's last file is out. Stop, typing and a message end the wait, with their status.
+ * Waits until the page's last file is out. Stop, typing and a message end the wait, with their status, and so does the
+ * Explainer's switch.
  *
  * It looks once also when the files are out already: Stop or a message may have come while the page was made.
  */
@@ -110,6 +113,11 @@ async function waitForFiles(dw: Dw, n: number, page: DiffPage): Promise<number> 
     if (status !== 0) {
       dw.err(`dw diff show: action ${n} is on screen and its files are counted: do not show it again\n`)
       return status
+    }
+    if (!surfaceOn(dw, 'explainer')) {
+      const kept = `the page of action ${n} is kept and its files are counted`
+      dw.err(`${offLine('dw diff show', ['explainer'], kept)}\n`)
+      return SURFACE_OFF
     }
     if (dw.now() >= until) return 0
     await dw.sleep(200)

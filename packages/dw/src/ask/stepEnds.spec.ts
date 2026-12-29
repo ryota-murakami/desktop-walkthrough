@@ -10,7 +10,7 @@ import { eventually, type Scratch, standWhile, type StartOptions } from '../test
 import {
   arm,
   type Asking,
-  cardWalkthrough,
+  dialogWalkthrough,
   press,
   programInPlaceOfStep,
   received,
@@ -33,7 +33,7 @@ ${standWhile(':', '/bin/sleep 0.05')}`
 /** Arms STEP, presses 次へ, and waits until the stand-in has written its file `step`. What is left goes with the test. */
 async function running(scratch: Scratch, step = NOTE, options: StartOptions = {}): Promise<RunningStep> {
   const armed = await arm(scratch, step, options)
-  press(scratch, armed.card)
+  press(scratch, armed.dialog)
   await eventually(() => scratch.read('step'))
   const group = Number(await eventually(() => scratch.read('bridge/acting')))
   onTestFinished(() => {
@@ -59,7 +59,7 @@ test('a step (a Note, a page or a Pause) whose wait was ended by KILL while it r
   // Arrange
   const waits = await Promise.all(
     (['note', 'explain', 'pause'] as const).map(async (kind) => {
-      const { scratch } = cardWalkthrough()
+      const { scratch } = dialogWalkthrough()
       stepIs(scratch, 'echo "$$" > "$DW_HOME/step"\n/bin/sleep 10\ntouch "$DW_HOME/published"')
       return { scratch, wait: await running(scratch, stepOf(scratch, kind)) }
     }),
@@ -76,7 +76,7 @@ test('a step (a Note, a page or a Pause) whose wait was ended by KILL while it r
 //   fails_when=the clean-up ends the step and the wait goes on beside it: it says more, or starts another step
 test('a wait that TERM ends takes its step, its line of ask-waiter and the marker with it, and says nothing more', async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   stepIs(scratch, DEAF)
   const wait = await running(scratch)
   const said = wait.output()
@@ -100,7 +100,7 @@ function beforeNode(scratch: Scratch, code: string): Record<string, string> {
 //   seam=the watcher ends its wait by KILL and goes on once launchd is its parent
 test('a step whose wait was ended by KILL as it started the step does not run', async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   stepIs(scratch)
   const env = beforeNode(
     scratch,
@@ -111,9 +111,9 @@ test('a step whose wait was ended by KILL as it started the step does not run', 
   require('node:fs').writeFileSync(process.env.DW_HOME + '/watcher', String(process.pid))
 }`,
   )
-  const { card, done } = await arm(scratch, NOTE, { env })
+  const { dialog, done } = await arm(scratch, NOTE, { env })
   // Act
-  press(scratch, card)
+  press(scratch, dialog)
   const { status } = await done
   const watcher = Number(await eventually(() => scratch.read('watcher')))
   await eventually(() => !isAlive(watcher), 15_000)
@@ -149,7 +149,7 @@ while (1) {
 //   no_claim=the 100 ms themselves: a clock of up to about 320 ms ends the group within 5 turns too
 test("a step that ignores TERM after its wait's KILL is ended with its group within 5 of the stand-in's 65 ms cycles, also while the watcher's timers fire late", async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   programInPlaceOfStep(scratch, KEEPS_WATCHER_LATE)
   const { pid, group } = await running(scratch)
   // Act
@@ -175,7 +175,7 @@ test("a step that ignores TERM is ended with its group after Stop and after its 
   // Arrange
   const waits = await Promise.all(
     ENDS.map(async (end) => {
-      const { scratch } = cardWalkthrough()
+      const { scratch } = dialogWalkthrough()
       stepIs(scratch, DEAF)
       return { scratch, end, wait: await running(scratch, NOTE, { env: clockSetBack(scratch) }) }
     }),
@@ -191,7 +191,7 @@ test("a step that ignores TERM is ended with its group after Stop and after its 
 
 /** A walkthrough whose prepared Note is the real one: it has a code link, so dw asks gh, which runs BODY. */
 function noteAsksGh(body: string): { scratch: Scratch; step: string[] } {
-  const { scratch, hud } = cardWalkthrough()
+  const { scratch, hud } = dialogWalkthrough()
   showsNotes(scratch, hud)
   scratch.program('gh', body)
   const link = `https://github.com/acme/lib/blob/${'a'.repeat(40)}/src/a.ts#L1`
@@ -255,7 +255,7 @@ test('a child that ignores TERM goes 1 s after the time limit of its program ins
 test("a prepared page or Pause that the wait ended by force has its unsaved page saved under the explainer's lock, a Note has none", async () => {
   // Arrange: page 3 of the panel is not in the Record, as a dw explain that was ended left it
   const endedByStop = async (kind: 'note' | 'explain' | 'pause', isLocked = false): Promise<unknown[]> => {
-    const { scratch } = cardWalkthrough()
+    const { scratch } = dialogWalkthrough()
     const record = twoPageRecord(scratch)
     showThreePages(scratch)
     leaveMark(scratch, record)

@@ -1,7 +1,5 @@
-import path from 'node:path'
-
 import type { Dw } from '../dw.ts'
-import { readPlain } from '../os/files.ts'
+import { settingOn } from '../session/settings.ts'
 
 /** The longest limit that is taken, in seconds */
 const LONGEST = 300
@@ -44,15 +42,4 @@ export function codeDeadline(dw: Dw): number {
 }
 
 /** Whether Code previews are on: `explain.codePreview` in settings.json, on when it is absent or cannot be read. */
-export function codePreviewsOn(dw: Dw): boolean {
-  const found = readPlain(path.join(dw.paths.home, 'settings.json'))
-  if (found.kind !== 'read') return true
-  try {
-    const settings: unknown = JSON.parse(found.bytes.toString('utf8'))
-    if (typeof settings !== 'object' || settings === null) return true
-    const on = (settings as Record<string, unknown>)['explain.codePreview']
-    return on !== 0 && on !== false
-  } catch {
-    return true
-  }
-}
+export const codePreviewsOn = (dw: Dw): boolean => settingOn(dw, 'explain.codePreview', true)

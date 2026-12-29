@@ -13,7 +13,7 @@ extension ActingCheck {
         barNavigation()
         explainerNavigation()
         noteNavigation()
-        cardNavigation()
+        dialogNavigation()
         mirrorNavigation()
         previewNavigation()
         keyNavigation()
@@ -96,7 +96,7 @@ extension ActingCheck {
             checkLine("エージェントは待機中です。ミラーからメッセージを送れます")
             waitAsThisProcess(for: "new")
             checkLine("注文履歴を確認しました")
-            unlink(askWaiterPath)
+            unlink(dialogWaiterPath)
             publish(statusPath, "💬 チャットで質問しています。ターミナルで答えてください")
             checkLine("💬 チャットで質問しています。ターミナルで答えてください")
             publish(statusPath, String(repeating: "注文", count: 80))
@@ -259,9 +259,9 @@ extension ActingCheck {
             expect.equal(reach(within: pageLimit) { self.hud.notePanel.openID == "order" && panel.isVisible }, true, "current Note")
             let folded = hud.notePanel.headers["list"]
             expect.equal(folded?.accessibilityLabel()?.contains("注文一覧"), true, "title")
-            expect.equal(folded?.accessibilityHelp(), "メモを開く", "folded row")
-            expect.equal(folded?.toolTip, "メモを開く", "tooltip")
-            expect.equal(folded?.titleLabel.toolTip, "注文一覧\nメモを開く", "the folded title's tooltip keeps the whole title")
+            expect.equal(folded?.accessibilityHelp(), "説明バナーを開く", "folded row")
+            expect.equal(folded?.toolTip, "説明バナーを開く", "tooltip")
+            expect.equal(folded?.titleLabel.toolTip, "注文一覧\n説明バナーを開く", "the folded title's tooltip keeps the whole title")
             let body = "document.body.innerText"
             expect.equal(reach(within: pageLimit) { self.page(panel, body).contains("ステップ 10/10") }, true, "current step")
             expect.equal(page(panel, body).contains("エディタの選択はステップ 1 のまま"), true, "editor selection")
@@ -285,38 +285,38 @@ extension ActingCheck {
         }
     }
 
-    private func cardNavigation() {
-        // Value: protects=the card's own question and the choice on the bar; fails_when=a card outlives its question or a dormant waiter hides the choice; no_claim=system notification delivery
-        report.test("W228", "the Prompt card names each handover and keeps the answer controls through a timeout") { expect in
+    private func dialogNavigation() {
+        // Value: protects=the Dialog's own question and the choice on the bar; fails_when=a Dialog outlives its question or a dormant waiter hides the choice; no_claim=system notification delivery
+        report.test("W228", "the Dialog names each handover and keeps the answer controls through a timeout") { expect in
             // Arrange
             let question = "注文を確認しますか"
             let line = "❓ 確認待ち：注文を確認しますか（HUDの 続ける／戻る で答えてください）"
-            publishCard(id: "order", text: question, ok: "続ける", no: "戻る", line: line)
+            publishDialog(id: "order", text: question, ok: "続ける", no: "戻る", line: line)
             waitAsThisProcess(for: "order")
             // Act and Assert
             hud.refresh()
-            expect.equal(hud.askLabel.stringValue, question, "question")
-            expect.equal([hud.askOK.label, hud.askNo.label], ["続ける", "戻る"], "two answers")
-            expect.equal(hud.sentenceLabel.stringValue, line, "bar and card agree")
-            unlink(askWaiterPath)
+            expect.equal(hud.dialog.label.stringValue, question, "question")
+            expect.equal([hud.dialog.okButton.label, hud.dialog.noButton.label], ["続ける", "戻る"], "two answers")
+            expect.equal(hud.sentenceLabel.stringValue, line, "bar and Dialog agree")
+            unlink(dialogWaiterPath)
             hud.refresh()
-            expect.equal(hud.askOK.isEnabled, true, "gone waiter")
-            expect.equal(hud.askButton.accessibilityLabel(), "確認の枠を表示／隠す", "bring the card back")
+            expect.equal(hud.dialog.okButton.isEnabled, true, "gone waiter")
+            expect.equal(hud.dialogButton.accessibilityLabel(), "確認の枠を表示／隠す", "bring the Dialog back")
             let step = "🙋 あなたの番：注文を選んでください（終わったらHUDの「完了」）"
-            publishCard(id: "step", text: "注文を選んでください", ok: "完了", no: "戻る", line: step)
+            publishDialog(id: "step", text: "注文を選んでください", ok: "完了", no: "戻る", line: step)
             hud.refresh()
-            expect.equal(hud.askOK.label, "完了", "the user's step")
+            expect.equal(hud.dialog.okButton.label, "完了", "the user's step")
             expect.equal(hud.sentenceLabel.stringValue, step, "step and next move")
-            publish(askPath, #"{"id":"reading","read":true,"text":"注文の説明を読んでください","ok":"次へ","no":"","buttons":["読んでいます"]}"#)
+            publish(dialogPath, #"{"id":"reading","read":true,"text":"注文の説明を読んでください","ok":"次へ","no":"","buttons":["読んでいます"]}"#)
             hud.refresh()
-            let extras = hud.askExtras.arrangedSubviews.compactMap { ($0 as? CapsuleButton)?.label }
+            let extras = hud.dialog.extras.arrangedSubviews.compactMap { ($0 as? CapsuleButton)?.label }
             expect.equal(extras, ["読んでいます"], "reading actions")
-            expect.equal(hud.askOK.label, "次へ", "reading card")
+            expect.equal(hud.dialog.okButton.label, "次へ", "Next dialog")
             Session.stop(true)
             hud.refresh()
-            expect.equal(hud.askPanel.isVisible, false, "withdrawn by Stop")
+            expect.equal(hud.dialog.panel.isVisible, false, "withdrawn by Stop")
             Session.stop(false)
-            unlink(askPath)
+            unlink(dialogPath)
             hud.refresh()
         }
     }
@@ -513,7 +513,7 @@ extension ActingCheck {
 
     private func mainMenuKeys() {
         // Value: protects=the keys every Mac app has work while the user types in the Mirror, and lose nothing they typed
-        //   fails_when=Command-Comma opens no settings, Command-W closes the Mirror under the open card or clears the Draft,
+        //   fails_when=Command-Comma opens no settings, Command-W closes the Mirror under the open Dialog or clears the Draft,
         //   Command-H leaves the HUD in sight, or Command-Q ends it although the menu bar shows the app before it
         //   seam=key events handed to the main menu, as AppKit does; no_claim=which app the keyboard goes back to
         report.test("W491", "Command-Comma opens the settings, Command-W closes them and then the Mirror with the Draft kept, Command-H hides the HUD, and Command-Q does nothing") { expect in
@@ -598,28 +598,28 @@ extension ActingCheck {
     }
 
     private func notifications() {
-        // Value: protects=every card out of sight is notified once, whatever macOS says of the permission, and goes with its card
-        //   fails_when=a card is not shown without the permission, macOS is asked at every card, a card that closed while macOS
-        //   was asked still gets a notification, or one stays after its card or the HUD
+        // Value: protects=every Dialog out of sight is notified once, whatever macOS says of the permission, and goes with its Dialog
+        //   fails_when=a Dialog is not shown without the permission, macOS is asked at every Dialog, a Dialog that closed while macOS
+        //   was asked still gets a notification, or one stays after its Dialog or the HUD
         //   seam=a stand-in for Notification Center; no_claim=what macOS shows (tried in the VM)
-        report.test("W494", "a card out of sight is notified without buttons until macOS allows them, macOS is asked once, and a notification goes with its card") { expect in
+        report.test("W494", "a Dialog out of sight is notified without buttons until macOS allows them, macOS is asked once, and a notification goes with its Dialog") { expect in
             // Arrange
             let system = StandInNotifications()
             var plain: [String] = []
-            let notifier = AskNotifier(system: system) { plain.append($0.askID) }
-            func card(_ id: String) -> AskNotificationPayload {
-                AskNotificationPayload(askID: id, title: "確認", question: "読んでください", okLabel: "次へ", noLabel: "", urgency: .active)
+            let notifier = DialogNotifier(system: system) { plain.append($0.dialogID) }
+            func dialog(_ id: String) -> DialogNotificationPayload {
+                DialogNotificationPayload(dialogID: id, title: "確認", question: "読んでください", okLabel: "次へ", noLabel: "", urgency: .active)
             }
             // Act: before the question, after a refusal, then allowed
-            for (id, permission) in [("1", AskNotificationRule.Permission.notAsked), ("2", .refused), ("3", .allowed), ("4", .allowed)] {
-                notifier.deliver(card(id))
+            for (id, permission) in [("1", DialogNotificationRule.Permission.notAsked), ("2", .refused), ("3", .allowed), ("4", .allowed)] {
+                notifier.deliver(dialog(id))
                 system.answer?(permission)
             }
-            // Act: a card that closes before macOS has answered, one that closes later, and the end of the HUD
-            notifier.deliver(card("5"))
-            notifier.cancel(askID: "5")
+            // Act: a Dialog that closes before macOS has answered, one that closes later, and the end of the HUD
+            notifier.deliver(dialog("5"))
+            notifier.cancel(dialogID: "5")
             system.answer?(.allowed)
-            notifier.cancel(askID: "3")
+            notifier.cancel(dialogID: "3")
             notifier.withdrawAll()
             // Assert
             expect.equal(plain, ["1", "2"], "without buttons")
@@ -632,13 +632,13 @@ extension ActingCheck {
 
 /// Notification Center as W494 plays it: it says what the test says, and keeps what it was asked.
 private final class StandInNotifications: NotificationDelivery {
-    var answer: ((AskNotificationRule.Permission) -> Void)?
+    var answer: ((DialogNotificationRule.Permission) -> Void)?
     private(set) var asked = 0
     private(set) var shown: [String] = []
     private(set) var withdrawn: [[String]] = []
 
-    func permission(_ answer: @escaping (AskNotificationRule.Permission) -> Void) { self.answer = answer }
+    func permission(_ answer: @escaping (DialogNotificationRule.Permission) -> Void) { self.answer = answer }
     func askForPermission() { asked += 1 }
-    func show(_ payload: AskNotificationPayload, open: [AskNotificationPayload]) { shown.append(payload.askID) }
+    func show(_ payload: DialogNotificationPayload, open: [DialogNotificationPayload]) { shown.append(payload.dialogID) }
     func withdraw(askIDs: [String]) { withdrawn.append(askIDs.sorted()) }
 }

@@ -118,7 +118,17 @@ ${JAPANESE}`,
   // Assert
   expect(status).toBe(0)
   expect(scratch.read('lock')).toBe('free')
-  expect(labels(stdout)).toEqual(['hud', 'record', 'new', 'owner', 'session', 'rules', 'ime', 'checks'])
+  expect(labels(stdout)).toEqual([
+    'hud',
+    'record',
+    'new',
+    'owner',
+    'surfaces',
+    'session',
+    'rules',
+    'ime',
+    'checks',
+  ])
 })
 
 /** Shell text of a HUD beside which a Bridge of SESSION answers SECONDS after its start. */

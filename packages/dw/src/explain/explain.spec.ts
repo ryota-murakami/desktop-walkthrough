@@ -404,7 +404,7 @@ test('a resume brings a stacked page back over its page, and as a page of its ow
   ])
 })
 
-// Value: protects=次へ on a card about a page says how much of that page was read, not of one stacked over it; with no page on
+// Value: protects=次へ on a Dialog about a page says how much of that page was read, not of one stacked over it; with no page on
 //   screen the one the panel would show counts
 //   fails_when=the brief follows the newest page while an earlier one is before the reader
 //   seam=what the HUD writes about the pages on screen; no_claim=that the HUD writes it (W322)
@@ -422,7 +422,7 @@ test('after 次へ dw says how much of the page under the stacked ones was read'
     '{"pages":{"1":{"read":[0],"total":1},"2":{"read":[0,1],"total":4},"3":{"read":[],"total":2}}}',
   )
   const next = async (): Promise<Outcome> => {
-    const waiting = scratch.start(['wait-user', '--read', '読んでください', '--no-anchor'])
+    const waiting = scratch.start(['wait-user', '--next', '--no-anchor'])
     const { id } = JSON.parse(await eventually(() => scratch.read('ask.json'), 20_000)) as { id: string }
     scratch.write(`ask-answer.${id}`, `${id} ok\n`)
     const outcome = await waiting.done
@@ -499,7 +499,7 @@ test('--over takes a value wherever dw reads the options of dw explain', async (
   const scratch = makePageScratch()
   const stacked = page(scratch, 'c.md', STACKED)
   scratch.write('timing/walkthrough', 'd1ad5422')
-  const card = ['wait-user', '--read', '読んでください', '--no-anchor', '--then', 'explain']
+  const card = ['wait-user', '--next', '--no-anchor', '--then', 'explain']
   // Act: a page that has a source, and two steps, of which one has none
   const places = [pagePlace(['--over', '2.1']), pagePlace(['-', '--over', '2.1'])]
   const refused = await scratch.dw(...card, '--over', '2')

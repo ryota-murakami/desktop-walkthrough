@@ -12,7 +12,7 @@ import { isAlive } from '../os/process.ts'
  * nobody's.
  *
  * '' stands for a walkthrough started outside Claude Code. Compared byte for byte, so a walkthrough started with no
- * session takes a call with none. Called by the dispatcher, by a card before it arms a step, at every look of a
+ * session takes a call with none. Called by the dispatcher, by a Dialog before it arms a step, at every look of a
  * prepared step, and by dw end once it holds bridge.lock (issue 185).
  */
 export function ownerOfAnother(dw: Dw): string | undefined {
@@ -87,10 +87,10 @@ export type Access =
  * Ends the call, with 2, when another session owns the walkthrough and the command is not for it (issue 185).
  *
  * A call outside Claude Code (Terminal, scripts/dw-bench) is no session that lost the walkthrough: it is taken, except
- * for a step it would arm on the owner's card. Nothing is refused while nobody owns a walkthrough. Called by the
+ * for a step it would arm on the owner's Dialog. Nothing is refused while nobody owns a walkthrough. Called by the
  * dispatcher before anything else runs, for every command that does not start a walkthrough.
  *
- * @param armsStep - The command is a card with `--then`: a prepared step runs for the owner alone.
+ * @param armsStep - The command is a Dialog with `--then`: a prepared step runs for the owner alone.
  */
 export function refuseAnotherSession(dw: Dw, command: string, access: Access, armsStep = false): void {
   const owner = ownerOfAnother(dw)

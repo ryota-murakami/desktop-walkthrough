@@ -1,6 +1,7 @@
 import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
+import { refuseWhenOff } from '../session/surfaces.ts'
 import { markAction } from '../narration/status.ts'
 import { bringToFront, focusedBrief } from './focus.ts'
 import { listWindows } from './list.ts'
@@ -48,6 +49,7 @@ export async function stage(dw: Dw, [window = '', asked = '']: string[]): Promis
     die('usage: dw stage <w-ID> [explainer width in percent of the screen, default 42]')
   }
   await gate(dw)
+  refuseWhenOff(dw, 'dw stage', 'explainer')
   const { app, explainer, bar } = await placeStage(dw, window, Number(percent))
   dw.out(
     `stage: ${window} ${app.width}pt wide on the left | explainer ${explainer.width}pt on the right | ${bar}\n`,

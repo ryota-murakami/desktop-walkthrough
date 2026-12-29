@@ -110,10 +110,10 @@ extension HUD {
         updateListening()
     }
 
-    /// Whether something that explains is on the screen: a page, a Note, a card, an Annotation or a Demonstration.
+    /// Whether something that explains is on the screen: a page, a Note, a Dialog, an Annotation or a Demonstration.
     private var isExplaining: Bool {
         guard !hudHidden else { return false }
-        return explainer.panel.isVisible || notePanel.panel.isVisible || askPanel.isVisible || !annotations.written.isEmpty || demonstration != nil
+        return explainer.panel.isVisible || notePanel.panel.isVisible || dialog.panel.isVisible || !annotations.written.isEmpty || demonstration != nil
     }
 
     /// Open or close the microphone, and show on the bar which it is. Called on every refresh tick, and right after the

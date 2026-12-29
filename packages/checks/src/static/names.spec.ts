@@ -1,0 +1,46 @@
+import { expect, test } from 'vitest'
+
+import { repository, stepOfCheck } from '../testing/tree.ts'
+import { oneNameForEachSurface } from './names.ts'
+
+const RULE = 'a surface has one name, the one of GLOSSARY.md (issue 354): use the new one'
+
+// Value: protects=issue 354: the Dialog, the Next dialog and 説明バナー keep one name in the code, on the screen and in the
+//   manual
+//   fails_when=an old name in a rule of today is not found, or the record of an incident, an ADR or a built file is told to
+//   change its words; no_claim=names that GLOSSARY.md does not list as gone
+test('scripts/check names a line of today that calls the Dialog, the Next dialog or the banner by an old name, and leaves the records alone', () => {
+  // Arrange
+  const today = repository({
+    'GLOSSARY.md': ['**Dialog**:'],
+    'SKILL.md': ['Open a Prompt card.', 'Run `$DW wait-user --step --read "x"`.'],
+    'hud/Note.swift': ['let label = "メモを閉じる"'],
+    'references/pitfalls.md': ['| a reading card covered it | a Prompt card | Move the reading card | W1 |'],
+  })
+  const records = repository({
+    'GLOSSARY.md': ['_Avoid_: Prompt card (its name until issue 354)'],
+    'docs/adr/0001.md': ['The Prompt card stays.'],
+    'references/incidents.md': ['| The Prompt card covered the title |'],
+    'references/pitfalls.md': ['| a reading card covered it | a Prompt card | Move the Next dialog | W1 |'],
+    'packages/dw/dist/dw.mjs': ['// Prompt card'],
+    'packages/dw/src/note/note.spec.ts': ["const text = 'ただのメモ'"],
+  })
+  // Act
+  const found = oneNameForEachSurface(today)
+  const left = oneNameForEachSurface(records)
+  // Assert
+  expect(found).toEqual([
+    expect.stringMatching(/^SKILL\.md:1:.*\(now: Dialog\)$/),
+    expect.stringMatching(/^SKILL\.md:2:.*\(now: dw wait-user --next\)$/),
+    expect.stringMatching(/^hud\/Note\.swift:1:.*\(now: 説明バナー\)$/),
+    expect.stringMatching(/^references\/pitfalls\.md:1:.*\(now: Next dialog\)$/),
+    RULE,
+  ])
+  expect(left).toEqual([])
+  expect(oneNameForEachSurface(repository({ 'SKILL.md': ['A Dialog.'] }))).toEqual([
+    'GLOSSARY.md is not there: it names the surfaces',
+  ])
+  expect(stepOfCheck('one name for each surface: no name that GLOSSARY.md took away')).toBe(
+    oneNameForEachSurface,
+  )
+})

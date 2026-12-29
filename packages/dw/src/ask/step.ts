@@ -2,6 +2,8 @@ import { fstatSync } from 'node:fs'
 import path from 'node:path'
 import { isatty } from 'node:tty'
 
+import { match } from 'ts-pattern'
+
 import { localPair } from '../codeLinks/index.ts'
 import { pauseArguments } from '../debug/pauseArguments.ts'
 import type { Dw } from '../dw.ts'
@@ -10,7 +12,8 @@ import { filterMarkdown, problemLines } from '../explain/filter.ts'
 import { noteAsk, noteOptionsRefusal, opensCode, unknownOption } from '../note/options.ts'
 import { isFile, readText, remove, replaceFile, works } from '../os/files.ts'
 import { readStandardInput } from '../os/stdin.ts'
-import type { CardKind } from './arguments.ts'
+import { refuseWhenBothOff, refuseWhenOff } from '../session/surfaces.ts'
+import type { DialogKind } from './arguments.ts'
 import { valuesProblems } from './values.ts'
 
 /** What a prepared step can be. */
@@ -22,14 +25,14 @@ const isStepKind = (word: string | undefined): word is StepKind =>
 /** Where the step's standard input comes from: nowhere, what dw itself was given, or the bytes that dw has read of that. */
 export type StepInput = 'none' | 'given' | Buffer
 
-/** The command that 次へ on a reading card runs. */
+/** The command that 次へ on a Next dialog runs. */
 export interface PreparedStep {
   kind: StepKind
   /** What stands behind the command */
   args: string[]
   /** The Markdown, its file, or `-` for standard input; '' for a Pause */
   source: string
-  /** The source was a file when its card opened: gone at 次へ, it is no text to show, whatever its name */
+  /** The source was a file when its Dialog opened: gone at 次へ, it is no text to show, whatever its name */
   wasFile: boolean
   input: StepInput
 }
@@ -38,12 +41,12 @@ export interface PreparedStep {
 const wordsOf = ({ kind, args }: Pick<PreparedStep, 'kind' | 'args'>): string => [kind, ...args].join(' ')
 
 /**
- * Reads the words behind --then before the card opens. Ends the command with 2 for a step that 次へ could not run: said now,
+ * Reads the words behind --then before the Dialog opens. Ends the command with 2 for a step that 次へ could not run: said now,
  * while the user has not read for it (issue 172).
  */
 export async function preparedStep(
   dw: Dw,
-  command: CardKind,
+  command: DialogKind,
   words: readonly string[],
 ): Promise<PreparedStep> {
   const [kind, ...args] = words
@@ -55,6 +58,12 @@ export async function preparedStep(
     )
   }
   if (command !== 'wait-user' || !isStepKind(kind)) throw new Exit(2, notAStep(words.join(' ')))
+  // Before the user is asked to press for something that would not show
+  match(kind)
+    .with('note', () => refuseWhenOff(dw, 'dw wait-user --then note', 'banner'))
+    .with('explain', () => refuseWhenOff(dw, 'dw wait-user --then explain', 'explainer'))
+    .with('pause', () => refuseWhenBothOff(dw, 'dw wait-user --then pause', args.includes('--no-page')))
+    .exhaustive()
   const source = await stepSource(
     dw,
     { kind, args, wasFile: false },
@@ -128,7 +137,7 @@ const FLAGS = {
  * cannot run as given, once that was said.
  *
  * The words are read as dw note and dw explain read them: a word an option takes as its value is never an option or the
- * source. The form of a page's --page is left to dw explain. Called before the card opens, and again at 次へ, right before
+ * source. The form of a page's --page is left to dw explain. Called before the Dialog opens, and again at 次へ, right before
  * the step starts: a file gone since then is no Note that shows its name (issue 172).
  *
  * @param fix - The line that says what to do: for a step whose words cannot run, and for one whose source cannot.
@@ -223,24 +232,24 @@ function checkPage(dw: Dw, source: string, input: StepInput): void {
 export type KeptSource = { wasFile: boolean } | 'not kept'
 
 /**
- * Keeps a prepared Note's source that is a file with its card, in ask-step-file (`<card id> <source>`).
+ * Keeps a prepared Note's source that is a file with its Dialog, in ask-step-file (`<Dialog id> <source>`).
  *
- * Why: armed again with --wait after a message, the step still needs that file at 次へ, gone or not by then. A new card
- * without such a file removes the line of the card it replaces; dw start and dw end remove the file. Called under
- * .ask-lock by the dw that holds the open card, before its card or its waiter goes out, so a dw whose card a newer one
- * replaced never writes over the newer card's line.
+ * Why: armed again with --wait after a message, the step still needs that file at 次へ, gone or not by then. A new Dialog
+ * without such a file removes the line of the Dialog it replaces; dw start and dw end remove the file. Called under
+ * .ask-lock by the dw that holds the open Dialog, before its Dialog or its waiter goes out, so a dw whose Dialog a newer one
+ * replaced never writes over the newer Dialog's line.
  */
 export function keepSource(
   dw: Dw,
-  card: { id: string; isNew: boolean },
+  dialog: { id: string; isNew: boolean },
   step: PreparedStep | undefined,
 ): KeptSource {
   const file = path.join(dw.paths.home, 'ask-step-file')
-  const line = `${card.id} ${step?.source ?? ''}`
+  const line = `${dialog.id} ${step?.source ?? ''}`
   const isNote = step?.kind === 'note'
   if (isNote && step.wasFile) {
     return works(() => replaceFile(file, line)) ? { wasFile: true } : 'not kept'
   }
-  if (card.isNew) works(() => remove(file))
-  return { wasFile: !card.isNew && isNote && readText(file) === line }
+  if (dialog.isNew) works(() => remove(file))
+  return { wasFile: !dialog.isNew && isNote && readText(file) === line }
 }

@@ -158,18 +158,18 @@ enum ExplainRule {
     ///
     /// @param id - The selection's name ({@link nextID}).
     /// @param title - The title of the page it is on.
-    /// @param card - The question of the Prompt card that is open; nil without one.
+    /// @param dialog - The question of the Dialog that is open; nil without one.
     /// @returns The `text` of the inbox line.
     ///
     /// @example
     /// // [HUD] Explain「部分適用」（ページ 4「Cart の合計」の「値の流れ」）
     /// // 選んだ所だけを説明する 1 ページを書き、dw explain - --over 4.2 で上に重ねて出してください。
-    static func message(_ selection: ExplainSelection, id: String, page: Int, title: String, card: String?) -> String {
+    static func message(_ selection: ExplainSelection, id: String, page: Int, title: String, dialog: String?) -> String {
         let short = selection.inOneLine(60)
         let place = "ページ \(page)「\(title)」" + (selection.heading.isEmpty ? "" : "の「\(selection.heading)」") + (selection.isDiagram ? "の図" : "")
         var lines = ["[HUD] \(label)「\(short)」（\(place)）",
                      "選んだ所だけを説明する 1 ページを書き、dw explain - --over \(id) で上に重ねて出してください。"]
-        if let card { lines.append("確認「\(card)」は開いたままです。") }
+        if let dialog { lines.append("確認「\(dialog)」は開いたままです。") }
         /// A part of its own under its name, when there is anything to say.
         func add(_ name: String, _ text: String) { if !text.isEmpty { lines += ["", name + "：", text] } }
         if selection.isDiagram {

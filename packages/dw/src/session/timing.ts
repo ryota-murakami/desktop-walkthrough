@@ -26,7 +26,8 @@ import { recordDir } from '../record/store.ts'
  */
 
 /** The events `dw` writes. */
-export type DwEvent = 'dw.start' | 'dw.hud' | 'dw.page' | 'dw.note' | 'dw.in' | 'dw.out' | 'hud.page'
+export type DwEvent =
+  'dw.start' | 'dw.hud' | 'dw.page' | 'dw.note' | 'dw.annotate' | 'dw.in' | 'dw.out' | 'hud.page'
 /** The words `dw` may add to an event: a closed list, so no text of the user's gets into the log. */
 export type DwDetail = '' | 'front' | 'front problem' | 'keep' | 'step' | 'plain'
 
@@ -38,7 +39,7 @@ export interface TimingLine {
 }
 
 const EVENTS = new Set(
-  'dw.start dw.hud dw.page dw.note dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent side.sent side.look side.text prompt turn.start turn.end tool.start tool.end question.asked question.answered reply.first'.split(
+  'dw.start dw.hud dw.page dw.note dw.annotate dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent side.sent side.look side.text prompt turn.start turn.end tool.start tool.end question.asked question.answered reply.first'.split(
     ' ',
   ),
 )
@@ -105,7 +106,7 @@ export function timingCommandEnd(dw: Dw): void {
   timingMark(dw, 'dw.out')
 }
 
-/** A card is on screen: `dw` does not run while the user reads. Called once the card is there. */
+/** A Dialog is on screen: `dw` does not run while the user reads. Called once the Dialog is there. */
 export function timingUserAway(dw: Dw): void {
   if (dw.call.timing !== 'running') return
   dw.call.timing = 'user'

@@ -3,11 +3,11 @@ import { expect, test } from 'vitest'
 import { eventually, makeScratch } from '../testing/scratch.ts'
 
 // Value: protects=issue 71: a dw on its way out looks at ask-waiter and removes its own line under the lock that another dw
-//   publishes its card and its line under
-//   fails_when=the look and the removal go without the lock: another dw's line would be the one removed, and its card's answer
+//   publishes its Dialog and its line under
+//   fails_when=the look and the removal go without the lock: another dw's line would be the one removed, and its Dialog's answer
 //   would find nobody waiting; no_claim=the HUD's reading of ask-waiter (W94)
 test('a dw removes its own line from ask-waiter under the lock: no other dw publishes between its look and the removal', async () => {
-  // Arrange: a card is open, and another dw holds the lock when the answer comes
+  // Arrange: a Dialog is open, and another dw holds the lock when the answer comes
   const scratch = makeScratch()
   scratch.own()
   scratch.hud()

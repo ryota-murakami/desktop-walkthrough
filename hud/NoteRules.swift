@@ -69,25 +69,25 @@ enum NoteRule {
         return "\(index + 1)/\(kept.count)"
     }
 
-    /// The title a row shows: the Note's own, else `メモ`.
-    static func shownTitle(_ title: String) -> String { title.isEmpty ? "メモ" : title }
+    /// The title a row shows: the Note's own, else `説明バナー`.
+    static func shownTitle(_ title: String) -> String { title.isEmpty ? "説明バナー" : title }
 
-    /// What VoiceOver reads for a row: `メモ 2/3、<title>`, without the place where the row shows none.
+    /// What VoiceOver reads for a row: `説明バナー 2/3、<title>`, without the place where the row shows none.
     static func accessibilityLabel(of row: NoteRow, in rows: [NoteRow]) -> String {
         let place = Self.place(of: row.id, in: rows).map { " \($0)" } ?? ""
-        return "メモ\(place)、\(shownTitle(row.title))"
+        return "説明バナー\(place)、\(shownTitle(row.title))"
     }
 
-    /// What VoiceOver says when a Note arrives: `メモ「<title>」（3 件中 3）`, without the count where the
+    /// What VoiceOver says when a Note arrives: `説明バナー「<title>」（3 件中 3）`, without the count where the
     /// row shows no place.
     static func arrivalAnnouncement(of row: NoteRow, in rows: [NoteRow]) -> String {
         let kept = rows.filter(\.kept)
         let count = place(of: row.id, in: rows) == nil ? "" : "（\(kept.count) 件中 \((kept.firstIndex { $0.id == row.id } ?? 0) + 1)）"
-        return "メモ「\(shownTitle(row.title))」\(count)"
+        return "説明バナー「\(shownTitle(row.title))」\(count)"
     }
 
     /// The bar's line, for 4 s, when a sixth kept Note closed the oldest.
-    static func oldestClosedLine(title: String) -> String { "古いメモ「\(shownTitle(title))」を閉じました" }
+    static func oldestClosedLine(title: String) -> String { "古い説明バナー「\(shownTitle(title))」を閉じました" }
 
     /// The label of the lines `dw code` marked: `L53-59`, or `L53` for one line.
     static func linesLabel(from: Int, to: Int) -> String { from == to ? "L\(from)" : "L\(from)-\(to)" }

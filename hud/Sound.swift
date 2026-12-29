@@ -15,7 +15,7 @@ let hudMuted = SoundRule.isMuted(ProcessInfo.processInfo.environment)
 /// Why it exists: a mark, an understood note and a cleared page each answer with a sound of their
 /// own weight (quiet for what happens often, a fanfare only for a cleared page), and the same sound
 /// may be asked for again before it has ended. Each call gets a player of its own, kept until it
-/// finishes. Created and owned by {@link HUD}; called from Reading.swift and AskPrompt.swift. The
+/// finishes. Created and owned by {@link HUD}; called from Reading.swift and Dialog.swift. The
 /// "feedback.sound" and "feedback.volume" settings switch and scale it.
 final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     /// File contents by sound name, read on first use.

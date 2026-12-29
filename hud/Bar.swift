@@ -28,7 +28,7 @@ final class BarResizeHandle: HoverCursorView {
 /// Why it exists: a borderless `NSButton` is as wide as its words, and on a coloured plate they touched its ends.
 /// The two of them are {@link HUD.answerPreparingButton} and {@link HUD.answerArrivedButton}.
 final class AnswerButton: NSButton {
-    /// Room on each side of the words. With more, both buttons, ⌄, the hand and the microphone do not fit beside the notch
+    /// Room on each side of the words. With more, both buttons, ⌄, the Dialog button and the microphone do not fit beside the notch
     /// of Default Layout, not even with the short words ({@link AnswerWordsRule}).
     private static let sideRoom: CGFloat = 8
     private static let words = NSFont.systemFont(ofSize: 13, weight: .semibold)
@@ -379,20 +379,20 @@ extension HUD {
         divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.35).cgColor
 
         // Each toggle wears the colour of the surface it stands for and is lit while that surface is
-        // before the user; the hand, orange like its card, also gets an orange plate
+        // before the user; the Dialog button, orange like its Dialog, also gets an orange plate
         explainerButton.activeSymbol = "book.fill"
         explainerButton.activeTint = explainAccent
         mirrorButton.activeSymbol = "bubble.left.and.text.bubble.right.fill"
         mirrorButton.activeTint = accent
-        askButton.activeSymbol = "hand.raised.fill"
-        askButton.activeTint = .systemOrange
-        askButton.activeFill = NSColor.systemOrange.withAlphaComponent(0.35)
-        askButton.isHidden = true
+        dialogButton.activeSymbol = "hand.raised.fill"
+        dialogButton.activeTint = .systemOrange
+        dialogButton.activeFill = NSColor.systemOrange.withAlphaComponent(0.35)
+        dialogButton.isHidden = true
         // Each button is as high as the bar's rule makes it (barControlHeight), its symbol's alignment
         // insets left out: on a bar as thin as the menu bar they made a button's fill reach past the
         // bar's edges, and each symbol a button of another height
         voiceButton.isHidden = true
-        for button in [askButton, explainerButton, voiceButton, mirrorButton, settingsButton] { button.hasExactFrame = true }
+        for button in [dialogButton, explainerButton, voiceButton, mirrorButton, settingsButton] { button.hasExactFrame = true }
         sentenceIcon.imageScaling = .scaleNone
         // The two labels read the HUD's clock and follow its settings; the acting label shows only while
         // the agent has the Mac, the preparing label only between two stretches of a walkthrough
@@ -434,11 +434,11 @@ extension HUD {
             answerButtons.addArrangedSubview(button)
         }
         for (part, term) in [(barContent, .statusBar), (sentenceIcon, .sentenceIcon), (sentenceLabel, .sentence), (answerPreparingButton, .answerButtons),
-                             (answerArrivedButton, .answerButtons), (wholeLineButton, .wholeLineButton), (askButton, .promptCardButton),
+                             (answerArrivedButton, .answerButtons), (wholeLineButton, .wholeLineButton), (dialogButton, .dialogButton),
                              (explainerButton, .explainerButton), (voiceButton, .microphone), (mirrorButton, .mirrorButton), (settingsButton, .settingsButton),
                              (actingLabel, .actingLabel), (preparingLabel, .preparingLabel), (compactActingMark, .compactActingMark), (stopButton, .stopButton),
                              (stateBadge, .stateBadge), (barResizeHandle, .resizeHandle)] as [(NSView, UITerm)] { part.uiTerm = term }
-        for v in [barGrip, sentenceIcon, sentenceLabel, answerButtons, askButton, explainerButton, voiceButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, compactActingMark, stopButton, stateBadge, barResizeHandle] as [NSView] {
+        for v in [barGrip, sentenceIcon, sentenceLabel, answerButtons, dialogButton, explainerButton, voiceButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, compactActingMark, stopButton, stateBadge, barResizeHandle] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(v)
         }
@@ -459,17 +459,20 @@ extension HUD {
         let controlsGap = settingsButton.trailingAnchor.constraint(equalTo: divider.leadingAnchor, constant: -12)
         controlsDividerGap = controlsGap
         // No width and no gap while it is hidden: the status line keeps that room
-        let askSlot = askButton.widthAnchor.constraint(equalToConstant: 0)
-        let askGap = askButton.trailingAnchor.constraint(equalTo: explainerButton.leadingAnchor, constant: 0)
-        askButtonWidth = askSlot
+        let dialogSlot = dialogButton.widthAnchor.constraint(equalToConstant: 0)
+        let dialogGap = dialogButton.trailingAnchor.constraint(equalTo: explainerButton.leadingAnchor, constant: 0)
+        dialogButtonWidth = dialogSlot
         // The microphone too takes no room while the setting is off
         let voiceSlot = voiceButton.widthAnchor.constraint(equalToConstant: 0)
         let voiceGap = explainerButton.trailingAnchor.constraint(equalTo: voiceButton.leadingAnchor, constant: 0)
         voiceButtonWidth = voiceSlot
         voiceButtonGap = voiceGap
-        askButtonGap = askGap
+        dialogButtonGap = dialogGap
+        // Nor does the Explainer button while the Explainer is switched off
+        let explainSlot = explainerButton.widthAnchor.constraint(equalToConstant: 38)
+        explainButtonWidth = explainSlot
         // Nor do the buttons about the user's questions, and ⌄, while none of them shows (updateAnswersGap)
-        let answersGap = answerButtons.trailingAnchor.constraint(equalTo: askButton.leadingAnchor)
+        let answersGap = answerButtons.trailingAnchor.constraint(equalTo: dialogButton.leadingAnchor)
         self.answersGap = answersGap
         // The leading symbol takes room only while a line has one
         let iconSlot = sentenceIcon.widthAnchor.constraint(equalToConstant: 0)
@@ -490,10 +493,10 @@ extension HUD {
             sentenceLabel.trailingAnchor.constraint(equalTo: answerButtons.leadingAnchor, constant: -12),
             answersGap,
             answerButtons.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            askSlot,
-            askGap,
-            askButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            askButton.heightAnchor.constraint(equalToConstant: 36),
+            dialogSlot,
+            dialogGap,
+            dialogButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            dialogButton.heightAnchor.constraint(equalToConstant: 36),
             sentenceLabel.topAnchor.constraint(equalTo: box.topAnchor),
             sentenceLabel.bottomAnchor.constraint(equalTo: box.bottomAnchor),
             voiceGap,
@@ -502,7 +505,7 @@ extension HUD {
             voiceButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             voiceButton.heightAnchor.constraint(equalToConstant: 36),
             explainerButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            explainerButton.widthAnchor.constraint(equalToConstant: 38),
+            explainSlot,
             explainerButton.heightAnchor.constraint(equalToConstant: 36),
             mirrorButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -6),
             mirrorButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
@@ -551,7 +554,7 @@ extension HUD {
             barResizeHandle.widthAnchor.constraint(equalToConstant: 12),
         ])
         // The controls shrink with a thin bar: their heights are set by layoutBarForHeight()
-        barControlHeights = [askButton, explainerButton, voiceButton, mirrorButton, settingsButton, stopButton, stateBadge, divider].map { view in
+        barControlHeights = [dialogButton, explainerButton, voiceButton, mirrorButton, settingsButton, stopButton, stateBadge, divider].map { view in
             box.constraints.first { $0.firstItem === view && $0.firstAttribute == .height }
                 ?? view.constraints.first { $0.firstAttribute == .height }!
         }
@@ -652,7 +655,7 @@ extension HUD {
         if let glass = barGlass, barUsesGlass {
             updateBarGlassView(glass, cornerRadius: radius, tintColor: barGlassTintColor(stopped: isStopOn()))
         }
-        for control in [askButton, explainerButton, voiceButton, mirrorButton, settingsButton, stopButton, stateBadge] as [NSView] {
+        for control in [dialogButton, explainerButton, voiceButton, mirrorButton, settingsButton, stopButton, stateBadge] as [NSView] {
             control.layer?.cornerRadius = controlHeight / 2
         }
         // Never under 13 points, the system's size for a line of text on the Mac
@@ -664,7 +667,7 @@ extension HUD {
         preparingLabel.showPreparing(shortcut: settings.isOn("stop.hotkey") ? ShortcutConflictRule.stopDisplay : nil)
         let plate = Double(max(actingLabel.plateWidth, preparingLabel.plateWidth))
         let notchPlan = TrailingSlot.plan(barFrame: panel.frame, plateWidth: plate,
-                                          hasAskButton: !askButton.isHidden, hasVoiceButton: !voiceButton.isHidden, notches: notchRects())
+                                          hasDialogButton: !dialogButton.isHidden, hasVoiceButton: !voiceButton.isHidden, notches: notchRects())
         actingLabelFits = notchPlan.useFullSlot
         slotWidth?.constant = CGFloat(TrailingSlot.width(plateWidth: plate, labelFits: actingLabelFits))
         slotTrailingGap?.constant = -CGFloat(6.0 + notchPlan.slotTrailingInset)
@@ -874,7 +877,7 @@ extension HUD {
 
     /// Settings → ステータスバー → 位置と幅 → リセット: back to Default Layout, under the menu bar of the
     /// screen the bar is on, kept in the bar's three files as a chosen layout is, and the Explainer, the
-    /// Mirror and a placed Prompt card out from under it ({@link HUD.clearSurfaces}).
+    /// Mirror and a placed Dialog out from under it ({@link HUD.clearSurfaces}).
     func resetBarFrame() {
         try? FileManager.default.removeItem(atPath: positionPath)
         try? FileManager.default.removeItem(atPath: widthPath)
@@ -895,7 +898,7 @@ extension HUD {
         MirrorFocusRule.typingLine(for: draftHold, summon: Shortcut(packed: settings.value("mirror.summonKey"))?.display)
     }
 
-    /// The Mirror's button carries the dot of a waiting card while a draft left over 30 s waits in the Mirror
+    /// The Mirror's button carries the dot of a waiting Dialog while a draft left over 30 s waits in the Mirror
     /// ({@link DraftHold.left}): the agent no longer waits for it, and the user sees where it is. Called by
     /// {@link HUD.refresh}.
     func showDraftOnMirrorButton() {
@@ -903,18 +906,34 @@ extension HUD {
     }
 
     /// Show the prompt's button on the bar while a question is open, and take it away afterwards.
-    /// Called by {@link HUD.updateAsk} on every refresh tick.
-    func setAskButton(shown: Bool) {
-        guard askButton.isHidden == shown else { return }
-        askButton.isHidden = !shown
-        askButtonWidth?.constant = shown ? 38 : 0
-        askButtonGap?.constant = shown ? -6 : 0
+    /// Called by {@link HUD.updateDialog} on every refresh tick.
+    func setDialogButton(shown: Bool) {
+        guard dialogButton.isHidden == shown else { return }
+        dialogButton.isHidden = !shown
+        dialogButtonWidth?.constant = shown ? 38 : 0
+        layoutDialogGap()
         if !shown {
-            askButton.isActive = false
-            askButton.badgeColor = nil
+            dialogButton.isActive = false
+            dialogButton.badgeColor = nil
         }
         // Showing or hiding the prompt button changes the icon cluster's width near the display notch
         if !notchRects().isEmpty { layoutBarForHeight() }
+    }
+
+    /// Take the Explainer button off the bar while the Explainer is switched off, and put it back with it.
+    /// Called when the bar is built and by {@link HUD.applySetting}.
+    func updateExplainButton() {
+        guard explainerButton.isHidden == explainer.isOn else { return }
+        explainerButton.isHidden = !explainer.isOn
+        explainButtonWidth?.constant = explainer.isOn ? 38 : 0
+        layoutDialogGap()
+        updateAnswersGap()
+        if !notchRects().isEmpty { layoutBarForHeight() }
+    }
+
+    /// The gap right of the Dialog button: none while it is hidden, nor beside a Explainer button that takes no room.
+    private func layoutDialogGap() {
+        dialogButtonGap?.constant = dialogButton.isHidden || explainerButton.isHidden ? 0 : -6
     }
 
     /// True when the bar takes the pointer at a point on screen: over a control or a handle.
@@ -956,7 +975,14 @@ extension HUD {
     /// {@link HUD.updateAnswerButtons} and {@link HUD.updateWholeLine}.
     func updateAnswersGap() {
         let isEmpty = answerButtons.arrangedSubviews.allSatisfy(\.isHidden)
-        answersGap?.constant = isEmpty ? 0 : -answerButtons.spacing
+        // Without the Dialog button and the Explainer button the next button's own gap is there already
+        answersGap?.constant = isEmpty || (dialogButton.isHidden && explainerButton.isHidden) ? 0 : -answerButtons.spacing
+    }
+
+    /// The button right of the Answer buttons: the Dialog button while a Dialog is open, else the Explainer button, else the next one that shows.
+    var besideAnswers: NSView {
+        let next: [NSView] = [dialogButton, explainerButton, voiceButton]
+        return next.first { !$0.isHidden } ?? mirrorButton
     }
 
     /// Keep clicks on the text going through to the app. Only the button can open this panel.
@@ -1007,7 +1033,7 @@ extension HUD {
 
     /// The bar's buttons that show: a height handle leaves the pointer to them.
     var shownBarButtons: [NSView] {
-        [wholeLineButton, answerPreparingButton, answerArrivedButton, askButton, explainerButton, voiceButton, mirrorButton, settingsButton, stopButton].filter { !$0.isHidden }
+        [wholeLineButton, answerPreparingButton, answerArrivedButton, dialogButton, explainerButton, voiceButton, mirrorButton, settingsButton, stopButton].filter { !$0.isHidden }
     }
 
     /// The height handle that takes the pointer at a point on screen.
@@ -1036,7 +1062,7 @@ extension HUD {
     /// (accepting mouse events, hovering a button or holding a resize/grip cursor).
     private var barHasPointerState: Bool {
         !panel.ignoresMouseEvents || barEdgeHovered
-            || askButton.isHovered || explainerButton.isHovered || voiceButton.isHovered || mirrorButton.isHovered
+            || dialogButton.isHovered || explainerButton.isHovered || voiceButton.isHovered || mirrorButton.isHovered
             || settingsButton.isHovered || stopButton.isHovered
     }
 
@@ -1079,22 +1105,22 @@ extension HUD {
         // Fast path: off-bar moves with no active bar state do a single O(1) rect check
         guard BarPointerRule.needsUpdate(pointer: mouse, barFrame: panel.frame,
                                          barIsActive: barHasPointerState, leftButtonDown: leftButtonDown) else { return }
-        let askRect = askButton.isHidden ? nil : screenRect(of: askButton)
-        let explainRect = screenRect(of: explainerButton)
+        let dialogRect = dialogButton.isHidden ? nil : screenRect(of: dialogButton)
+        let explainRect = explainerButton.isHidden ? nil : screenRect(of: explainerButton)
         let voiceRect = voiceButton.isHidden ? nil : screenRect(of: voiceButton)
         let mirrorRect = screenRect(of: mirrorButton)
         let settingsRect = screenRect(of: settingsButton)
         let stopRect = stopButton.isHidden ? nil : screenRect(of: stopButton)
         let resizeRect = screenRect(of: barResizeHandle)
         let gripRect = screenRect(of: barGrip)
-        askButton.isHovered = askRect?.contains(mouse) ?? false
-        explainerButton.isHovered = explainRect.contains(mouse)
+        dialogButton.isHovered = dialogRect?.contains(mouse) ?? false
+        explainerButton.isHovered = explainRect?.contains(mouse) ?? false
         voiceButton.isHovered = voiceRect?.contains(mouse) ?? false
         mirrorButton.isHovered = mirrorRect.contains(mouse)
         settingsButton.isHovered = settingsRect.contains(mouse)
         stopButton.isHovered = stopRect?.contains(mouse) ?? false
         let extra = [wholeLineButton, answerPreparingButton, answerArrivedButton].filter { !$0.isHidden }.map { screenRect(of: $0) }
-        let shownButtons = [askRect, explainRect, voiceRect, mirrorRect, settingsRect, stopRect].compactMap { $0 } + extra
+        let shownButtons = [dialogRect, explainRect, voiceRect, mirrorRect, settingsRect, stopRect].compactMap { $0 } + extra
         let controls = shownButtons + [resizeRect, gripRect]
         let heightHandles = [screenRect(of: barTopHandle), screenRect(of: barBottomHandle)]
         let heightHandle = BarPointerRule.heightHandleIndex(at: mouse, shownButtons: shownButtons, heightHandles: heightHandles)
@@ -1139,7 +1165,7 @@ extension HUD {
         guard let request = try? String(contentsOfFile: demonstrationPath, encoding: .utf8) else { return nil }
         let turn = modTurnId ?? (modBusy == nil ? "none" : "busy")
         let size = (try? FileManager.default.attributesOfItem(atPath: inboxPath)[.size] as? NSNumber)?.int64Value ?? 0
-        guard !hudHidden, settings.isOn("border.performing"), mode == "running", modBusy != false, !exists(askPath),
+        guard !hudHidden, settings.isOn("border.performing"), mode == "running", modBusy != false, !exists(dialogPath),
               let written = mtime(demonstrationPath), -written.timeIntervalSinceNow < 30,
               let gen = try? String(contentsOfFile: "\(bridgeDir)/watch.gen", encoding: .utf8),
               request.hasPrefix("\(getpid())/\(gen.trimmingCharacters(in: .newlines))/\(turn)/\(size)/act-") else {
@@ -1183,8 +1209,8 @@ extension HUD {
         let toolClass = runningInfo?.isEmpty == false ? runningInfo ?? "" : fallbackClass
         let raw = ActivityRule.raw(stopped: isStopOn(), busy: modBusy, toolRunning: toolRunning,
                                    toolClass: toolClass.trimmingCharacters(in: .whitespacesAndNewlines),
-                                   demonstrating: demonstration != nil, askOpen: exists(askPath),
-                                   answering: askIsReadingCard && !answers.preparing.isEmpty)
+                                   demonstrating: demonstration != nil, askOpen: exists(dialogPath),
+                                   answering: dialog.isNext && !answers.preparing.isEmpty)
         // A queued turn starting within one refresh of the previous turn's end carries a new turnId
         // even though no refresh tick saw busy == false: end the previous turn's acting hold cleanly
         let turnChanged = lastActivityTurnId != nil && modTurnId != nil && lastActivityTurnId != modTurnId
@@ -1210,7 +1236,7 @@ extension HUD {
     /// @param activity - The session's state ({@link HUD.currentActivity}).
     /// @param modeLine - The status line of a mode that changed in this refresh (stopped, typing,
     ///   running again); nil when the mode did not change.
-    /// @param announcedQuestion - True only when updateAsk spoke in this refresh.
+    /// @param announcedQuestion - True only when updateDialog spoke in this refresh.
     func applyActivity(_ activity: Activity, modeLine: String?, announcedQuestion: Bool) {
         let changed = activity != lastActivity
         lastActivity = activity
@@ -1227,7 +1253,7 @@ extension HUD {
         if hudHidden {
             pendingGiveBack = nil
         } else if ActingRule.isGiveBack(before: lastHandoff, after: handoff, modeLine: modeLine, hudHidden: false) {
-            // A question already tells VoiceOver the agent is waiting. An older card can stay
+            // A question already tells VoiceOver the agent is waiting. An older Dialog can stay
             // open through another turn, whose handoff still needs its own announcement.
             if !announcedQuestion {
                 pendingGiveBack = (ActingRule.givesBackLine, actingClock() + ActingRule.giveBackDelay)
@@ -1351,6 +1377,7 @@ extension HUD {
     /// The Explainer button: bring the explainer forward when it is open on another desktop or another
     /// window covers it (the button is then not lit, see {@link Explainer.isInSight}), otherwise show or hide it.
     @objc func toggleExplainer() {
+        guard explainer.isOn else { return }
         if settings.isOn("explain.visible"), explainer.isOnAnotherSpace || explainer.isCovered {
             explainer.bringToFront()
         } else {

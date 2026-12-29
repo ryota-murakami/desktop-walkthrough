@@ -30,7 +30,7 @@ interface Block {
  * The faults of the ```values blocks of a page, in the words and the order in which explainer/page.html reports them.
  *
  * Why it exists: a page prepared for 次へ came up wrong in four of twelve cases, and the user waited half a minute more for
- * the right one (issue 80). Called before the reading card opens; not again at 次へ, where a page with a problem is better
+ * the right one (issue 80). Called before the Next dialog opens; not again at 次へ, where a page with a problem is better
  * than none.
  *
  * The rules are the page's own (parseValues and drawValues): fixtures/values-blocks/pages.json holds both to them. Only

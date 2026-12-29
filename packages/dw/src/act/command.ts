@@ -1,7 +1,7 @@
 import path from 'node:path'
 
 import { clearAnnotations } from '../annotate/request.ts'
-import { withdrawCard } from '../ask/card.ts'
+import { withdrawDialog } from '../ask/dialog.ts'
 import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
 import { ensureHud } from '../hud/launch.ts'
@@ -17,6 +17,7 @@ import { gate, yieldToUser } from '../session/gate.ts'
 import { ownerOfAnother } from '../session/owner.ts'
 import { bridgeWord, hiddenHud, hudAlive } from '../session/state.ts'
 import { stopGate } from '../session/stop.ts'
+import { refuseWhenOff } from '../session/surfaces.ts'
 import { actArguments, windowsOf } from './arguments.ts'
 import { readyDemonstration } from './arrange.ts'
 import type { Arrangement } from './screen.ts'
@@ -29,7 +30,7 @@ const UNCHANGED = 'nothing was changed'
  * --end` gives the Mac back.
  *
  * Nobody is asked: the user watches, and the Stop button ends it. It waits only while they write in the HUD. What can never
- * come is said before anything is taken away: the demonstration that runs, the open Prompt card, the Annotations (issue
+ * come is said before anything is taken away: the demonstration that runs, the open Dialog, the Annotations (issue
  * 244). The words go on the Status bar.
  */
 export async function act(dw: Dw, args: string[]): Promise<number> {
@@ -55,7 +56,7 @@ export async function act(dw: Dw, args: string[]): Promise<number> {
     die(`the walkthrough or its turn is another one since dw act began: ${UNCHANGED}`)
   clearAnnotations(dw)
   endDemonstration(dw)
-  await withdrawCard(dw)
+  await withdrawDialog(dw)
   const said = await say(dw, [text])
   if (said !== 0) return said
   const request = demonstrationRequest(dw, context)
@@ -81,6 +82,8 @@ export async function screenBefore(dw: Dw, arrangement: Arrangement): Promise<vo
     )
   }
   if (arrangement.kind === 'asIs') return
+  // Before a window moves: the panel would not come to its half
+  if (arrangement.kind === 'explainer') refuseWhenOff(dw, 'dw act --right explainer', 'explainer')
   await actProgram(dw, UNCHANGED)
   await openWindows(dw, windowsOf(arrangement), UNCHANGED)
   if (arrangement.kind === 'explainer' && !hasPage(dw)) {

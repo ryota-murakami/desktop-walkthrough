@@ -1,6 +1,6 @@
 // The preview check's cases of the reading panels around the code previews (issue 84): every edge and grip
 // sets its cursor from an always-active tracking area (W50), one outline width for every surface (W51), a click
-// in the Explainer sends a Prompt card behind it (W52), Command-C in an Explainer page and in a Note (W53), the
+// in the Explainer sends a Dialog behind it (W52), Command-C in an Explainer page and in a Note (W53), the
 // Explainer button lit only while the Explainer is in sight (W54, with a window of another process over the panel),
 // a number in a table cell kept on one line (W55), the window server told that the HUD sets the pointer's
 // shape while another app is active (W56), and a click on a code link that starts an editor, in an Explainer
@@ -53,7 +53,7 @@ extension PreviewCheck {
     func readingPanels() {
         showsCursorsFromAlwaysActiveAreas()
         drawsOneOutlineWidth()
-        sendsTheCardBehindAtAClick()
+        sendsTheDialogBehindAtAClick()
         copiesFromAPageAndANote()
         litsTheBookButtonOnlyInSight()
         keepsANumberInATableOnOneLine()
@@ -974,13 +974,13 @@ extension PreviewCheck {
 
     private func drawsOneOutlineWidth() {
         // Value: protects=issue 84, the outlines of the panels were two or three points thick and each one different: the
-        //   bar, the Explainer, the Note panel, the Mirror, the Prompt card, the settings card and a code preview draw their
+        //   bar, the Explainer, the Note panel, the Mirror, the Dialog, the settings card and a code preview draw their
         //   outline one point wide;
         //   fails_when=the outline of one of these surfaces is not one point wide;
         //   why_new=no case read an outline's width;
         //   seam=the layers of the surfaces' own root views, as the surfaces set them;
         //   no_claim=the outlines' colours (they tell the surfaces apart), and the Key display (no outline);
-        //   detail=the bar, the Explainer, the Note panel, the Mirror, the Prompt card, the settings card and a code
+        //   detail=the bar, the Explainer, the Note panel, the Mirror, the Dialog, the settings card and a code
         //   preview draw their outline one point wide (`surfaceBorderWidth`)
         report.test("W51", "every surface draws its outline one point wide") { expect in
             // Arrange: a code preview made, so its panel exists
@@ -988,7 +988,7 @@ extension PreviewCheck {
             _ = hover(Fixture.board)
             let layers: [(String, CALayer?)] = [("the bar", hud.box.layer), ("the Explainer", explainer.panel.contentView?.layer),
                                                 ("the Note panel", hud.notePanel.panel.contentView?.layer), ("the Mirror", hud.mirrorRoot.layer),
-                                                ("the Prompt card", hud.askPanel.contentView?.layer),
+                                                ("the Dialog", hud.dialog.panel.contentView?.layer),
                                                 ("the settings card", hud.settingsCard.list?.window?.contentView?.layer)]
                 + previews.panels.prefix(1).map { ("a code preview", $0.panel.contentView?.layer) }
             // Act
@@ -1002,58 +1002,58 @@ extension PreviewCheck {
         }
     }
 
-    private func sendsTheCardBehindAtAClick() {
-        // Value: protects=issue 84, the prompt card stayed over the page being read: a click in the Explainer sends a card
+    private func sendsTheDialogBehindAtAClick() {
+        // Value: protects=issue 84, the Dialog stayed over the page being read: a click in the Explainer sends a Dialog
         //   that covers the page behind it (the Explainer's level, ordered under it), and it stays there at the next
-        //   refresh; a new question puts the card above every window again;
-        //   fails_when=the Explainer's panel does not call onMouseDown (HUD.tuckAsk) at a click, tuckAsk leaves the card at
+        //   refresh; a new question puts the Dialog above every window again;
+        //   fails_when=the Explainer's panel does not call onMouseDown (HUD.tuckDialog) at a click, tuckDialog leaves the Dialog at
         //   the status bar's level, or a new question leaves it behind;
-        //   why_new=U264 holds the hand button's press on a card behind the page, not the click that sends it there;
+        //   why_new=U264 holds the Dialog button's press on a Dialog behind the page, not the click that sends it there;
         //   seam=a mouse-down handed to the Explainer's panel (ReadingPanel.sendEvent, the path of every click in it) at a
         //   point of its window no view lies under; ask.json and ask-position written as dw ask and a drag leave them; the
         //   order read from the window server;
-        //   no_claim=the other ways back on top (the card or the hand button clicked, the Explainer closed, moved off or
+        //   no_claim=the other ways back on top (the Dialog or the Dialog button clicked, the Explainer closed, moved off or
         //   covered), and a click by the real pointer;
-        //   detail=a new question puts the card at the status bar's level again (`HUD.tuckAsk`, `HUD.raiseAsk`)
-        report.test("W52", "a click in the Explainer sends a Prompt card that covers the page behind it, and a new question puts the card on top again") { expect in
-            // Arrange: page 1 in front, and a question whose card the user dropped over the page
+        //   detail=a new question puts the Dialog at the status bar's level again (`HUD.tuckDialog`, `HUD.raiseDialog`)
+        report.test("W52", "a click in the Explainer sends a Dialog that covers the page behind it, and a new question puts the Dialog on top again") { expect in
+            // Arrange: page 1 in front, and a question whose Dialog the user dropped over the page
             startOver()
             _ = showPage(1)
             explainer.bringToFront()
             let page = explainer.panel.frame
-            try? "\((page.midX - 150).rounded()),\(page.midY.rounded())".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
-            try? "{\"id\": \"tuck-1\", \"text\": \"確認の質問\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-            let opened = reach(within: 5) { self.hud.askPanel.isVisible && self.hud.askID == "tuck-1" && self.hud.askPanel.frame.intersects(self.explainer.panel.frame) }
-            let levelBefore = hud.askPanel.level
+            try? "\((page.midX - 150).rounded()),\(page.midY.rounded())".write(toFile: dialogPositionPath, atomically: true, encoding: .utf8)
+            try? "{\"id\": \"tuck-1\", \"text\": \"確認の質問\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            let opened = reach(within: 5) { self.hud.dialog.panel.isVisible && self.hud.dialog.id == "tuck-1" && self.hud.dialog.panel.frame.intersects(self.explainer.panel.frame) }
+            let levelBefore = hud.dialog.panel.level
             // Act: a click in the Explainer, through its panel's own event path
             if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: -20, y: -20), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                              windowNumber: explainer.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
                 explainer.panel.sendEvent(down)
             }
-            let levelBehind = hud.askPanel.level
+            let levelBehind = hud.dialog.panel.level
             // The window server lists the new order a moment after the click: waited for, not read in the same instant
             // (read at once it was the old order once in the VM)
-            let pageOverCard = reach(within: 2) { self.numbersAbove(self.hud.askPanel).contains(self.explainer.panel.windowNumber) }
+            let pageOverDialog = reach(within: 2) { self.numbersAbove(self.hud.dialog.panel).contains(self.explainer.panel.windowNumber) }
             spin(0.3)
-            let stillBehind = hud.askTucked
+            let stillBehind = hud.dialog.isTucked
             // Act: a new question
-            try? "{\"id\": \"tuck-2\", \"text\": \"次の確認\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-            let raised = reach(within: 5) { self.hud.askID == "tuck-2" && !self.hud.askTucked }
-            let levelAfter = hud.askPanel.level
-            let pageOverCardAfter = !reach(within: 2) { !self.numbersAbove(self.hud.askPanel).contains(self.explainer.panel.windowNumber) }
-            try? FileManager.default.removeItem(atPath: askPath)
-            try? FileManager.default.removeItem(atPath: askPositionPath)
-            hud.resetAskPosition()
-            reach { !self.hud.askPanel.isVisible }
+            try? "{\"id\": \"tuck-2\", \"text\": \"次の確認\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            let raised = reach(within: 5) { self.hud.dialog.id == "tuck-2" && !self.hud.dialog.isTucked }
+            let levelAfter = hud.dialog.panel.level
+            let pageOverDialogAfter = !reach(within: 2) { !self.numbersAbove(self.hud.dialog.panel).contains(self.explainer.panel.windowNumber) }
+            try? FileManager.default.removeItem(atPath: dialogPath)
+            try? FileManager.default.removeItem(atPath: dialogPositionPath)
+            hud.resetDialogPosition()
+            reach { !self.hud.dialog.panel.isVisible }
             // Assert
-            expect.equal(opened, true, "the card on screen over the page")
-            expect.equal(levelBefore, .statusBar, "the card's level before the click")
-            expect.equal(levelBehind, explainer.panel.level, "the card's level after a click in the Explainer")
-            expect.equal(pageOverCard, true, "the Explainer listed in front of the card after the click")
-            expect.equal(stillBehind, true, "the card behind the page at the next refresh")
-            expect.equal(raised, true, "the card on top for the next question")
-            expect.equal(levelAfter, .statusBar, "the card's level for the next question")
-            expect.equal(pageOverCardAfter, false, "the Explainer listed in front of the card for the next question")
+            expect.equal(opened, true, "the Dialog on screen over the page")
+            expect.equal(levelBefore, .statusBar, "the Dialog's level before the click")
+            expect.equal(levelBehind, explainer.panel.level, "the Dialog's level after a click in the Explainer")
+            expect.equal(pageOverDialog, true, "the Explainer listed in front of the Dialog after the click")
+            expect.equal(stillBehind, true, "the Dialog behind the page at the next refresh")
+            expect.equal(raised, true, "the Dialog on top for the next question")
+            expect.equal(levelAfter, .statusBar, "the Dialog's level for the next question")
+            expect.equal(pageOverDialogAfter, false, "the Explainer listed in front of the Dialog for the next question")
         }
     }
 

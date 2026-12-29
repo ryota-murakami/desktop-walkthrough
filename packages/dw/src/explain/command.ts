@@ -10,6 +10,8 @@ import { works } from '../os/files.ts'
 import { recordDir } from '../record/store.ts'
 import { panelAtBegin } from '../session/panel.ts'
 import { hiddenNote } from '../session/state.ts'
+import { stopGate } from '../session/stop.ts'
+import { refuseWhenOff } from '../session/surfaces.ts'
 import { timingPageShown } from '../session/timing.ts'
 import { explainRequest, pagePlace, type PageRequest, type Visibility } from './arguments.ts'
 import { clearPanel } from './clear.ts'
@@ -25,8 +27,13 @@ import { checkBoundRecord, showPage } from './show.ts'
  */
 export function explain(dw: Dw, args: string[]): Promise<number> {
   return match(explainRequest(dw, args))
-    .with({ kind: 'page' }, ({ page }) => showTimed(dw, page, pagePlace(args)))
+    .with({ kind: 'page' }, ({ page }) => {
+      stopGate(dw)
+      refuseWhenOff(dw, 'dw explain', 'explainer')
+      return showTimed(dw, page, pagePlace(args))
+    })
     .with({ kind: 'visibility' }, ({ visibility, record }) => {
+      if (visibility === 'show') refuseWhenOff(dw, 'dw explain --show', 'explainer')
       checkBoundRecord(record, recordDir(dw))
       movePanel(dw, visibility)
       return Promise.resolve(0)

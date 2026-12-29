@@ -32,7 +32,7 @@ const pidsOf = (scratch: Scratch): Promise<number[]> =>
 const areGone = (pids: number[]): Promise<boolean> => eventually(() => !pids.some(isAlive))
 
 /** The environment of a prepared step: what it runs stays in the step's process group. */
-const IN_A_STEP = { DW_WAIT_OWNER: '1 card-1' }
+const IN_A_STEP = { DW_WAIT_OWNER: '1 dialog-1' }
 
 // Value: protects=a program at its limit goes with everything it started: gh is a Go program with children of its own
 //   fails_when=the child runs on, or a program that does not hear TERM holds dw; no_claim=a child in a group of its own

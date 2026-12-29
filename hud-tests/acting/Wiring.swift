@@ -53,14 +53,14 @@ final class ActingCheck {
     private var parts: (first: [() -> Void], second: [() -> Void]) {
         (
             [phaseAtRest, phaseTakingTheMac, phaseSettings, phaseTyping, phaseStopped, phaseBarSize, phasePixels, phaseGivingBack,
-             phasePreparing, phaseStopMirrorFocus, phaseMirrorDraft, phaseInputBox, phaseLatePromptAnswer, phasePromptCard, phaseNotes, phaseTimingPage,
+             phasePreparing, phaseStopMirrorFocus, phaseMirrorDraft, phaseInputBox, phaseLatePromptAnswer, phaseDialog, phaseNotes, phaseTimingPage,
              // It reads the border's window, which the HUD makes when the agent first acts
              phaseSurfaces,
              // Before the layouts: they move the bar, and these cases read it where the fixture put it
              phaseStatusLine],
             [// It moves the bar to the top of the screen
              phaseLayout,
-             phaseAnswers, phaseCaption, phaseDimming, phasePageCards, phaseEnterNext, phaseExplain, phaseWriting, phaseAnnotation, phaseSideQuestion, phaseScreenPlaces, phaseVoice, phaseSpokenQuestion, phaseBorderSample, phaseUITerm,
+             phaseAnswers, phaseCaption, phaseDimming, phasePageDialogs, phaseSwitches, phaseEnterNext, phaseExplain, phaseWriting, phaseAnnotation, phaseSideQuestion, phaseScreenPlaces, phaseVoice, phaseSpokenQuestion, phaseBorderSample, phaseUITerm,
              // Last of all: it turns Liquid Glass on and off again
              phaseLiquidGlass]
         )
@@ -772,14 +772,14 @@ final class ActingCheck {
         var w19 = Expectation()
         func widths(bar: CGFloat) -> (slot: CGFloat, status: CGFloat) {
             placeBar(x: home.minX, y: home.minY, width: bar)
-            hud.setAskButton(shown: true)
+            hud.setDialogButton(shown: true)
             hud.setSentenceIcon("stop.circle.fill", tint: .labelColor)
             hud.box.layoutSubtreeIfNeeded()
             return (slotWidth, hud.sentenceLabel.frame.width)
         }
         let fits = widths(bar: fitThreshold)
         let tooNarrow = widths(bar: fitThreshold - 1)
-        hud.setAskButton(shown: false)
+        hud.setDialogButton(shown: false)
         hud.setSentenceIcon(nil, tint: .labelColor)
         // Assert
         w19.equal(fits.slot, fullSlot, "slot on a bar of \(fitThreshold) pt")
