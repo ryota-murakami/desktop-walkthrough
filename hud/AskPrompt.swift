@@ -279,8 +279,8 @@ extension HUD {
     /// page was on a different desktop. Read by {@link HUD.updateAsk} and {@link HUD.showAsk}.
     var askStage: NSWindow? {
         // The Note before the page ({@link AskStageRule.stage})
-        switch AskStageRule.stage(noteOpen: notePopup.panel.isVisible, pageOpen: explainer.panel.isVisible, isForPage: askIsForPage) {
-        case .note?: return notePopup.panel
+        switch AskStageRule.stage(noteOpen: notePanel.panel.isVisible, pageOpen: explainer.panel.isVisible, isForPage: askIsForPage) {
+        case .note?: return notePanel.panel
         case .page?: return explainer.panel
         case nil: return nil
         }

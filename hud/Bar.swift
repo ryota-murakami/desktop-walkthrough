@@ -7,7 +7,7 @@ import QuartzCore
 
 /// Right edge of the bar: drag it to change the bar's width.
 /// It draws nothing; the pointer turns into the right-edge resize cursor over it.
-final class ResizeHandle: HoverCursorView {
+final class BarResizeHandle: HoverCursorView {
     private let resizeCursor = frameResizeCursor(for: [.right])
     override var hoverCursor: NSCursor { resizeCursor }
     var onResize: ((CGFloat) -> Void)?
@@ -30,7 +30,7 @@ final class ResizeHandle: HoverCursorView {
 /// one truncated line. Each row is filled span by span (beside the hole there are two), and the
 /// last span ends in an ellipsis when text is left over.
 /// Built by {@link HUD.buildStatusBar}; {@link HUD.refresh} keeps `hole` in step with where the bar is.
-final class StatusLabel: NSView {
+final class SentenceLabel: NSView {
     var stringValue = "" {
         didSet {
             guard oldValue != stringValue else { return }
@@ -52,8 +52,8 @@ final class StatusLabel: NSView {
     /// Includes a shortened section heading even if the sentence itself fits.
     private var originalWasCut = false
     /// The button must not keep itself visible by taking the last few points of a sentence.
-    var wholeButtonSpace: CGFloat = 0 {
-        didSet { if oldValue != wholeButtonSpace && originalWasCut { relayout() } }
+    var wholeLineButtonSpace: CGFloat = 0 {
+        didSet { if oldValue != wholeLineButtonSpace && originalWasCut { relayout() } }
     }
     private(set) var needsWholeLine = false
     /// The age mark the last layout kept. Empty when the mark was left out or there was none.
@@ -75,7 +75,7 @@ final class StatusLabel: NSView {
     private var markRect: NSRect?
 
     /// Lay the sentence and the mark out again. Called when the words, the mark, the hole or the size change,
-    /// and by the acting check, which reads {@link StatusLabel.laidOutSentence} without waiting for a draw.
+    /// and by the acting check, which reads {@link SentenceLabel.laidOutSentence} without waiting for a draw.
     ///
     /// @param requestDisplay - False when draw is already laying out an empty run.
     func relayout(requestDisplay: Bool = true) {
@@ -205,8 +205,8 @@ final class StatusLabel: NSView {
         var pieces = fittedPieces(width: bounds.width)
         originalWasCut = pieces.last?.truncated ?? true
         needsWholeLine = originalWasCut
-        if originalWasCut && wholeButtonSpace > 0 {
-            needsWholeLine = fittedPieces(width: bounds.width + wholeButtonSpace).last?.truncated ?? true
+        if originalWasCut && wholeLineButtonSpace > 0 {
+            needsWholeLine = fittedPieces(width: bounds.width + wholeLineButtonSpace).last?.truncated ?? true
         }
         // A long section heading yields its space to the sentence before we cut the latter.
         if pieces.last?.truncated == true, flat.first == "【", let end = flat.range(of: "】 ") {
@@ -306,7 +306,7 @@ extension HUD {
     /// at its top left), when the bar sits beside a notch; nil on displays without one or with the bar elsewhere.
     /// The span is {@link ActingRule.notchHole}'s.
     func notchHole() -> NSRect? {
-        ActingRule.notchHole(text: screenRect(of: label), notches: notchRects())
+        ActingRule.notchHole(text: screenRect(of: sentenceLabel), notches: notchRects())
     }
 
     func buildStatusBar() {
@@ -325,11 +325,11 @@ extension HUD {
         box.layer?.masksToBounds = true
         applyBarColor()
 
-        label.font = NSFont.systemFont(ofSize: 17, weight: .bold)
-        label.wantsLayer = true
-        label.layerContentsRedrawPolicy = .onSetNeedsDisplay
+        sentenceLabel.font = NSFont.systemFont(ofSize: 17, weight: .bold)
+        sentenceLabel.wantsLayer = true
+        sentenceLabel.layerContentsRedrawPolicy = .onSetNeedsDisplay
 
-        resizeHandle.onResize = { [weak self] w in self?.resizeBar(to: w) }
+        barResizeHandle.onResize = { [weak self] w in self?.resizeBar(to: w) }
         // Top and bottom edges: drag either to change the bar's height
         for handle in [barTopHandle, barBottomHandle] {
             handle.onResize = { [weak self] frame in self?.resizeBarHeight(to: frame) }
@@ -337,21 +337,21 @@ extension HUD {
             // A press on a button's face reaches the button, though the handle lies over the button's edge
             handle.yieldsTo = { [unowned self] in self.shownBarButtons }
         }
-        gripLabel.font = NSFont.systemFont(ofSize: 22, weight: .bold)
-        gripLabel.textColor = NSColor.white.withAlphaComponent(0.8)
-        gripLabel.translatesAutoresizingMaskIntoConstraints = false
-        grip.addSubview(gripLabel)
-        grip.toolTip = "ドラッグでバーを移動"
-        grip.onDragEnd = { [weak self] in self?.handleBarMoved() }
-        resizeHandle.toolTip = "ドラッグでバーの幅を変更"
+        barGripMark.font = NSFont.systemFont(ofSize: 22, weight: .bold)
+        barGripMark.textColor = NSColor.white.withAlphaComponent(0.8)
+        barGripMark.translatesAutoresizingMaskIntoConstraints = false
+        barGrip.addSubview(barGripMark)
+        barGrip.toolTip = "ドラッグでバーを移動"
+        barGrip.onDragEnd = { [weak self] in self?.handleBarMoved() }
+        barResizeHandle.toolTip = "ドラッグでバーの幅を変更"
         // A hairline keeps the stop button visually apart from the everyday controls
         divider.wantsLayer = true
         divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.35).cgColor
 
         // Each toggle wears the colour of the surface it stands for and is lit while that surface is
         // before the user; the hand, orange like its card, also gets an orange plate
-        explainButton.activeSymbol = "book.fill"
-        explainButton.activeTint = explainAccent
+        explainerButton.activeSymbol = "book.fill"
+        explainerButton.activeTint = explainAccent
         mirrorButton.activeSymbol = "bubble.left.and.text.bubble.right.fill"
         mirrorButton.activeTint = accent
         askButton.activeSymbol = "hand.raised.fill"
@@ -362,8 +362,8 @@ extension HUD {
         // insets left out: on a bar as thin as the menu bar they made a button's fill reach past the
         // bar's edges, and each symbol a button of another height
         voiceButton.isHidden = true
-        for button in [askButton, explainButton, voiceButton, mirrorButton, settingsButton] { button.hasExactFrame = true }
-        statusIcon.imageScaling = .scaleNone
+        for button in [askButton, explainerButton, voiceButton, mirrorButton, settingsButton] { button.hasExactFrame = true }
+        sentenceIcon.imageScaling = .scaleNone
         // The two labels read the HUD's clock and follow its settings; the acting label shows only while
         // the agent has the Mac, the preparing label only between two stretches of a walkthrough
         for plate in [actingLabel, preparingLabel] {
@@ -374,27 +374,27 @@ extension HUD {
         applyActingLabelLook()
         answerButtons.orientation = .horizontal
         answerButtons.spacing = 6
-        wholeButton.title = "⌄"
-        wholeButton.toolTip = "全文を表示"
-        wholeButton.setAccessibilityLabel("全文を表示")
-        wholeButton.isBordered = false
-        wholeButton.target = self
-        wholeButton.action = #selector(toggleWholeLine)
-        wholeButton.isHidden = true
-        wholeButton.widthAnchor.constraint(equalToConstant: 26).isActive = true
-        wholeButton.heightAnchor.constraint(equalToConstant: 22).isActive = true
-        answerButtons.addArrangedSubview(wholeButton)
+        wholeLineButton.title = "⌄"
+        wholeLineButton.toolTip = "全文を表示"
+        wholeLineButton.setAccessibilityLabel("全文を表示")
+        wholeLineButton.isBordered = false
+        wholeLineButton.target = self
+        wholeLineButton.action = #selector(toggleWholeLine)
+        wholeLineButton.isHidden = true
+        wholeLineButton.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        wholeLineButton.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        answerButtons.addArrangedSubview(wholeLineButton)
         wholeLine.level = .statusBar
         wholeLine.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         wholeLine.hasShadow = true
-        wholeLabel.font = NSFont.systemFont(ofSize: 15)
-        wholeLabel.translatesAutoresizingMaskIntoConstraints = false
-        wholeLabel.maximumNumberOfLines = 0
+        wholeLineLabel.font = NSFont.systemFont(ofSize: 15)
+        wholeLineLabel.translatesAutoresizingMaskIntoConstraints = false
+        wholeLineLabel.maximumNumberOfLines = 0
         // Keep the text at its wrapped height when the panel reaches the edge of the screen.
-        let wholeScroll = makeScrollable(wholeLabel, inset: 12)
+        let wholeScroll = makeScrollable(wholeLineLabel, inset: 12)
         wholeScroll.translatesAutoresizingMaskIntoConstraints = true
         wholeLine.contentView = wholeScroll
-        for button in [preparingButton, arrivalButton] {
+        for button in [answerPreparingButton, answerArrivedButton] {
             button.target = self
             button.action = #selector(showAnswer(_:))
             button.isHidden = true
@@ -402,11 +402,11 @@ extension HUD {
             button.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
             button.wantsLayer = true
             button.layer?.cornerRadius = 10
-            button.layer?.backgroundColor = (button === arrivalButton ? NSColor.systemGreen.withAlphaComponent(0.35) : NSColor.white.withAlphaComponent(0.12)).cgColor
+            button.layer?.backgroundColor = (button === answerArrivedButton ? NSColor.systemGreen.withAlphaComponent(0.35) : NSColor.white.withAlphaComponent(0.12)).cgColor
             button.heightAnchor.constraint(equalToConstant: 22).isActive = true
             answerButtons.addArrangedSubview(button)
         }
-        for v in [grip, statusIcon, label, answerButtons, askButton, explainButton, voiceButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, compactActingMark, stopButton, stateBadge, resizeHandle] as [NSView] {
+        for v in [barGrip, sentenceIcon, sentenceLabel, answerButtons, askButton, explainerButton, voiceButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, compactActingMark, stopButton, stateBadge, barResizeHandle] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(v)
         }
@@ -422,53 +422,53 @@ extension HUD {
         box.addLayoutGuide(trailingSlot)
         let slot = trailingSlot.widthAnchor.constraint(equalToConstant: StateBadge.width)
         slotWidth = slot
-        let trailingGap = trailingSlot.trailingAnchor.constraint(equalTo: resizeHandle.leadingAnchor, constant: -6)
+        let trailingGap = trailingSlot.trailingAnchor.constraint(equalTo: barResizeHandle.leadingAnchor, constant: -6)
         slotTrailingGap = trailingGap
         let controlsGap = settingsButton.trailingAnchor.constraint(equalTo: divider.leadingAnchor, constant: -12)
         controlsDividerGap = controlsGap
         // No width and no gap while it is hidden: the status line keeps that room
         let askSlot = askButton.widthAnchor.constraint(equalToConstant: 0)
-        let askGap = askButton.trailingAnchor.constraint(equalTo: explainButton.leadingAnchor, constant: 0)
+        let askGap = askButton.trailingAnchor.constraint(equalTo: explainerButton.leadingAnchor, constant: 0)
         askButtonWidth = askSlot
         // The microphone too takes no room while the setting is off
         let voiceSlot = voiceButton.widthAnchor.constraint(equalToConstant: 0)
-        let voiceGap = explainButton.trailingAnchor.constraint(equalTo: voiceButton.leadingAnchor, constant: 0)
+        let voiceGap = explainerButton.trailingAnchor.constraint(equalTo: voiceButton.leadingAnchor, constant: 0)
         voiceButtonWidth = voiceSlot
         voiceButtonGap = voiceGap
         askButtonGap = askGap
         // The leading symbol takes room only while a line has one
-        let iconSlot = statusIcon.widthAnchor.constraint(equalToConstant: 0)
-        let iconGap = label.leadingAnchor.constraint(equalTo: statusIcon.trailingAnchor, constant: 0)
-        statusIconWidth = iconSlot
-        statusIconGap = iconGap
+        let iconSlot = sentenceIcon.widthAnchor.constraint(equalToConstant: 0)
+        let iconGap = sentenceLabel.leadingAnchor.constraint(equalTo: sentenceIcon.trailingAnchor, constant: 0)
+        sentenceIconWidth = iconSlot
+        sentenceIconGap = iconGap
         NSLayoutConstraint.activate([
-            grip.leadingAnchor.constraint(equalTo: box.leadingAnchor),
-            grip.topAnchor.constraint(equalTo: box.topAnchor),
-            grip.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            grip.widthAnchor.constraint(equalToConstant: 34),
-            gripLabel.centerXAnchor.constraint(equalTo: grip.centerXAnchor),
-            gripLabel.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
-            statusIcon.leadingAnchor.constraint(equalTo: grip.trailingAnchor, constant: 4),
-            statusIcon.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            barGrip.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            barGrip.topAnchor.constraint(equalTo: box.topAnchor),
+            barGrip.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            barGrip.widthAnchor.constraint(equalToConstant: 34),
+            barGripMark.centerXAnchor.constraint(equalTo: barGrip.centerXAnchor),
+            barGripMark.centerYAnchor.constraint(equalTo: barGrip.centerYAnchor),
+            sentenceIcon.leadingAnchor.constraint(equalTo: barGrip.trailingAnchor, constant: 4),
+            sentenceIcon.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             iconSlot,
             iconGap,
-            label.trailingAnchor.constraint(equalTo: answerButtons.leadingAnchor, constant: -12),
+            sentenceLabel.trailingAnchor.constraint(equalTo: answerButtons.leadingAnchor, constant: -12),
             answerButtons.trailingAnchor.constraint(equalTo: askButton.leadingAnchor),
             answerButtons.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             askSlot,
             askGap,
             askButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             askButton.heightAnchor.constraint(equalToConstant: 36),
-            label.topAnchor.constraint(equalTo: box.topAnchor),
-            label.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            sentenceLabel.topAnchor.constraint(equalTo: box.topAnchor),
+            sentenceLabel.bottomAnchor.constraint(equalTo: box.bottomAnchor),
             voiceGap,
             voiceSlot,
             voiceButton.trailingAnchor.constraint(equalTo: mirrorButton.leadingAnchor, constant: -6),
             voiceButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             voiceButton.heightAnchor.constraint(equalToConstant: 36),
-            explainButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            explainButton.widthAnchor.constraint(equalToConstant: 38),
-            explainButton.heightAnchor.constraint(equalToConstant: 36),
+            explainerButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            explainerButton.widthAnchor.constraint(equalToConstant: 38),
+            explainerButton.heightAnchor.constraint(equalToConstant: 36),
             mirrorButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -6),
             mirrorButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             mirrorButton.widthAnchor.constraint(equalToConstant: 38),
@@ -501,7 +501,7 @@ extension HUD {
             // Compact ownership pill shown in the 132 pt slot's spare space when the full plate is hidden
             compactActingMark.trailingAnchor.constraint(equalTo: stopButton.leadingAnchor, constant: -CGFloat(TrailingSlot.gap)),
             compactActingMark.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            compactActingMark.widthAnchor.constraint(equalToConstant: CompactOwnershipMark.width),
+            compactActingMark.widthAnchor.constraint(equalToConstant: CompactActingMark.width),
             compactActingMark.heightAnchor.constraint(equalTo: stopButton.heightAnchor),
             // The preparing plate starts where the acting plate starts on a bar with room for both
             // (the slot is then the acting plate, the gap and the stop button): "Claude" stays in place
@@ -510,13 +510,13 @@ extension HUD {
             preparingLabel.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             preparingLabel.widthAnchor.constraint(equalToConstant: preparingLabel.plateWidth),
             preparingLabel.heightAnchor.constraint(equalTo: stopButton.heightAnchor),
-            resizeHandle.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            resizeHandle.topAnchor.constraint(equalTo: box.topAnchor),
-            resizeHandle.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            resizeHandle.widthAnchor.constraint(equalToConstant: 12),
+            barResizeHandle.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            barResizeHandle.topAnchor.constraint(equalTo: box.topAnchor),
+            barResizeHandle.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            barResizeHandle.widthAnchor.constraint(equalToConstant: 12),
         ])
         // The controls shrink with a thin bar: their heights are set by layoutBarForHeight()
-        barControlHeights = [askButton, explainButton, voiceButton, mirrorButton, settingsButton, stopButton, stateBadge, divider].map { view in
+        barControlHeights = [askButton, explainerButton, voiceButton, mirrorButton, settingsButton, stopButton, stateBadge, divider].map { view in
             box.constraints.first { $0.firstItem === view && $0.firstAttribute == .height }
                 ?? view.constraints.first { $0.firstAttribute == .height }!
         }
@@ -617,13 +617,13 @@ extension HUD {
         if let glass = barGlass, barUsesGlass {
             updateBarGlassView(glass, cornerRadius: radius, tintColor: barGlassTintColor(stopped: isStopOn()))
         }
-        for control in [askButton, explainButton, voiceButton, mirrorButton, settingsButton, stopButton, stateBadge] as [NSView] {
+        for control in [askButton, explainerButton, voiceButton, mirrorButton, settingsButton, stopButton, stateBadge] as [NSView] {
             control.layer?.cornerRadius = controlHeight / 2
         }
         // Never under 13 points, the system's size for a line of text on the Mac
-        label.font = NSFont.systemFont(ofSize: min(17, max(13, (h - 8) * 0.42 + 2)), weight: .bold)
-        gripLabel.font = NSFont.systemFont(ofSize: min(22, max(12, h * 0.42)), weight: .bold)
-        statusIcon.symbolConfiguration = .init(pointSize: label.font.pointSize, weight: .semibold)
+        sentenceLabel.font = NSFont.systemFont(ofSize: min(17, max(13, (h - 8) * 0.42 + 2)), weight: .bold)
+        barGripMark.font = NSFont.systemFont(ofSize: min(22, max(12, h * 0.42)), weight: .bold)
+        sentenceIcon.symbolConfiguration = .init(pointSize: sentenceLabel.font.pointSize, weight: .semibold)
         // Measure the wider of the two plates so neither acting nor preparing ever overflows the slot,
         // and keep the stop button, icon buttons and status line clear of any display notch
         preparingLabel.showPreparing(shortcut: settings.isOn("stop.hotkey") ? ShortcutConflictRule.stopDisplay : nil)
@@ -668,11 +668,11 @@ extension HUD {
     }
 
     /// Show a symbol before the status line, or none (the agent's own narration has none).
-    func setStatusIcon(_ symbol: String?, tint: NSColor) {
-        statusIcon.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-        statusIcon.contentTintColor = tint
-        statusIconWidth?.constant = symbol == nil ? 0 : ceil(label.font.pointSize * 1.45)
-        statusIconGap?.constant = symbol == nil ? 0 : 5
+    func setSentenceIcon(_ symbol: String?, tint: NSColor) {
+        sentenceIcon.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        sentenceIcon.contentTintColor = tint
+        sentenceIconWidth?.constant = symbol == nil ? 0 : ceil(sentenceLabel.font.pointSize * 1.45)
+        sentenceIconGap?.constant = symbol == nil ? 0 : 5
     }
 
     /// Set the bar's frame without triggering `windowDidMove` persistence.
@@ -896,7 +896,7 @@ extension HUD {
         guard BarPointerRule.isNearBar(point, barFrame: panel.frame) else { return false }
         // The stop button takes the pointer only while it shows; the state badge and the acting label let clicks through
         let shownButtons = shownBarButtons.map { screenRect(of: $0) }
-        let controls = shownButtons + [screenRect(of: resizeHandle), screenRect(of: grip)]
+        let controls = shownButtons + [screenRect(of: barResizeHandle), screenRect(of: barGrip)]
         let heightHandles = [screenRect(of: barTopHandle), screenRect(of: barBottomHandle)]
         return BarPointerRule.takesPointer(at: point, controls: controls, shownButtons: shownButtons, heightHandles: heightHandles)
     }
@@ -916,20 +916,20 @@ extension HUD {
     /// Keep clicks on the text going through to the app. Only the button can open this panel.
     func updateWholeLine(mouse: NSPoint? = nil, now: Date = Date()) {
         // A lone button has no stack spacing. Check the sentence with all of that room available.
-        let gap = preparingButton.isHidden && arrivalButton.isHidden ? 0 : answerButtons.spacing
-        label.wholeButtonSpace = wholeButton.isHidden ? 0 : wholeButton.frame.width + gap
-        if label.needsWholeLine == wholeButton.isHidden {
-            wholeButton.isHidden = !label.needsWholeLine
+        let gap = answerPreparingButton.isHidden && answerArrivedButton.isHidden ? 0 : answerButtons.spacing
+        sentenceLabel.wholeLineButtonSpace = wholeLineButton.isHidden ? 0 : wholeLineButton.frame.width + gap
+        if sentenceLabel.needsWholeLine == wholeLineButton.isHidden {
+            wholeLineButton.isHidden = !sentenceLabel.needsWholeLine
             box.layoutSubtreeIfNeeded()
         }
-        if wholeLine.isVisible && label.stringValue != wholeLabel.stringValue { wholePinned = false; wholeHover = nil }
-        guard !hudHidden, !wholeButton.isHidden, let screen = panel.screen else {
+        if wholeLine.isVisible && sentenceLabel.stringValue != wholeLineLabel.stringValue { wholePinned = false; wholeHover = nil }
+        guard !hudHidden, !wholeLineButton.isHidden, let screen = panel.screen else {
             if wholeLine.isVisible { wholeLine.orderOut(nil) }
             wholePinned = false
             wholeHover = nil
             return
         }
-        let anchor = screenRect(of: wholeButton)
+        let anchor = screenRect(of: wholeLineButton)
         let mouse = mouse ?? NSEvent.mouseLocation
         if !anchor.contains(mouse) && !(wholeLine.isVisible && wholeLine.frame.insetBy(dx:-4,dy:-6).contains(mouse)) {
             wholeHover = nil
@@ -943,9 +943,9 @@ extension HUD {
         if wholeLine.isVisible, let previous = wholePlacement, previous == (bar, anchor, bounds) { return }
         wholePlacement = (bar, anchor, bounds)
         let width = min(bounds.width, min(730, max(380, bar.width * 0.7)))
-        if !wholeLine.isVisible { wholeLabel.stringValue = label.stringValue }
+        if !wholeLine.isVisible { wholeLineLabel.stringValue = sentenceLabel.stringValue }
         let textBounds = NSRect(x: 0, y: 0, width: width - 32, height: .greatestFiniteMagnitude)
-        let height = min(bounds.height, ceil(wholeLabel.cell?.cellSize(forBounds: textBounds).height ?? 60) + 24)
+        let height = min(bounds.height, ceil(wholeLineLabel.cell?.cellSize(forBounds: textBounds).height ?? 60) + 24)
         let left = max(bounds.minX,min(anchor.maxX-width,bounds.maxX-width))
         let bottom = bar.minY - height - 3
         let y = bottom >= bounds.minY ? bottom : min(bar.maxY + 3,bounds.maxY-height)
@@ -954,13 +954,13 @@ extension HUD {
         if !wholeLine.isVisible {
             wholeLine.orderFrontRegardless()
             wholeLine.contentView?.layoutSubtreeIfNeeded()
-            wholeLabel.enclosingScrollView?.documentView?.scroll(.zero)
+            wholeLineLabel.enclosingScrollView?.documentView?.scroll(.zero)
         }
     }
 
     /// The bar's buttons that show: a height handle leaves the pointer to them.
     var shownBarButtons: [NSView] {
-        [wholeButton, preparingButton, arrivalButton, askButton, explainButton, voiceButton, mirrorButton, settingsButton, stopButton].filter { !$0.isHidden }
+        [wholeLineButton, answerPreparingButton, answerArrivedButton, askButton, explainerButton, voiceButton, mirrorButton, settingsButton, stopButton].filter { !$0.isHidden }
     }
 
     /// The height handle that takes the pointer at a point on screen.
@@ -989,7 +989,7 @@ extension HUD {
     /// (accepting mouse events, hovering a button or holding a resize/grip cursor).
     private var barHasPointerState: Bool {
         !panel.ignoresMouseEvents || barEdgeHovered
-            || askButton.isHovered || explainButton.isHovered || voiceButton.isHovered || mirrorButton.isHovered
+            || askButton.isHovered || explainerButton.isHovered || voiceButton.isHovered || mirrorButton.isHovered
             || settingsButton.isHovered || stopButton.isHovered
     }
 
@@ -1033,20 +1033,20 @@ extension HUD {
         guard BarPointerRule.needsUpdate(pointer: mouse, barFrame: panel.frame,
                                          barIsActive: barHasPointerState, leftButtonDown: leftButtonDown) else { return }
         let askRect = askButton.isHidden ? nil : screenRect(of: askButton)
-        let explainRect = screenRect(of: explainButton)
+        let explainRect = screenRect(of: explainerButton)
         let voiceRect = voiceButton.isHidden ? nil : screenRect(of: voiceButton)
         let mirrorRect = screenRect(of: mirrorButton)
         let settingsRect = screenRect(of: settingsButton)
         let stopRect = stopButton.isHidden ? nil : screenRect(of: stopButton)
-        let resizeRect = screenRect(of: resizeHandle)
-        let gripRect = screenRect(of: grip)
+        let resizeRect = screenRect(of: barResizeHandle)
+        let gripRect = screenRect(of: barGrip)
         askButton.isHovered = askRect?.contains(mouse) ?? false
-        explainButton.isHovered = explainRect.contains(mouse)
+        explainerButton.isHovered = explainRect.contains(mouse)
         voiceButton.isHovered = voiceRect?.contains(mouse) ?? false
         mirrorButton.isHovered = mirrorRect.contains(mouse)
         settingsButton.isHovered = settingsRect.contains(mouse)
         stopButton.isHovered = stopRect?.contains(mouse) ?? false
-        let extra = [wholeButton, preparingButton, arrivalButton].filter { !$0.isHidden }.map { screenRect(of: $0) }
+        let extra = [wholeLineButton, answerPreparingButton, answerArrivedButton].filter { !$0.isHidden }.map { screenRect(of: $0) }
         let shownButtons = [askRect, explainRect, voiceRect, mirrorRect, settingsRect, stopRect].compactMap { $0 } + extra
         let controls = shownButtons + [resizeRect, gripRect]
         let heightHandles = [screenRect(of: barTopHandle), screenRect(of: barBottomHandle)]
@@ -1063,8 +1063,8 @@ extension HUD {
         // that arrived meanwhile: this also shows the cursor of the grip and of the three edges.
         // Leave the cursor alone while a drag on the bar is in progress.
         if !dragging {
-            let edge: HoverCursorView? = resizeRect.contains(mouse) ? resizeHandle
-                : gripRect.contains(mouse) ? grip
+            let edge: HoverCursorView? = resizeRect.contains(mouse) ? barResizeHandle
+                : gripRect.contains(mouse) ? barGrip
                 : heightHandle
             if let edge, panel.isVisible {
                 edge.hoverCursor.set()
@@ -1107,7 +1107,7 @@ extension HUD {
     func confirmDemonstration() {
         guard let demonstration, !hudHidden, panel.isVisible, !stopButton.isHidden,
               !actingLabel.isHidden || !compactActingMark.isHidden,
-              borderTarget == 1, borderOpacity == 1, performingBorder?.isVisible == true else {
+              borderTarget == 1, borderOpacity == 1, screenBorder?.isVisible == true else {
             caption.hide()
             if exists(demonstrationShownPath) { try? FileManager.default.removeItem(atPath: demonstrationShownPath) }
             return
@@ -1170,7 +1170,7 @@ extension HUD {
         // What the agent shows from here on is in an app, until the next page
         if changed, activity == .performing { explainer.isAside = true }
         // Every tick: a screen that was connected or rearranged gets its border too
-        updatePerformingBorder()
+        updateScreenBorder()
         updateDimming()
         updateActingLabelVisibility()
         // One line for VoiceOver per refresh: silent while the HUD is hidden (never cuts off
@@ -1332,8 +1332,8 @@ extension HUD {
             fade.type = .fade
             fade.duration = seconds
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            label.layer?.add(fade, forKey: "change")
-            statusIcon.layer?.add(fade, forKey: "change")
+            sentenceLabel.layer?.add(fade, forKey: "change")
+            sentenceIcon.layer?.add(fade, forKey: "change")
         }
         layer.backgroundColor = base.cgColor
         if let glass = barGlass, barUsesGlass {

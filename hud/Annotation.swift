@@ -1289,7 +1289,7 @@ extension HUD {
     /// stacks with the apps' windows.
     private func surfacesInSight() -> [CGRect] {
         guard let screen = NSScreen.main else { return [] }
-        let clickThrough: [NSWindow] = [panel, caption.panel, keyCast.panel].compactMap { $0 }
+        let clickThrough: [NSWindow] = [panel, caption.panel, keyDisplay.panel].compactMap { $0 }
         return NSApp.windows.filter { window in
             window.isVisible && window.alphaValue > 0 && window.isOnActiveSpace && window !== annotations.panel && window !== explainer.panel
                 && (!window.ignoresMouseEvents || clickThrough.contains(window)) && window.frame.width < screen.frame.width * 0.95

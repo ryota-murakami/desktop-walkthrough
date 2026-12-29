@@ -462,8 +462,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     // Status bar
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     let box = NSView()
-    let label = StatusLabel()
-    lazy var explainButton = IconButton(symbol: "book", label: "解説パネルを表示／隠す", target: self, action: #selector(toggleExplainer))
+    let sentenceLabel = SentenceLabel()
+    lazy var explainerButton = IconButton(symbol: "book", label: "解説パネルを表示／隠す", target: self, action: #selector(toggleExplainer))
     /// The microphone, left of the Mirror's button while a mode of `voice.mode` is chosen (issue 323).
     lazy var voiceButton = IconButton(symbol: "microphone", label: "声で質問する", target: self, action: #selector(voiceButtonTapped))
     var voiceButtonWidth: NSLayoutConstraint?
@@ -489,13 +489,13 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let preparingLabel = ActingLabel.preparing()
     /// Compact blue ownership pill shown beside the stop button when the agent has the Mac but the
     /// full acting plate cannot show (narrow bar < ~734 pt or plate under display notch).
-    let compactActingMark = CompactOwnershipMark()
+    let compactActingMark = CompactActingMark()
     /// The trailing end of the bar: the plate with the stop button, or the state badge. It has one
     /// width in every state, so nothing left of it moves when the state changes (see {@link TrailingSlot}).
     let trailingSlot = NSLayoutGuide()
     /// Width of {@link HUD.trailingSlot}: set by {@link HUD.layoutBarForHeight} from the bar's width.
     var slotWidth: NSLayoutConstraint?
-    /// Trailing gap from `trailingSlot` to `resizeHandle` (`-6` normally; wider to keep stop clear of a notch).
+    /// Trailing gap from `trailingSlot` to `barResizeHandle` (`-6` normally; wider to keep stop clear of a notch).
     var slotTrailingGap: NSLayoutConstraint?
     /// Gap from `settingsButton` to `divider` (`-12` normally; wider to bridge icon buttons clear of a notch).
     var controlsDividerGap: NSLayoutConstraint?
@@ -533,10 +533,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When the narrow-bar `.preparing` badge's raw state first diverged from `lastBadgeActivity` across `.thinking`/`.other`.
     var badgeDiffersSince: Date?
     /// Screen border while the agent has the Mac. Created on first use.
-    var performingBorder: NSPanel?
+    var screenBorder: NSPanel?
     /// The last image drawn into the Screen border, for reuse on refresh.
-    var performingBorderImage: BorderImageKey?
-    /// Opacity the border is wanted at: 1 while it shows, 0 otherwise (set by {@link HUD.updatePerformingBorder}).
+    var screenBorderImage: BorderImageKey?
+    /// Opacity the border is wanted at: 1 while it shows, 0 otherwise (set by {@link HUD.updateScreenBorder}).
     var borderTarget = 0.0
     /// Opacity the border has now; {@link HUD.stepBorderFade} moves it toward the target.
     var borderOpacity = 0.0
@@ -626,7 +626,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// Thin progress line along the bottom of the bar while an input is on its way.
     let pendingBar = CALayer()
     let divider = NSView()
-    let resizeHandle = ResizeHandle()
+    let barResizeHandle = BarResizeHandle()
     let barTopHandle = EdgeResizeHandle([.top])
     let barBottomHandle = EdgeResizeHandle([.bottom])
     /// True while the pointer shows a resize cursor set by the bar's polling (see updateClickThrough).
@@ -635,8 +635,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var panelEdgeHovered = false
     /// Height constraints of the bar's controls (buttons, then the divider), adjusted to the bar's height.
     var barControlHeights: [NSLayoutConstraint] = []
-    let grip = DragHandle()
-    let gripLabel = NSTextField(labelWithString: "⠿")
+    let barGrip = DragHandle()
+    let barGripMark = NSTextField(labelWithString: "⠿")
     /// Container of the bar's backdrop (`barMaterial` or `barGlass`) and `box`.
     let barContent = NSView()
     /// Material under the bar's tint: it blurs what the bar covers (see {@link makeHUDMaterial}).
@@ -646,9 +646,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// True while the bar is currently backed by `barGlass` rather than `barMaterial`.
     var barUsesGlass = false
     /// Symbol before the status line (stopped, typing, a press on its way); empty for the agent's narration.
-    let statusIcon = NSImageView()
-    var statusIconWidth: NSLayoutConstraint?
-    var statusIconGap: NSLayoutConstraint?
+    let sentenceIcon = NSImageView()
+    var sentenceIconWidth: NSLayoutConstraint?
+    var sentenceIconGap: NSLayoutConstraint?
     /// Read the sentence and its age as one snapshot. The acting check can replace the file before refresh returns.
     var readStatus = { readFileSnapshot(statusPath) }
     /// The sentence last shown, after a newline became two spaces, without the age mark.
@@ -703,32 +703,32 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let mirrorMaterial = makeHUDMaterial(cornerRadius: surfaceCornerRadius)
     let mirrorTint = NSView()
     let mirrorGrip = DragHandle()
-    lazy var closeButton = IconButton(symbol: "xmark", label: "ミラーを閉じる", pointSize: 12, target: self, action: #selector(closeMirror))
-    let mirrorHandles: [EdgeResizeHandle] = [
+    lazy var mirrorCloseButton = IconButton(symbol: "xmark", label: "ミラーを閉じる", pointSize: 12, target: self, action: #selector(closeMirror))
+    let mirrorResizeHandles: [EdgeResizeHandle] = [
         EdgeResizeHandle([.left]), EdgeResizeHandle([.right]), EdgeResizeHandle([.top]), EdgeResizeHandle([.bottom]),
         EdgeResizeHandle([.left, .top]), EdgeResizeHandle([.right, .top]), EdgeResizeHandle([.left, .bottom]), EdgeResizeHandle([.right, .bottom]),
     ]
-    let busyLabel = NSTextField(labelWithString: "")
+    let mirrorStateLabel = NSTextField(labelWithString: "")
     let scroll = NSScrollView()
     let textView = FeedTextView()
     /// The Mirror's Input box: a native text box under the conversation, in both modes of the Mirror
     /// (see InputBox.swift). Wired by {@link HUD.buildMirror}.
     let inputBox = InputBox()
-    lazy var zoomIn = IconButton(symbol: "plus", label: "文字を大きく", pointSize: 12, target: self, action: #selector(zoomInTapped))
-    lazy var zoomOut = IconButton(symbol: "minus", label: "文字を小さく", pointSize: 12, target: self, action: #selector(zoomOutTapped))
-    let zoomLabel = NSTextField(labelWithString: "")
+    lazy var mirrorZoomIn = IconButton(symbol: "plus", label: "文字を大きく", pointSize: 12, target: self, action: #selector(zoomInTapped))
+    lazy var mirrorZoomOut = IconButton(symbol: "minus", label: "文字を小さく", pointSize: 12, target: self, action: #selector(zoomOutTapped))
+    let mirrorZoomLabel = NSTextField(labelWithString: "")
     var feedStamp: Date?
     /// The Mirror's page: the conversation drawn the way Claude Code's terminal draws it (see
     /// MirrorPage.swift). It takes the place of the feed whenever the page and the Bridge's Transcript
     /// are both there.
     let mirrorPage = MirrorPage()
     let answers = Answers()
-    let preparingButton = NSButton()
-    let arrivalButton = NSButton()
+    let answerPreparingButton = NSButton()
+    let answerArrivedButton = NSButton()
     let answerButtons = NSStackView()
-    let wholeButton = NSButton()
+    let wholeLineButton = NSButton()
     let wholeLine = NSPanel(contentRect:.zero, styleMask:[.borderless,.nonactivatingPanel], backing:.buffered,defer:true)
-    let wholeLabel = NSTextField(wrappingLabelWithString:"")
+    let wholeLineLabel = NSTextField(wrappingLabelWithString:"")
     var wholeHover: Date?
     var wholePinned = false
     var wholePlacement: (bar: NSRect, anchor: NSRect, bounds: NSRect)?
@@ -742,7 +742,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     // Explainer (dw explain): long-form pages, see Explainer.swift
     let explainer = Explainer()
     // Note (dw note): a short explanation beside what it explains, see Note.swift
-    let notePopup = NotePopup()
+    let notePanel = NotePanel()
     // Code previews: the code a link on an explainer page points at, beside the explainer, see CodePreview.swift
     let codePreviews = CodePreviews()
     // Reading feedback, see Reading.swift: what was read, the sounds that answer it, the layer that celebrates it
@@ -750,7 +750,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let sounds = SoundPlayer()
     let effects = Effects()
     // Key display (dw press, dw keycast): the keys the walkthrough sends, see KeyCast.swift
-    let keyCast = KeyCast()
+    let keyDisplay = KeyDisplay()
 
     // Approval prompt (dw ask)
     let askPanel = AskPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -907,22 +907,22 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         buildMirror()
         restoreMirrorDraft()
         buildAskPanel()
-        notePopup.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
-        notePopup.barFrame = { [unowned self] in self.panel.frame }
-        notePopup.barInLayout = { [unowned self] in self.isInDefaultLayout }
+        notePanel.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
+        notePanel.barFrame = { [unowned self] in self.panel.frame }
+        notePanel.barInLayout = { [unowned self] in self.isInDefaultLayout }
         codePreviews.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
-        keyCast.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
+        keyDisplay.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         if !loadBeforeMirror { explainer.attach() }
         // A click in the explainer puts it over the prompt card too
         explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
-        notePopup.attach()
+        notePanel.attach()
         for (key, code) in zip(enterNext.keys, [kVK_Return, kVK_ANSI_KeypadEnter]) { key.onPress = { [weak self] in self?.enterPressed(code) } }
         dimming.clock = { [unowned self] in self.actingClock() }
         dimming.explainer = explainer.panel
         dimming.mirror = mirror
-        notePopup.onReopen = { [weak self] in self?.dimming.tracker.begin(note: $0) }
+        notePanel.onReopen = { [weak self] in self?.dimming.tracker.begin(note: $0) }
         codePreviews.attach(to: explainer)
-        codePreviews.attach(to: notePopup)
+        codePreviews.attach(to: notePanel)
         // What a copy button of a code preview did is said the way the bar says its changes
         codePreviews.announce = { [weak self] in self?.announce($0) }
         effects.attach()
@@ -1012,7 +1012,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.updateClickThrough()
             self?.updatePending()
             self?.updateCopyHotKey()
-            self?.updateKeyCast()
+            self?.updateKeyDisplay()
             self?.stepBorderFade()
             self?.stepFlashSample()
             self?.updateEnterNext()
@@ -1063,7 +1063,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         switch id {
         case "explain.visible": explainer.updateVisibility()
         case "explain.floating": explainer.applyLevel()
-        case "border.performing", "border.width", "border.glowStrength": updatePerformingBorder()
+        case "border.performing", "border.width", "border.glowStrength": updateScreenBorder()
         case "bar.flashStrength":
             flashSample.isDue = true
             stepFlashSample()
@@ -1099,7 +1099,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "mirror.summonKey": applySummonMirrorKey()
         case "side.askKey": applyAskKey()
         case "reading.marks", "reading.dim": applyReadingOptions()
-        case "keycast.show": if !settings.isOn(id) { keyCast.hide() }
+        case "keycast.show": if !settings.isOn(id) { keyDisplay.hide() }
         default: break
         }
     }
@@ -1112,13 +1112,13 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         applyMirrorOpacity()
         applyAskLook()
         settingsCard.applyLook()
-        updatePerformingBorder()
+        updateScreenBorder()
     }
 
     /// Hand the key display what `dw` wrote since the last tick, with the bar's place so that its
     /// lines never cover the status line. Called by the fast timer.
-    func updateKeyCast() {
-        keyCast.poll(avoiding: panel.isVisible && panel.alphaValue > 0 ? panel.frame : nil)
+    func updateKeyDisplay() {
+        keyDisplay.poll(avoiding: panel.isVisible && panel.alphaValue > 0 ? panel.frame : nil)
     }
 
     @objc func toggleSettings() {
@@ -1175,7 +1175,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             settingsCard.dismiss()
             closeAbout()
             effects.hide()
-            keyCast.hide()
+            keyDisplay.hide()
             // An Input box left focused would take the user's typing unseen
             // An open Question field too, and it holds the agent back. Opened from the Mirror, it gives the keyboard back to it
             let wasAsking = side.field.isOpen
@@ -1446,7 +1446,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // together before choosing the sentence for this refresh of the Status bar.
         explainer.refresh()
         updateExplaining()
-        notePopup.refresh()
+        notePanel.refresh()
         codePreviews.refresh()
         answers.refresh(self)
         updateAnswerButtons()
@@ -1500,10 +1500,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             shownOnce = true
             stopButton.setStopped(m == "stopped", pending: resending)
             let tint: NSColor = choice.symbol == "exclamationmark.triangle.fill" ? .systemOrange : .labelColor
-            setStatusIcon(choice.symbol, tint: tint)
+            setSentenceIcon(choice.symbol, tint: tint)
             // The mark is set first so the value-changed notification carries the sentence and the mark
-            label.mark = markText
-            label.stringValue = sentence
+            sentenceLabel.mark = markText
+            sentenceLabel.stringValue = sentence
             // The age mark appearing or counting up plays nothing, not even the fade
             if play {
                 playChangeEffect(modeChanged: modeChanged, sentenceChanged: sentenceChanged,
@@ -1514,9 +1514,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // A display without a notch does not ask which windows cover the band
         let notches = sentenceNotches()
         if notches.isEmpty {
-            label.hole = nil
+            sentenceLabel.hole = nil
         } else {
-            label.hole = NotchBandRule.hole(text: screenRect(of: label), cover: sentenceCover(), hardwareNotches: notches,
+            sentenceLabel.hole = NotchBandRule.hole(text: screenRect(of: sentenceLabel), cover: sentenceCover(), hardwareNotches: notches,
                                             plainOutsideNotch: settings.isOn("bar.plainOutsideNotch"))
         }
         updateWholeLine()
@@ -1534,7 +1534,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         updateListening()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
-        explainer.refreshBookButton(explainButton)
+        explainer.refreshBookButton(explainerButton)
         mirrorButton.isActive = settings.isOn("mirror.visible") && !mirror.isOnAnotherSpace
         showDraftOnMirrorButton()
         settingsCard.follow()
@@ -1655,7 +1655,7 @@ extension HUD {
         // Surfaces still at their default frames follow the changed display / Dock
         if !exists(explainFramePath) { explainer.reapplyDefaultFrame() }
         if !exists(mirrorFramePath) { reapplyDefaultMirrorFrame() }
-        notePopup.placeAgain()
+        notePanel.placeAgain()
         writeLayoutFile()
     }
 
@@ -1811,7 +1811,7 @@ extension HUD {
             self.barInDefaultLayout = false
             self.barShownForSavedFrameOffScreen = false
             self.layoutBarForHeight()
-            self.notePopup.placeAgain()
+            self.notePanel.placeAgain()
             let notice = LayoutNotice.restored(failures: failures)
             self.showLayoutNotice(notice)
             self.announce(notice.spoken)
@@ -1871,7 +1871,7 @@ extension HUD {
     /// its zoom, the card its own height), and update saved frame files for surfaces that already have
     /// one (leaving default-frame surfaces without a file so they continue to follow display/Dock
     /// changes). A surface the strip does not touch is neither moved nor saved again; an open Note is
-    /// placed again once they have moved ({@link NotePopup.placeAgain}).
+    /// placed again once they have moved ({@link NotePanel.placeAgain}).
     ///
     /// @param bar - The bar's frame the surfaces keep clear of: where it goes, or where it is.
     /// @param movingBar - True: the bar's own window goes to `bar` in the same move.
@@ -1916,7 +1916,7 @@ extension HUD {
             if persist, explainMoves, explainHadSaved, !self.explainer.saveFrame() { writesOK = false }
             if persist, mirrorMoves, mirrorHadSaved, !self.saveMirrorFrame() { writesOK = false }
             // A Note open meanwhile is placed again, in the area now under the bar
-            self.notePopup.placeAgain()
+            self.notePanel.placeAgain()
             done(writesOK)
         }
     }

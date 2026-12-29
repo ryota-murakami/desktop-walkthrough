@@ -285,14 +285,14 @@ extension HUD {
     /// next one draws its page in its place, so that nothing lights up between two Notes. A Note whose page never comes
     /// must not leave the screen dark.
     private func explainedNote() -> (id: String, anchor: NSRect?)? {
-        if notePopup.panel.isVisible {
+        if notePanel.panel.isVisible {
             dimming.noteUnseenSince = nil
         } else {
             let since = dimming.noteUnseenSince ?? actingClock()
             dimming.noteUnseenSince = since
             guard dimming.goal == 1, actingClock() - since < 2 else { return nil }
         }
-        return notePopup.explained
+        return notePanel.explained
     }
 
     /// The page that is explained and the Explainer's frame, for {@link HUD.updateDimming}: once the page came for its card
@@ -337,7 +337,7 @@ extension HUD {
         guard let shown = dimming.tracker.shown else { return }
         let isPage = dimming.tracker.explanation?.isPage == true
         var own = codePreviews.panelsOnScreen
-        own.append(notePopup.panel)
+        own.append(notePanel.panel)
         // Behind the page it lies under the dark layer: what shows of it stays readable
         if isPage, askTucked { own.append(askPanel) }
         // The user writes a question about the target, waits for its Answer or reads in the Mirror

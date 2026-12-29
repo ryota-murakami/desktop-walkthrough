@@ -90,7 +90,7 @@ extension PreviewCheck {
     private func noteAnswer(_ script: String) -> String {
         var value: Any?
         var answered = false
-        hud.notePopup.evaluate(script) { result in
+        hud.notePanel.evaluate(script) { result in
             value = result
             answered = true
         }
@@ -112,13 +112,13 @@ extension PreviewCheck {
             .write(toFile: notePagePath, atomically: true, encoding: .utf8)
         try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": 1, \"anchor\": [120, 160, 300, 40]}"
             .write(toFile: notePath, atomically: true, encoding: .utf8)
-        return reach(within: 10) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id }
+        return reach(within: 10) { self.hud.notePanel.panel.isVisible && self.hud.notePanel.openID == id }
     }
 
     /// Take the Note away, as `dw note --clear` removes its file.
     private func clearNote() {
         try? FileManager.default.removeItem(atPath: notePath)
-        reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+        reach(within: 5) { !self.hud.notePanel.panel.isVisible }
     }
 
 
@@ -143,7 +143,7 @@ extension PreviewCheck {
                 startOver()
             }
             let page = hover(Fixture.board)
-            let pageLabels = page?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? []
+            let pageLabels = page?.editorButtons.arrangedSubviews.compactMap(\.toolTip) ?? []
             let expected = CodeEditor.running(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier), last: lastCodeEditor)
             expect.equal(pageLabels, expected.map { $0.name + " で開く" }, "page buttons")
             startOver()
@@ -171,8 +171,8 @@ extension PreviewCheck {
             let preview = restInNote("board")
             expect.equal(preview?.link?.lines, 289...307, "Note link")
             guard let preview else { return }
-            expect.equal(preview.panel.frame.intersects(hud.notePopup.panel.frame), false, "beside the Note")
-            let labels = preview.editorRow.arrangedSubviews.compactMap(\.toolTip)
+            expect.equal(preview.panel.frame.intersects(hud.notePanel.panel.frame), false, "beside the Note")
+            let labels = preview.editorButtons.arrangedSubviews.compactMap(\.toolTip)
             expect.equal(labels, pageLabels, "Note editor buttons")
             expect.equal(NSWorkspace.shared.frontmostApplication?.processIdentifier, front, "foreground app")
             _ = showPage(2)
@@ -210,7 +210,7 @@ extension PreviewCheck {
         try? page.write(toFile: "\(noteKeptDir)/\(id).html", atomically: true, encoding: .utf8)
         try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": \(seq), \"anchor\": [120, 160, 300, 40]}"
             .write(toFile: "\(noteKeptDir)/\(id).json", atomically: true, encoding: .utf8)
-        return reach(within: 10) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id }
+        return reach(within: 10) { self.hud.notePanel.panel.isVisible && self.hud.notePanel.openID == id }
     }
 
     /// Rest the held pointer on the only link of the open Note for 0.3 s, once the Note's page reports that link: a
@@ -242,7 +242,7 @@ extension PreviewCheck {
     /// Press the first editor button of a preview and wait for the file the press opens.
     private func fileItsEditorOpens(_ preview: CodePreviewPanel, _ started: () -> [String]) -> String? {
         let before = started().count
-        guard let button = preview.editorRow.arrangedSubviews.first as? NSButton else { return nil }
+        guard let button = preview.editorButtons.arrangedSubviews.first as? NSButton else { return nil }
         button.performClick(nil)
         guard reach(within: 5, { started().count > before }) else { return nil }
         return started().last
@@ -272,17 +272,17 @@ extension PreviewCheck {
                 startOver()
             }
             let preview = hover(Fixture.board)
-            let buttonsBefore = preview?.editorRow.arrangedSubviews.count
+            let buttonsBefore = preview?.editorButtons.arrangedSubviews.count
 
             // Act: dw stores the link's pair once the page is on screen
             try? "acme/shop@\(Fixture.commit):src/board/Board.tsx\t\(codeFilesDir)/0001.txt\n".write(toFile: table, atomically: true, encoding: .utf8)
-            let gotItsButton = reach(within: 3) { (preview?.editorRow.arrangedSubviews.count ?? 0) == 1 }
+            let gotItsButton = reach(within: 3) { (preview?.editorButtons.arrangedSubviews.count ?? 0) == 1 }
 
             // Assert
             expect.equal(buttonsBefore, 0, "editor buttons before the pair is stored")
-            expect.isTrue(gotItsButton, found: "\(preview?.editorRow.arrangedSubviews.count ?? -1) editor buttons",
+            expect.isTrue(gotItsButton, found: "\(preview?.editorButtons.arrangedSubviews.count ?? -1) editor buttons",
                           expected: "the button of the editor that runs once the pair is stored")
-            expect.equal(preview?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? [], ["PhpStorm で開く"], "its button")
+            expect.equal(preview?.editorButtons.arrangedSubviews.compactMap(\.toolTip) ?? [], ["PhpStorm で開く"], "its button")
             expect.equal(preview != nil && previews.unpinned === preview, true, "the same preview still follows the pointer")
         }
     }
@@ -329,7 +329,7 @@ extension PreviewCheck {
                 }
                 try? FileManager.default.removeItem(atPath: tables)
                 try? FileManager.default.removeItem(atPath: "\(explainDir)/code/local.tsv")
-                reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+                reach(within: 5) { !self.hud.notePanel.panel.isVisible }
                 startOver()
             }
             let firstLink = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
@@ -349,8 +349,8 @@ extension PreviewCheck {
             let fromSecond = secondPreview.flatMap { fileItsEditorOpens($0, { started }) }
             // The first Note's pin closed and its row opened again: its link's preview, opened anew, opens its file too
             if let firstPreview { press("コードを閉じる", in: firstPreview) }
-            hud.notePopup.open("first")
-            let reopened = reach(within: 5) { self.hud.notePopup.openID == "first" } ? restOnTheOpenNotesLink(289...307) : nil
+            hud.notePanel.open("first")
+            let reopened = reach(within: 5) { self.hud.notePanel.openID == "first" } ? restOnTheOpenNotesLink(289...307) : nil
             let reopenedLines = reopened?.link?.lines
             let fromReopened = reopened.flatMap { fileItsEditorOpens($0, { started }) }
 
@@ -397,8 +397,8 @@ extension PreviewCheck {
                 .write(toFile: notePagePath, atomically: true, encoding: .utf8)
             try? "{\"id\": \"after\", \"title\": \"after\", \"width\": 420, \"seq\": 2, \"anchor\": [120, 160, 300, 40]}"
                 .write(toFile: notePath, atomically: true, encoding: .utf8)
-            hud.notePopup.refresh()
-            let replaced = hud.notePopup.openID
+            hud.notePanel.refresh()
+            let replaced = hud.notePanel.openID
             previews.linkChanged(href: href, rect: box, fromNote: true)
             letTicksRun()
             advance(0.31)
@@ -490,7 +490,7 @@ extension PreviewCheck {
                 }
                 try? FileManager.default.removeItem(atPath: tables)
                 try? FileManager.default.removeItem(atPath: "\(explainDir)/code/local.tsv")
-                reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+                reach(within: 5) { !self.hud.notePanel.panel.isVisible }
                 startOver()
             }
             let link = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
@@ -607,7 +607,7 @@ extension PreviewCheck {
                 }
                 try? FileManager.default.removeItem(atPath: tables)
                 try? FileManager.default.removeItem(atPath: "\(explainDir)/code/local.tsv")
-                reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+                reach(within: 5) { !self.hud.notePanel.panel.isVisible }
                 startOver()
             }
             let link = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
@@ -662,7 +662,7 @@ extension PreviewCheck {
         //   U482 hands CodeLink.localFile its rows as text and packages/dw reads the rows dw writes, so no case read
         //   worktrees.tsv through the HUD's own lookup;
         //   seam=CodePreviews.runningApps lists PhpStorm alone, with no icon, and CodePreviews.startEditor, Explainer.open
-        //   and NotePopup.openLink keep what they were given (hold); every click is preceded by previews.mouseDown(), which
+        //   and NotePanel.openLink keep what they were given (hold); every click is preceded by previews.mouseDown(), which
         //   the HUD's click watcher calls at the first thing of a real click (the watcher is off here, as in W48); the
         //   setting is switched off through the store, as W10 does, and the pointer is brought to the link with it off;
         //   local.tsv names a copy of the kept Board.tsx with three rows added at its top for Board.tsx and for
@@ -784,7 +784,7 @@ extension PreviewCheck {
                 .write(toFile: table, atomically: true, encoding: .utf8)
             let atFile = marked()
             let panel = hover(board)
-            let buttons = panel?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? []
+            let buttons = panel?.editorButtons.arrangedSubviews.compactMap(\.toolTip) ?? []
             clickInPage(board)
             startOver()
             let noteWithFile = clickInNote("click-with-file", board)
@@ -826,7 +826,7 @@ extension PreviewCheck {
             startOver()
             let atNotice = marked()
             let noticePanel = hover(missing)
-            let noticeButtons = noticePanel?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? []
+            let noticeButtons = noticePanel?.editorButtons.arrangedSubviews.compactMap(\.toolTip) ?? []
             let noticeRows = noticePanel?.content?.notice ?? []
             clickInPage(missing)
             startOver()
@@ -870,7 +870,7 @@ extension PreviewCheck {
             hover(board)
             clickInPage(board)
             let notStarted = since(atNoStart)
-            let noStartNotice = hud.notePopup.noticeLine()
+            let noStartNotice = hud.notePanel.noticeLine()
             previews.startEditor = launcher
             // Act: local.tsv names a copy whose row 290, one of the linked rows, was changed on this Mac. From the page
             startOver()
@@ -882,7 +882,7 @@ extension PreviewCheck {
             hover(board)
             clickInPage(board)
             let unmatched = since(atUnmatched)
-            let unmatchedNotice = hud.notePopup.noticeLine()
+            let unmatchedNotice = hud.notePanel.noticeLine()
             let atLinkedLine = EditorLaunch(editor: "PhpStorm", file: URL(fileURLWithPath: copyChanged).resolvingSymlinksInPath().path, line: 289)
             // Act: the same file, and the launcher that does not start the editor. From the page
             startOver()
@@ -894,7 +894,7 @@ extension PreviewCheck {
             hover(board)
             clickInPage(board)
             let unmatchedNotStarted = since(atUnmatchedNoStart)
-            let unmatchedNoStartNotice = hud.notePopup.noticeLine()
+            let unmatchedNoStartNotice = hud.notePanel.noticeLine()
             previews.startEditor = launcher
 
             // Assert
@@ -987,7 +987,7 @@ extension PreviewCheck {
             startOver()
             _ = hover(Fixture.board)
             let layers: [(String, CALayer?)] = [("the bar", hud.box.layer), ("the Explainer", explainer.panel.contentView?.layer),
-                                                ("the Note panel", hud.notePopup.panel.contentView?.layer), ("the Mirror", hud.mirrorRoot.layer),
+                                                ("the Note panel", hud.notePanel.panel.contentView?.layer), ("the Mirror", hud.mirrorRoot.layer),
                                                 ("the Prompt card", hud.askPanel.contentView?.layer),
                                                 ("the settings card", hud.settingsCard.list?.window?.contentView?.layer)]
                 + previews.panels.prefix(1).map { ("a code preview", $0.panel.contentView?.layer) }
@@ -1109,8 +1109,8 @@ extension PreviewCheck {
             // Arrange: a Note with a paragraph
             let shown = showNote("copy-note", markdown: "Command-C でこの段落を写せます。")
             let rendered = shown && reach(within: 5) { !self.noteAnswer("(document.querySelector('p') || {}).textContent || ''").isEmpty }
-            let noteSelection = hud.notePopup.selection
-            let onNote = NSPoint(x: hud.notePopup.panel.frame.midX, y: hud.notePopup.panel.frame.midY)
+            let noteSelection = hud.notePanel.selection
+            let onNote = NSPoint(x: hud.notePanel.panel.frame.midX, y: hud.notePanel.panel.frame.midY)
             noteSelection.pointer = { onNote }
             noteSelection.pasteboard = { [unowned self] in self.previews.pasteboard }
             noteSelection.clicked(inside: true)
@@ -1121,7 +1121,7 @@ extension PreviewCheck {
             hud.copyHotKey.onPress?()
             let noteCopied = clipboard
             // The same for the Note: the pointer away, the text still selected, and back
-            let offNote = NSPoint(x: hud.notePopup.panel.frame.minX - 200, y: hud.notePopup.panel.frame.minY - 200)
+            let offNote = NSPoint(x: hud.notePanel.panel.frame.minX - 200, y: hud.notePanel.panel.frame.minY - 200)
             noteSelection.pointer = { offNote }
             let noteGivesKeyAway = reach { self.hud.updateCopyHotKey(); return !self.hud.copyHotKey.isEnabled }
             noteSelection.pointer = { onNote }
@@ -1163,7 +1163,7 @@ extension PreviewCheck {
             startOver()
             _ = showPage(1)
             explainer.bringToFront()
-            let inSight = reach { self.explainer.isInSight && self.hud.explainButton.isActive }
+            let inSight = reach { self.explainer.isInSight && self.hud.explainerButton.isActive }
             // Act: a window of another process over the panel
             let frame = explainer.panel.frame
             let cover = Process()
@@ -1173,11 +1173,11 @@ extension PreviewCheck {
             cover.standardOutput = output
             let started = (try? cover.run()) != nil
             let coveredSeen = started && reach(within: 10) { !self.explainer.isInSight }
-            let unlit = reach { !self.hud.explainButton.isActive }
+            let unlit = reach { !self.hud.explainerButton.isActive }
             let switchedOn = settings.isOn("explain.visible")
             // Act: the unlit button pressed
-            hud.explainButton.performClick(nil)
-            let forward = reach { self.explainer.isInSight && self.hud.explainButton.isActive }
+            hud.explainerButton.performClick(nil)
+            let forward = reach { self.explainer.isInSight && self.hud.explainerButton.isActive }
             let stillOn = settings.isOn("explain.visible") && explainer.panel.isVisible
             if cover.isRunning { cover.terminate() }
             reach { !cover.isRunning }

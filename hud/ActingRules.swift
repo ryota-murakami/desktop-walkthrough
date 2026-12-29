@@ -502,7 +502,7 @@ enum ActingTiming {
 /// What shows, and what is said, while the walkthrough acts.
 ///
 /// Why it exists: the screen border, the acting label and VoiceOver must agree about who has the
-/// Mac, and each used to be decided where it was drawn. Asked by {@link HUD.updatePerformingBorder}
+/// Mac, and each used to be decided where it was drawn. Asked by {@link HUD.updateScreenBorder}
 /// and {@link HUD.applyActivity} on every refresh tick; U18, U20 and U21 hold each rule.
 enum ActingRule {
     /// What VoiceOver hears when the agent takes the Mac.
@@ -620,7 +620,7 @@ enum ActingRule {
     /// at its top left), widened by {@link ActingRule.notchMargin} on either side.
     ///
     /// Why it exists: with the bar at the top of a MacBook's screen the status line ran under the notch
-    /// and part of it could not be read. `StatusLabel` leaves this span empty and goes on after it.
+    /// and part of it could not be read. `SentenceLabel` leaves this span empty and goes on after it.
     /// Called by {@link HUD.notchHole} at every refresh.
     ///
     /// @param text - The status label's rectangle on screen, in screen points (bottom-left origin).
@@ -800,7 +800,7 @@ enum TrailingSlot {
     struct NotchControlPlan: Equatable {
         /// True when the trailing slot keeps the full width (241 pt+); false for compact (132 pt).
         let useFullSlot: Bool
-        /// Extra points between `trailingSlot` and `resizeHandle` to move the stop button clear of a notch.
+        /// Extra points between `trailingSlot` and `barResizeHandle` to move the stop button clear of a notch.
         let slotTrailingInset: Double
         /// Extra points between `settingsButton` and `divider` to move the icon buttons clear of a notch.
         let controlsExtraGap: Double
@@ -830,7 +830,7 @@ enum TrailingSlot {
         }
 
         // Fixed bar layout constants matching buildStatusBar():
-        // resizeHandle(12) + gap(6) + slot + gap(12) + divider(1) + gap(12) + icons(126, and 44 for each of the hand and the microphone) + gap(12) + status + gap(4) + grip(34)
+        // barResizeHandle(12) + gap(6) + slot + gap(12) + divider(1) + gap(12) + icons(126, and 44 for each of the hand and the microphone) + gap(12) + status + gap(4) + grip(34)
         let iconsWidth = 126.0 + (hasAskButton ? 44.0 : 0.0) + (hasVoiceButton ? 44.0 : 0.0)
         let minControlsX = Double(barFrame.minX) + 34.0 + 4.0 + 12.0
 
@@ -849,7 +849,7 @@ enum TrailingSlot {
             let statusMinX = Double(barFrame.minX) + 38.0
             let statusMaxX = Double(iconsRect(slotW: slotW, trailingInset: trailingInset, extraGap: extraGap).minX) - 12.0
             guard statusMaxX > statusMinX + 24.0 else { return false }
-            // Check every notch against the status span using StatusLabel's 24 pt minimum readable span
+            // Check every notch against the status span using SentenceLabel's 24 pt minimum readable span
             for notch in activeNotches {
                 let holeMin = Double(notch.minX) - margin
                 let holeMax = Double(notch.maxX) + margin

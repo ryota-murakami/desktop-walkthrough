@@ -235,7 +235,7 @@ final class Answers {
             let page = hud.explainer.shown
             shown.append((key, "ページ \(page) を開く", stamp))
         }
-        for note in hud.notePopup.rows where note.kept {
+        for note in hud.notePanel.rows where note.kept {
             if let stamp = mtime("\(noteKeptDir)/\(note.id).json") {
                 shown.append(("note:" + note.id, "メモ「\(note.title.prefix(12))」を開く", stamp))
             }
@@ -528,7 +528,7 @@ final class Answers {
                 hud.explainer.show(n)
                 hud.explainer.bringToFront()
             } else if key.hasPrefix("note:") {
-                hud.notePopup.open(String(key.dropFirst(5)))
+                hud.notePanel.open(String(key.dropFirst(5)))
             }
             receipts.read.insert(id)
         default: return
@@ -549,13 +549,13 @@ extension HUD {
         if explainer.isInSight, explainer.shown > 0 {
             fields["page"] = "ページ \(explainer.shown)「\(explainer.title(of:explainer.shown).prefix(20))」"
         }
-        if notePopup.isOpenAndPlaced { fields["note"] = "メモ「\(notePopup.title.prefix(20))」" }
+        if notePanel.isOpenAndPlaced { fields["note"] = "メモ「\(notePanel.title.prefix(20))」" }
         return fields
     }
 
     /// A press shows one Answer on this Space. Unlike a summon it leaves focus where it is.
     @objc func showAnswer(_ sender: NSButton) {
-        let showsProgress = sender === preparingButton || (sender === askAnswerLine && answers.progressIsNewer)
+        let showsProgress = sender === answerPreparingButton || (sender === askAnswerLine && answers.progressIsNewer)
         let target = showsProgress ? answers.preparing.first : answers.unread.first ?? answers.preparing.first
         if let target { revealAnswer(target) }
     }
@@ -605,10 +605,10 @@ extension HUD {
     func updateAnswerButtons() {
         let wide = panel.frame.width > 980
         for (button, title, count) in [
-            (preparingButton, "質問の回答を準備中", answers.preparing.count),
-            (arrivalButton, "回答が届きました", answers.unread.count),
+            (answerPreparingButton, "質問の回答を準備中", answers.preparing.count),
+            (answerArrivedButton, "回答が届きました", answers.unread.count),
         ] {
-            let text = (wide ? title : (button === arrivalButton ? "回答" : "準備中")) + (count > 1 ? " \(count)" : "")
+            let text = (wide ? title : (button === answerArrivedButton ? "回答" : "準備中")) + (count > 1 ? " \(count)" : "")
             if button.title != text {
                 button.title = text
                 button.toolTip = title + "・ミラーの回答欄"

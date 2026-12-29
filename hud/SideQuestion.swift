@@ -248,7 +248,7 @@ extension HUD {
             let seen = QuestionFieldRule.inView(page: page, blocks: blocks)
             hud.append("Explainer page \(page) \"\(explainer.title(of: page))\"\(seen.isEmpty ? "" : " (in view: \(seen))")")
         }
-        if notePopup.isOpenAndPlaced { hud.append("Note \"\(notePopup.title)\"") }
+        if notePanel.isOpenAndPlaced { hud.append("Note \"\(notePanel.title)\"") }
         if !askID.isEmpty { hud.append("\(askIsReadingCard ? "reading card" : "card") \"\(QuestionFieldRule.oneLine(askLabel.stringValue, 300))\"") }
         if !lastSentence.isEmpty { hud.append("bar \"\(QuestionFieldRule.oneLine(lastSentence, 200))\"") }
         return QuestionFieldRule.screen(app: app, window: window, hud: hud, page: page, blocks: page > 0 ? blocks : [],

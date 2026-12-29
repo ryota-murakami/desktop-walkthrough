@@ -44,7 +44,7 @@ extension ActingCheck {
         // Value: protects=the complete text on demand (#96); fails_when=a long section hides a
         // readable sentence or the button loses part of it; no_claim=the live display's exact width
         report.test("W211", "the section yields to the sentence and the Whole line opens only on request") { expect in
-            let line = StatusLabel(frame: NSRect(x: 0, y: 0, width: 1480, height: 35))
+            let line = SentenceLabel(frame: NSRect(x: 0, y: 0, width: 1480, height: 35))
             let section = "【" + String(repeating: "章", count: 40) + "】 "
             let sentence = String(repeating: "文", count: 70)
             line.stringValue = section + sentence
@@ -53,18 +53,18 @@ extension ActingCheck {
             let long = section + String(repeating: "文", count: 120)
             line.stringValue = long
             expect.equal(line.sentenceWasCut && line.laidOutSentence.hasSuffix("…"), true, "120 characters do not fit")
-            let previous = hud.label.stringValue
-            hud.label.stringValue = long
+            let previous = hud.sentenceLabel.stringValue
+            hud.sentenceLabel.stringValue = long
             hud.updateWholeLine()
-            expect.equal(hud.wholeButton.isHidden || hud.wholeLine.isVisible, false, "closed before the press")
-            hud.wholeButton.performClick(nil)
+            expect.equal(hud.wholeLineButton.isHidden || hud.wholeLine.isVisible, false, "closed before the press")
+            hud.wholeLineButton.performClick(nil)
             expect.equal(hud.wholeLine.isVisible && !hud.wholeLine.ignoresMouseEvents, true, "open and takes clicks")
-            expect.equal(hud.wholeLabel.stringValue, long, "complete section and sentence")
-            hud.wholeButton.performClick(nil)
+            expect.equal(hud.wholeLineLabel.stringValue, long, "complete section and sentence")
+            hud.wholeLineButton.performClick(nil)
 
             // Leave the button, then hover long enough to read the Whole line before pressing.
             hud.box.layoutSubtreeIfNeeded()
-            let button = hud.screenRect(of: hud.wholeButton)
+            let button = hud.screenRect(of: hud.wholeLineButton)
             let outside = NSPoint(x: button.minX - 10, y: button.midY)
             let inside = NSPoint(x: button.midX, y: button.midY)
             let start = Date()
@@ -72,17 +72,17 @@ extension ActingCheck {
             hud.updateWholeLine(mouse: inside, now: start)
             hud.updateWholeLine(mouse: inside, now: start.addingTimeInterval(0.4))
             expect.equal(hud.wholeLine.isVisible, true, "hover opens the Whole line")
-            hud.wholeButton.performClick(nil)
+            hud.wholeLineButton.performClick(nil)
             hud.updateWholeLine(mouse: outside)
             expect.equal(hud.wholeLine.isVisible, true, "the first press keeps it open after the pointer leaves")
             // Keep the sentence pinned while the bar narrows and then moves without resizing.
-            let saved = hud.panel.frame, savedMark = hud.label.mark, savedHole = hud.label.hole
+            let saved = hud.panel.frame, savedMark = hud.sentenceLabel.mark, savedHole = hud.sentenceLabel.hole
             defer {
                 hud.setBarFrameSilently(saved)
                 hud.layoutBarForHeight()
-                hud.label.mark = savedMark
-                hud.label.hole = savedHole
-                hud.label.stringValue = previous
+                hud.sentenceLabel.mark = savedMark
+                hud.sentenceLabel.hole = savedHole
+                hud.sentenceLabel.stringValue = previous
                 hud.updateWholeLine()
             }
             guard let screen = hud.panel.screen else {
@@ -98,20 +98,20 @@ extension ActingCheck {
             hud.setBarFrameSilently(bar.offsetBy(dx: 0, dy: 40))
             hud.updateWholeLine(mouse: outside)
             expect.near(Double(hud.wholeLine.frame.maxY), Double(hud.panel.frame.minY - 3), within: 1, "just below the moved bar")
-            hud.wholeButton.performClick(nil)
+            hud.wholeLineButton.performClick(nil)
             expect.equal(hud.wholeLine.isVisible, false, "the second press closes it")
 
             // A sentence about 13 points too wide beside the button fits when its 26 points return.
-            hud.label.mark = ""
-            hud.label.hole = nil
+            hud.sentenceLabel.mark = ""
+            hud.sentenceLabel.hole = nil
             let sample = String(repeating: "文", count: 100) as NSString
-            let glyph = sample.size(withAttributes: [.font: hud.label.font]).width / 100
-            let next = String(repeating: "文", count: Int(((hud.label.bounds.width + 13) / glyph).rounded()))
-            hud.label.stringValue = next
-            expect.equal(hud.label.sentenceWasCut, true, "the next sentence is cut beside the button")
+            let glyph = sample.size(withAttributes: [.font: hud.sentenceLabel.font]).width / 100
+            let next = String(repeating: "文", count: Int(((hud.sentenceLabel.bounds.width + 13) / glyph).rounded()))
+            hud.sentenceLabel.stringValue = next
+            expect.equal(hud.sentenceLabel.sentenceWasCut, true, "the next sentence is cut beside the button")
             hud.updateWholeLine(mouse: outside)
-            expect.equal(hud.wholeButton.isHidden, true, "the button yields to a sentence that fits")
-            expect.equal(hud.label.laidOutSentence, next, "the complete next sentence")
+            expect.equal(hud.wholeLineButton.isHidden, true, "the button yields to a sentence that fits")
+            expect.equal(hud.sentenceLabel.laidOutSentence, next, "the complete next sentence")
         }
 
         let web = hud.mirrorPage
@@ -277,7 +277,7 @@ extension ActingCheck {
                 hud.refresh()
             }
             writeAnswer()
-            expect.equal(hud.preparingButton.isHidden, false, "preparing")
+            expect.equal(hud.answerPreparingButton.isHidden, false, "preparing")
             expect.equal(hud.askAnswerLine.title.hasPrefix("質問の回答を準備中"), true, "on the card")
             expect.equal(hud.lastActivity, .other, "the open reading card no longer says waiting while a tool runs")
             settings.set("mirror.visible", 0)
@@ -305,13 +305,13 @@ extension ActingCheck {
             expect.equal(hud.mirror.isVisible, false, "Mirror stays off")
             expect.equal(sounds, ["answer"], "sound once")
             expect.equal(hud.answers.unread, [0], "unread")
-            expect.equal(hud.arrivalButton.isHidden, false, "a lasting signal")
+            expect.equal(hud.answerArrivedButton.isHidden, false, "a lasting signal")
             // The unread Answer stays available while the bar has a more urgent failure.
             hud.showLayoutNotice(.restoreFailed(file: "hud-width", more: 0))
             hud.refresh()
-            expect.equal(hud.label.stringValue.hasPrefix("前の配置に戻せませんでした（hud-width）"), true, "restore warning")
+            expect.equal(hud.sentenceLabel.stringValue.hasPrefix("前の配置に戻せませんでした（hud-width）"), true, "restore warning")
             hud.noteNotSent("新しい入力")
-            expect.equal(hud.label.stringValue.hasPrefix("「新しい入力」を送れませんでした"), true, "delivery failure")
+            expect.equal(hud.sentenceLabel.stringValue.hasPrefix("「新しい入力」を送れませんでした"), true, "delivery failure")
             hud.showMirrorInput()
             expect.equal(hud.answers.unread, [0], "asking again leaves the reply unread")
             // Esc in the empty box would stop the turn that runs here
@@ -321,7 +321,7 @@ extension ActingCheck {
             let previousFront = hud.isClaudeInFront
             defer { hud.isClaudeInFront = previousFront }
             hud.isClaudeInFront = { true }
-            hud.arrivalButton.performClick(nil)
+            hud.answerArrivedButton.performClick(nil)
             hud.refresh()
             expect.equal(hud.mirror.isVisible && hud.mirror.alphaValue > 0 && !hud.mirror.ignoresMouseEvents, true, "visible over the chat")
             hud.isClaudeInFront = { false }
@@ -584,21 +584,21 @@ extension ActingCheck {
             let live = #"{"v":1,"isBusy":false,"answers":[{"id":0,"items":[{"kind":"prompt","id":0,"text":"質問","deliveredAt":1},{"kind":"reply","text":"回答","at":1}],"end":{"reason":"wait","at":\#(now)}}]}"#
             try? live.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
             hud.refresh()
-            expect.equal(hud.label.stringValue, "回答が届きました：ミラーの回答欄", "arrival")
+            expect.equal(hud.sentenceLabel.stringValue, "回答が届きました：ミラーの回答欄", "arrival")
 
             // Act. The waiter takes 次へ and publishes another Prompt card.
             hud.askOK.performClick(nil)
-            let sending = hud.label.stringValue
+            let sending = hud.sentenceLabel.stringValue
             try? FileManager.default.removeItem(atPath: askAnswerPath(for: "questions"))
             try? FileManager.default.removeItem(atPath: askWaiterPath)
             hud.refresh()
             hud.updatePending()
-            let delivered = hud.label.stringValue
+            let delivered = hud.sentenceLabel.stringValue
             let next = #"{"id":"next","text":"見えますか","line":"確認待ち：見えますか","ok":"見た"}"#
             try? next.write(toFile: askPath, atomically: true, encoding: .utf8)
             hud.refresh()
             hud.updatePending()
-            let question = hud.label.stringValue
+            let question = hud.sentenceLabel.stringValue
             // With no waiter the second press travels through the inbox.
             hud.askOK.performClick(nil)
 
@@ -606,9 +606,9 @@ extension ActingCheck {
             expect.equal(sending, "「次へ」を送信中…", "press")
             expect.equal(delivered, "「次へ」が Claude Code に届きました。応答を待っています…", "waiter took the press")
             expect.equal(question, "確認待ち：見えますか", "next card")
-            expect.equal(hud.label.stringValue, "「見た」を送信中…", "late press")
+            expect.equal(hud.sentenceLabel.stringValue, "「見た」を送信中…", "late press")
             expect.equal(hud.answers.unread, [0], "still unread")
-            expect.equal(hud.arrivalButton.isHidden, false, "Answer still reachable")
+            expect.equal(hud.answerArrivedButton.isHidden, false, "Answer still reachable")
         }
 
         // Value: protects=a second question while the first Answer is unread (#96);
@@ -627,7 +627,7 @@ extension ActingCheck {
             // Act in a later millisecond. The inbox truncates the HUD's full send time.
             spin(0.02)
             let sent = hud.submitPrompt("次の質問")
-            let sending = hud.label.stringValue
+            let sending = hud.sentenceLabel.stringValue
             let at = Int((hud.pendingInput?.at.timeIntervalSince1970 ?? 0) * 1000)
             let prompt = #"{"kind":"prompt","id":\#(line.utf8.count),"text":"次の質問","sentAt":\#(at),"deliveredAt":\#(at)}"#
             let second = #"{"id":\#(line.utf8.count),"items":[\#(prompt)]}"#
@@ -637,17 +637,17 @@ extension ActingCheck {
             // Assert
             expect.equal(sent, true, "sent")
             expect.equal(sending, "「メッセージ」を送信中…", "new receipt")
-            expect.equal(hud.label.stringValue, "質問の回答を準備中：「次の質問」", "bar")
+            expect.equal(hud.sentenceLabel.stringValue, "質問の回答を準備中：「次の質問」", "bar")
             expect.equal(hud.askAnswerLine.title, "質問の回答を準備中：「次の質問」", "card")
             expect.equal(hud.answers.unread, [0], "earlier Answer still unread")
-            expect.equal(hud.arrivalButton.isHidden, false, "earlier Answer still reachable")
+            expect.equal(hud.answerArrivedButton.isHidden, false, "earlier Answer still reachable")
 
             // The next arrival must also yield a new sentence while the first remains unread.
             let end = Date().timeIntervalSince1970 * 1000
             let reply = #"{"id":\#(line.utf8.count),"items":[\#(prompt),{"kind":"reply","text":"次の回答","at":\#(end)}],"end":{"reason":"wait","at":\#(end)}}"#
             try? #"{"v":1,"isBusy":false,"answers":[\#(first),\#(reply)]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
             hud.refresh()
-            expect.equal(hud.label.stringValue, "回答が届きました：ミラーの回答欄", "new arrival")
+            expect.equal(hud.sentenceLabel.stringValue, "回答が届きました：ミラーの回答欄", "new arrival")
             expect.equal(hud.answers.unread, [0, line.utf8.count], "both stay unread")
             // A notification identifies its own Answer, even after the user reads it elsewhere.
             hud.askNotifier.onReveal?("answer:999999")

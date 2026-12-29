@@ -139,12 +139,12 @@ extension ActingCheck {
             spoken.removeAll()
             // Act: the first answer, with no dw waiting
             hud.askOK.performClick(nil)
-            let answerLine = hud.label.stringValue
+            let answerLine = hud.sentenceLabel.stringValue
             let cardAfterAnswer = (hud.askID, hud.askPanel.isVisible, (try? String(contentsOfFile: askPath, encoding: .utf8))?.contains("w92-1") ?? false)
             // Act: the feedback button
             let feedback = hud.askExtras.arrangedSubviews.compactMap { $0 as? CapsuleButton }.first
             feedback?.performClick(nil)
-            let feedbackLine = hud.label.stringValue
+            let feedbackLine = hud.sentenceLabel.stringValue
             let feedbackAfterPress = (feedback?.label ?? "(none)", feedback?.isEnabled ?? false)
             // Act: a Prompt from the Input box
             boxText("この関数は何を返しますか")
@@ -319,7 +319,7 @@ extension ActingCheck {
             hud.refresh()
             let retained = answerFiles().map { (try? String(contentsOfFile: "\(stateDir)/\($0)", encoding: .utf8)) ?? "" }
             let failed = hud.pendingInput?.notSent == true && hud.pendingInput?.label == "続ける"
-            let recovery = hud.label.stringValue
+            let recovery = hud.sentenceLabel.stringValue
             let early = inboxLines().count - before
             hud.noteNotSent("新しい入力")
             let newer = hud.pendingInput?.at
@@ -337,7 +337,7 @@ extension ActingCheck {
             expect.equal(failed, true, "the bar reports the failed answer")
             expect.equal(recovery, "「続ける」を送れませんでした。自動で再送します", "a saved answer needs no second press")
             expect.equal(stillNewer, true, "the failed retry keeps the newer status")
-            expect.equal(hud.label.stringValue.hasPrefix("「新しい入力」を送れませんでした"), true, "the visible failure after retry")
+            expect.equal(hud.sentenceLabel.stringValue.hasPrefix("「新しい入力」を送れませんでした"), true, "the visible failure after retry")
             expect.equal(hud.lastSymbol, "exclamationmark.triangle.fill", "warning symbol")
             expect.equal(hud.pendingInput?.at == newer && hud.pendingInput?.notSent == true, true, "the successful retry keeps the newer status")
             expect.equal(Array(inboxLines().dropFirst(before)), ["[HUD] ❓ 先に進みますか → 「続ける」を押しました"], "one late answer")
@@ -405,7 +405,7 @@ extension ActingCheck {
             // Act: the press goes to the waiting dw, and the Bridge gives the button's line up
             hud.askOK.performClick(nil)
             bridgeGaveUp(text: feedbackLine, lineEnd: feedbackEnd)
-            let afterFeedbackFailed = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)"]
+            let afterFeedbackFailed = [hud.sentenceLabel.stringValue, hud.pendingInput?.label ?? "(none)"]
             // Act: dw ends before it takes the answer, and the HUD takes the answer back into the inbox on its own
             dw?.terminate()
             dw?.waitUntilExit()
@@ -413,13 +413,13 @@ extension ActingCheck {
             let takeBackLine = inboxLines().last ?? "(none)"
             let takeBackEnd = inboxSize()
             let takeBackRemembered = remembered()
-            let afterTakeBack = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)", pendingWay()]
+            let afterTakeBack = [hud.sentenceLabel.stringValue, hud.pendingInput?.label ?? "(none)", pendingWay()]
             try? FileManager.default.removeItem(atPath: askWaiterPath)
             // Act: the Bridge gives the late answer's line up, then the line of the answer taken back
             bridgeGaveUp(text: lateLine, lineEnd: lateEnd)
-            let afterLateFailed = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)"]
+            let afterLateFailed = [hud.sentenceLabel.stringValue, hud.pendingInput?.label ?? "(none)"]
             bridgeGaveUp(text: takeBackLine, lineEnd: takeBackEnd)
-            let afterTakeBackFailed = [hud.label.stringValue, hud.pendingInput?.label ?? "(none)"]
+            let afterTakeBackFailed = [hud.sentenceLabel.stringValue, hud.pendingInput?.label ?? "(none)"]
             hud.sentInputs = []
             hud.notDeliveredNotice = nil
             try? FileManager.default.removeItem(atPath: bridgeInboxFailedPath)
@@ -636,17 +636,17 @@ extension ActingCheck {
             // Act: 次へ
             hud.askOK.performClick(nil)
             let way = pendingWay()
-            let sending = hud.label.stringValue
+            let sending = hud.sentenceLabel.stringValue
             // Act: the Bridge handed it to the session
             spin(0.05)
             Session.ack("inbox")
-            reach { self.hud.pendingInput?.delivered != nil && self.hud.label.stringValue != sending }
-            let arrived = hud.label.stringValue
+            reach { self.hud.pendingInput?.delivered != nil && self.hud.sentenceLabel.stringValue != sending }
+            let arrived = hud.sentenceLabel.stringValue
             // Act: the agent's first tool call
             spin(0.05)
             try? "\(Int(Date().timeIntervalSince1970 * 1000))\n".write(toFile: toolAtPath, atomically: true, encoding: .utf8)
             let gone = reach { self.hud.pendingInput == nil }
-            let after = hud.label.stringValue
+            let after = hud.sentenceLabel.stringValue
             try? FileManager.default.removeItem(atPath: toolAtPath)
             // Arrange: now a dw waits for the next card (this process stands in for it)
             waitAsThisProcess(for: "w122-2")
@@ -656,12 +656,12 @@ extension ActingCheck {
             // Act: 次へ, then dw takes the answer, then the agent's first tool call
             hud.askOK.performClick(nil)
             let wayWaited = pendingWay()
-            let sendingWaited = hud.label.stringValue
+            let sendingWaited = hud.sentenceLabel.stringValue
             spin(0.05)
             removeAnswerFiles()
             try? FileManager.default.removeItem(atPath: askWaiterPath)
-            reach { self.hud.pendingInput?.delivered != nil && self.hud.label.stringValue != sendingWaited }
-            let arrivedWaited = hud.label.stringValue
+            reach { self.hud.pendingInput?.delivered != nil && self.hud.sentenceLabel.stringValue != sendingWaited }
+            let arrivedWaited = hud.sentenceLabel.stringValue
             spin(0.05)
             try? "\(Int(Date().timeIntervalSince1970 * 1000))\n".write(toFile: toolAtPath, atomically: true, encoding: .utf8)
             let goneWaited = reach { self.hud.pendingInput == nil }

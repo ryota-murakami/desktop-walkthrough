@@ -975,7 +975,7 @@ func notchHoleTests(_ report: TestReport) {
     //   not cross makes a hole, or a bar beside a second display's notch gets none;
     //   why_new=W17 checks the hole only on a display with a notch, which the VM and CI have none of;
     //   seam=rectangles as numbers, as HUD.notchHole hands them over;
-    //   no_claim=how StatusLabel draws around the hole, and AppKit's notch areas (auxiliaryTopLeftArea)
+    //   no_claim=how SentenceLabel draws around the hole, and AppKit's notch areas (auxiliaryTopLeftArea)
     report.test("U324", "the status line leaves a display notch's span and 10 pt on either side empty, and no span on a bar clear of the notch") { expect in
         // Arrange: a notch 200 pt wide at the top of a display 1117 pt high, and a status line in the bar's row
         let notch = CGRect(x: 812, y: 1085, width: 200, height: 32)

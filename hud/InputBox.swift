@@ -340,7 +340,7 @@ final class SendButton: NSButton {
 /// Why it exists: the handles of the HUD's panels (`EdgeResizeHandle`) move a window's frame, and this one
 /// sizes a box inside the Mirror. It shows a pill so that it is found, and it is a slider to VoiceOver.
 /// Owned by {@link InputBox}.
-final class HeightGrip: HoverCursorView {
+final class InputBoxHeightGrip: HoverCursorView {
     /// The lines the box shows now.
     var linesShown: () -> Int = { InputBoxRule.leastLines }
     /// The least number of lines the user chose, 3 while there is no choice: what the slider says and steps from.
@@ -433,8 +433,8 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
     let textView: InputTextView
     let scrollView = NSScrollView()
     let surface = InputSurface()
-    let grip = HeightGrip()
-    let hintLabel = NSTextField(labelWithString: "")
+    let heightGrip = InputBoxHeightGrip()
+    let keyHintsLabel = NSTextField(labelWithString: "")
     let sendButton = SendButton(title: "送信 ⏎", target: nil, action: nil)
     /// The text view does not keep its storage: the box does.
     private let storage: NSTextStorage
@@ -580,13 +580,13 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
         surface.wantsLayer = true
         surface.textView = textView
 
-        hintLabel.lineBreakMode = .byTruncatingTail
-        hintLabel.maximumNumberOfLines = 1
-        hintLabel.toolTip = "⏎ 送信 · ⌘⏎ すぐ質問 · ⇧⏎ / ⌥⏎ / \\⏎ 改行 · Esc 2 回で消去 · 空のとき ↑↓ で履歴"
+        keyHintsLabel.lineBreakMode = .byTruncatingTail
+        keyHintsLabel.maximumNumberOfLines = 1
+        keyHintsLabel.toolTip = "⏎ 送信 · ⌘⏎ すぐ質問 · ⇧⏎ / ⌥⏎ / \\⏎ 改行 · Esc 2 回で消去 · 空のとき ↑↓ で履歴"
         // The text view carries the hint as its help: VoiceOver does not meet the row a second time
-        hintLabel.setAccessibilityElement(false)
-        hintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        hintLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        keyHintsLabel.setAccessibilityElement(false)
+        keyHintsLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        keyHintsLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         sendButton.isBordered = false
         sendButton.target = self
@@ -596,19 +596,19 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
         sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         sendButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        grip.toolTip = "ドラッグで高さを変更・ダブルクリックで自動調整"
-        grip.linesShown = { [unowned self] in self.shownLines }
-        grip.linesChosen = { [unowned self] in self.userLeastLines ?? InputBoxRule.leastLines }
-        grip.lineHeight = { [unowned self] in self.lineHeight }
-        grip.onDrag = { [unowned self] lines in self.setUserLeast(lines) }
-        grip.onReset = { [unowned self] in self.setUserLeast(nil) }
+        heightGrip.toolTip = "ドラッグで高さを変更・ダブルクリックで自動調整"
+        heightGrip.linesShown = { [unowned self] in self.shownLines }
+        heightGrip.linesChosen = { [unowned self] in self.userLeastLines ?? InputBoxRule.leastLines }
+        heightGrip.lineHeight = { [unowned self] in self.lineHeight }
+        heightGrip.onDrag = { [unowned self] lines in self.setUserLeast(lines) }
+        heightGrip.onReset = { [unowned self] in self.setUserLeast(nil) }
 
         // VoiceOver meets the views in the order they were added: the text, the button, the grip
-        for view in [surface, grip] as [NSView] {
+        for view in [surface, heightGrip] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        for view in [scrollView, hintLabel, sendButton] as [NSView] {
+        for view in [scrollView, keyHintsLabel, sendButton] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             surface.addSubview(view)
         }
@@ -617,11 +617,11 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
         let padding = CGFloat(InputBoxRule.textInsets / 2)
         NSLayoutConstraint.activate([
             heightConstraint,
-            grip.topAnchor.constraint(equalTo: topAnchor),
-            grip.leadingAnchor.constraint(equalTo: leadingAnchor),
-            grip.trailingAnchor.constraint(equalTo: trailingAnchor),
-            grip.heightAnchor.constraint(equalToConstant: CGFloat(InputBoxRule.gripHeight)),
-            surface.topAnchor.constraint(equalTo: grip.bottomAnchor),
+            heightGrip.topAnchor.constraint(equalTo: topAnchor),
+            heightGrip.leadingAnchor.constraint(equalTo: leadingAnchor),
+            heightGrip.trailingAnchor.constraint(equalTo: trailingAnchor),
+            heightGrip.heightAnchor.constraint(equalToConstant: CGFloat(InputBoxRule.gripHeight)),
+            surface.topAnchor.constraint(equalTo: heightGrip.bottomAnchor),
             surface.leadingAnchor.constraint(equalTo: leadingAnchor),
             surface.trailingAnchor.constraint(equalTo: trailingAnchor),
             surface.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -634,9 +634,9 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
             sendButton.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -5),
             sendButton.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -1),
             sendButton.heightAnchor.constraint(equalToConstant: CGFloat(InputBoxRule.hintRowHeight)),
-            hintLabel.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 9),
-            hintLabel.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
-            hintLabel.centerYAnchor.constraint(equalTo: sendButton.centerYAnchor),
+            keyHintsLabel.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 9),
+            keyHintsLabel.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
+            keyHintsLabel.centerYAnchor.constraint(equalTo: sendButton.centerYAnchor),
         ])
 
         // Every change of the text counts, whoever made it: a key, a paste from the menu, a dictation tool,
@@ -929,19 +929,19 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
     /// Put a hint into the row: its words (the short ones when the long ones do not fit beside the button), its
     /// colour, and what VoiceOver gets.
     private func show(_ hint: InputHint) {
-        let font = hintLabel.font ?? NSFont.systemFont(ofSize: 12)
-        let room = hintLabel.frame.width
+        let font = keyHintsLabel.font ?? NSFont.systemFont(ofSize: 12)
+        let room = keyHintsLabel.frame.width
         func fits(_ words: String) -> Bool { ceil((words as NSString).size(withAttributes: [.font: font]).width) + 4 <= room }
         // Before the first layout the row has no width yet: the long words stand until it has
         let words = room <= 0 || fits(hint.longText) ? hint.longText : fits(hint.text) ? hint.text : hint.shortText
-        if hintLabel.stringValue != words { hintLabel.stringValue = words }
+        if keyHintsLabel.stringValue != words { keyHintsLabel.stringValue = words }
         let colour: NSColor
         switch hint {
         case .notSent, .imageTooLarge, .imageNotSaved: colour = Self.notSentColour
         case .draftNotSaved: colour = Self.draftNotSavedColour
         default: colour = .secondaryLabelColor
         }
-        hintLabel.textColor = colour
+        keyHintsLabel.textColor = colour
         guard hint != shownHint else { return }
         shownHint = hint
         textView.setAccessibilityHelp(hint.longText)
@@ -1242,7 +1242,7 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
         textView.typingAttributes = textAttributes
         storage.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: storage.length))
         let small = CGFloat(InputBoxRule.hintSize(zoom: zoom))
-        hintLabel.font = NSFont.systemFont(ofSize: small)
+        keyHintsLabel.font = NSFont.systemFont(ofSize: small)
         sendButton.font = NSFont.systemFont(ofSize: small, weight: .semibold)
         sendButton.invalidateIntrinsicContentSize()
         sendButton.needsDisplay = true
@@ -1306,7 +1306,7 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
     /// are in what it reads out). Called when the box's height changes and when the choice changes without it.
     private func announceGripValue() {
         gripValueAnnouncements += 1
-        NSAccessibility.post(element: grip, notification: .valueChanged)
+        NSAccessibility.post(element: heightGrip, notification: .valueChanged)
     }
 
     /// Take the least number of lines the user chose with the grip, keep it on file, and size the box.

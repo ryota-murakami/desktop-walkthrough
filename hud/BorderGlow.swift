@@ -10,7 +10,7 @@ import Foundation
 /// Why it exists: the border is drawn from one small image that a layer stretches over the screen,
 /// and the image's pixels are numbers a test can check without a screen (U11 to U17, U22 to U25).
 /// The numbers were measured from the owner's reference capture. Read by
-/// {@link HUD.updatePerformingBorder}, which builds the image per screen, and by
+/// {@link HUD.updateScreenBorder}, which builds the image per screen, and by
 /// {@link HUD.stepBorderFade}.
 enum BorderGlow {
     /// The border's colour as sRGB bytes (`#409CFF`), line and glow alike.
@@ -112,7 +112,7 @@ enum BorderGlow {
     /// edited by hand can lie far above the slider's top; the image keeps its middle clear only for
     /// lines up to {@link BorderGlow.widestLine}, and a wider line spreads the glow over the stretched
     /// middle until the whole screen is blue. Called by {@link HUD.applyBorderImage} (through
-    /// `performingBorderWidth`) for every screen, on every refresh tick and when the setting changes.
+    /// `screenBorderWidth`) for every screen, on every refresh tick and when the setting changes.
     ///
     /// @param chosen - The setting `border.width`, in points, as it is stored.
     /// @param scale - Pixels per point of the screen; one physical pixel is the thinnest line drawn.
@@ -131,7 +131,7 @@ enum BorderGlow {
 
     /// The stretchable image of the border.
     ///
-    /// Called by {@link HUD.updatePerformingBorder} when a screen's scale, the line's width, the glow or its
+    /// Called by {@link HUD.updateScreenBorder} when a screen's scale, the line's width, the glow or its
     /// strength differs from what its image was built for.
     ///
     /// @param scale - Pixels per point of the screen the image is for.
@@ -200,7 +200,7 @@ enum BorderGlow {
 
     /// True when the border has its glow, false when it is the line alone.
     ///
-    /// "Reduce transparency" asks for no see-through glow. Called by {@link HUD.updatePerformingBorder}
+    /// "Reduce transparency" asks for no see-through glow. Called by {@link HUD.updateScreenBorder}
     /// for every screen's image.
     ///
     /// @param reduceTransparency - The system's "Reduce transparency" display setting.
