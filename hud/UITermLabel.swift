@@ -204,7 +204,8 @@ final class UITermLabel {
         case .leave: leave()
         case .press:
             leave()
-            look(at: place) { [weak self] found in self?.pressed = found?.id }
+            // Not `look`: the button is still down at the next step, which would drop the answer of a page as too late
+            finder.find(at: place, skipping: panel) { [weak self] found in self?.pressed = found?.id }
         case .look:
             look(at: place) { [weak self] found in
                 guard let self else { return }

@@ -189,8 +189,9 @@ extension ActingCheck {
         }
 
         // Value: protects=issue 356: the parts of a page are named, at a text size of the user's too, and what is under a
-        //   pointer that stands still is named anew when the page changes; fails_when=the zoom is left out of the place, a
-        //   drawing that lets the pointer through is not found, or the label keeps the name of a page that is gone;
+        //   pointer that stands still is named anew when the page changes; fails_when=the zoom is left out of the place, the label
+        //   comes back over a button of the page that was just pressed, a drawing that lets the pointer through is not found, or
+        //   the label keeps the name of a page that is gone;
         //   seam=explainer/page.html and note.html as dw fills them; no_claim=every kind of Row (rows.spec.tsx)
         report.test("W503", "parts of the Explainer's page and of a Note are named, at a larger text size too") { expect in
             let zoom = settings.value("explain.zoom"), floats = settings.value("explain.floating")
@@ -208,7 +209,7 @@ extension ActingCheck {
             reach(within: 20) { sheet()?.isLoading == false }
             // The page fills its space, and its marks come with the first report
             spin(0.5)
-            var names: [String: String?] = [:], closed: Bool?
+            var names: [String: String?] = [:], closed: Bool?, afterPress: String?
             withUITerms {
                 guard let web = sheet()?.webView else { return }
                 // This page is drawn without the libraries of its text: its one Block is a pre
@@ -216,6 +217,16 @@ extension ActingCheck {
                     names[name] = self.middle(of: selector, in: web).flatMap { self.rest(at: $0)?.words }
                 }
                 names["the header"] = views(IconButton.self, in: self.hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "解説の一覧" }.flatMap { self.rest(at: self.middle(of: $0))?.words }
+                // A press on a button of the page, as long as a hand's: the page answers while the button is still down
+                if let mark = self.middle(of: ".rd-mark", in: web), self.rest(at: mark) != nil {
+                    self.label.isHeld = { true }
+                    self.label.counts = { (1, 0) }
+                    spin(0.2)
+                    self.label.isHeld = { false }
+                    spin(0.9)
+                    afterPress = self.label.shown?.words
+                } else { afterPress = "no label before the press" }
+                _ = views(IconButton.self, in: self.hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "解説の一覧" }.map { self.rest(at: self.middle(of: $0), clicks: 1) }
                 // The panel goes under a pointer that stands still
                 settings.set("explain.visible", 0)
                 closed = reach(within: 2) { self.label.shown == nil }
@@ -240,6 +251,7 @@ extension ActingCheck {
             expect.equal(names["the button"] ?? nil, "Explainer › Read button", "on 読んだ")
             expect.equal(names["the rail"] ?? nil, "Explainer › Reading rail", "on the dots at the right")
             expect.equal(names["the header"] ?? nil, "Explainer › Page list button", "in the header")
+            expect.equal(afterPress, nil, "on the mark that was just pressed")
             expect.equal(closed, true, "the label goes with the panel")
         }
 
