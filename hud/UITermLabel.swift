@@ -83,8 +83,9 @@ final class UITermFinder {
             // What lies dark under it is what the user points at: Dimming is named where nothing else is
             if candidate.surface == .dimming { last.append(candidate) } else { found.append(candidate) }
         }
-        // The menu bar draws the icon in a process of its own: the icon's window is in no list here, and knows its place
-        if let icon = menuBarIcon(), let window = icon.window, window.frame.contains(point) {
+        // The menu bar draws the icon in a process of its own: the icon's window is in no list here, and knows its place. Under
+        // an app in full screen the menu bar is away, and the window keeps that place
+        if !isCovered, let icon = menuBarIcon(), let window = icon.window, window.frame.contains(point) {
             found.append(Candidate(view: icon, surface: .menuBarItem, part: .menuBarItem, help: icon.helpText, page: nil))
         }
         return found + last
