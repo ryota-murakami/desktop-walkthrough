@@ -207,7 +207,8 @@ The symbol before the Sentence while it says something of the HUD's own: a Stop,
 _Avoid_: status icon (状態アイコン is the Menu bar item)
 
 **Answer buttons**:
-The buttons after the Sentence that open the Answer: `質問の回答を準備中`, `回答が届きました`, and the Whole line button beside them.
+The two buttons after the Sentence that say how far an Answer is and open it.
+_On screen_: 質問の回答を準備中, 回答が届きました
 
 **Whole line button**:
 The `⌄` after a Sentence that did not fit. A press opens the Whole line.
