@@ -63,8 +63,10 @@ final class PageSheet: NSView {
         loading.install(over: webView)
         explainButton.target = self
         explainButton.action = #selector(explainTapped)
-        explainButton.toolTip = "選んだ所の説明を、このページの上に重ねて出します"
+        explainButton.helpText = "選んだ所の説明を、このページの上に重ねて出します"
         explainButton.label = ExplainRule.label
+        explainButton.uiTerm = .explainButton
+        explainWait.uiTerm = .deliveryLine
         explainButton.isHidden = true
         addSubview(explainButton)
         addSubview(explainWait)

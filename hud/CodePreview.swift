@@ -373,15 +373,15 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         repoRefLabel.lineBreakMode = .byTruncatingTail
         repoRefLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         repoRefLabel.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        leadGrip.toolTip = "ドラッグでコードを移動"
-        grip.toolTip = "ドラッグでコードを移動"
+        leadGrip.helpText = "ドラッグでコードを移動"
+        grip.helpText = "ドラッグでコードを移動"
         pathButton.help = "GitHub で開く"
         pathButton.onPress = { [weak self] in
             guard let self, let link = self.content?.link else { return }
             self.onOpen?(link)
         }
         linesButton.help = "リンクの行に戻る"
-        linesButton.toolTip = "リンクの行に戻る"
+        linesButton.helpText = "リンクの行に戻る"
         linesButton.onPress = { [weak self] in self?.evaluate("window.dwToLines && dwToLines()") }
         pinButton.activeSymbol = "pin.fill"
         // The three squares are the size their constraints say, whatever their symbol
@@ -468,6 +468,9 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         // Under the header's buttons and the editors', which a press on them then reaches
         pinEdgeHandles(edges, to: root, below: copyButton)
         panel.contentView = root
+        // The repository and commit lie on the grip and are no part of their own: over them the preview is named
+        for (part, term) in [(root, .codePreview), (repoRefLabel, .codePreview), (pathButton, .pathButton), (linesButton, .linesButton), (copyButton, .copyButton),
+                             (pinButton, .pinButton), (closeButton, .closeButton), (editorButtons, .editorButtons)] as [(NSView, UITerm)] { part.uiTerm = term }
     }
 
     /// Rebuild the row on reuse. Each editor gets its own icon and a VoiceOver action.
@@ -481,8 +484,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
             button.tag = index
             button.isBordered = false
             button.imageScaling = .scaleProportionallyDown
-            button.toolTip = "\(editor.name) で開く"
-            button.setAccessibilityLabel(button.toolTip)
+            button.helpText = "\(editor.name) で開く"
+            button.setAccessibilityLabel(button.helpText)
             editorButtons.addArrangedSubview(button)
             button.widthAnchor.constraint(equalToConstant: Self.buttonSide).isActive = true
             button.heightAnchor.constraint(equalToConstant: Self.buttonSide).isActive = true
@@ -521,7 +524,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         panel.title = content.link.path
         panel.setAccessibilityTitle(content.link.path)
         pathButton.text = content.link.path
-        pathButton.toolTip = "\(content.link.path) — GitHub で開く（\(content.link.owner)/\(content.link.repo) @ \(content.link.ref.prefix(12))）"
+        pathButton.helpText = "\(content.link.path) — GitHub で開く（\(content.link.owner)/\(content.link.repo) @ \(content.link.ref.prefix(12))）"
         repoRefLabel.stringValue = "\(content.link.owner)/\(content.link.repo)@\(content.link.ref.prefix(7))"
         let hasCode = content.notice == nil
         // A notice is two rows: a larger panel would show nothing more
@@ -530,13 +533,13 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         linesButton.isHidden = content.link.lines == nil
         linesButton.isInteractive = hasCode
         linesButton.help = hasCode ? "リンクの行に戻る" : ""
-        linesButton.toolTip = hasCode ? "リンクの行に戻る" : nil
+        linesButton.helpText = hasCode ? "リンクの行に戻る" : nil
         // The copy button: no feedback of the file shown before, what this one copies, and what it says it copies
         copyButton.endFlash()
         copyable = copyText(text: content.text, lines: content.link.lines, isNotice: content.notice != nil)
         let copyName = copyLabel(lines: content.link.lines, fileLines: codeLineCount(content.text))
         copyBaseLabel = copyName
-        copyButton.toolTip = copyToolTip(baseLabel: copyName, hasSelection: false)
+        copyButton.helpText = copyToolTip(baseLabel: copyName, hasSelection: false)
         copyButton.setAccessibilityLabel(copyName)
         showCopyButton(copyable != nil)
         isDrawn = false
@@ -673,7 +676,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         pinButton.isActive = pinned
         pinButton.state = pinned ? .on : .off
         let label = pinned ? Self.unpinLabel : Self.pinLabel
-        pinButton.toolTip = label
+        pinButton.helpText = label
         pinButton.setAccessibilityLabel(label)
         pinButton.setAccessibilityValue(NSNumber(value: pinned))
     }
@@ -752,8 +755,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         guard let copyable else { return }
         let feedback = CopyFeedback(wrote: onCopy?(copyable) ?? false)
         // The checkmark in the explainer's dark accent; the triangle of a failure in the system's yellow
-        copyButton.flash(symbol: feedback.symbol, tint: feedback == .copied ? explainAccent : .systemYellow, toolTip: feedback.label,
-                         seconds: CopyFeedback.seconds, keepToolTip: feedback == .failed)
+        copyButton.flash(symbol: feedback.symbol, tint: feedback == .copied ? explainAccent : .systemYellow, helpText: feedback.label,
+                         seconds: CopyFeedback.seconds, keepHelpText: feedback == .failed)
         onAnnounce?(feedback.label)
     }
 
@@ -834,7 +837,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
             let reported = body["text"] as? String ?? ""
             selection.update(text: reported)
             if copyable != nil, !copyButton.hasFlashToolTip {
-                copyButton.toolTip = copyToolTip(baseLabel: copyBaseLabel, hasSelection: !reported.isEmpty)
+                copyButton.helpText = copyToolTip(baseLabel: copyBaseLabel, hasSelection: !reported.isEmpty)
             }
         case "drag":
             // Drop any press or release still queued from a file drawn before the current one

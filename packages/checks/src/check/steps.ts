@@ -19,6 +19,7 @@ import {
 import { bashSyntax, multibyteAfterVariable, shellFiles } from '../static/shell.ts'
 import { sideAnswerStreams } from '../static/sideAnswers.ts'
 import { fixedTools, macos26DarkModeOnly, oneDisplay } from '../static/thisMac.ts'
+import { uiTermsFromTheGlossary } from '../static/uiTerms.ts'
 import { usableFrameOnly } from '../static/usableFrame.ts'
 import type { Machine } from './machine.ts'
 import type { LeftOutStep, ProgramStep, StaticStep, Step } from './step.ts'
@@ -75,6 +76,7 @@ const SOURCES: readonly StaticStep[] = [
     masksOnlyForAHandout,
   ),
   sources('page templates: inline scripts parse', pageScripts),
+  sources('HUD: every name of a part is one of GLOSSARY.md', uiTermsFromTheGlossary),
 ]
 
 /** The HUD and the Handout renderer are built for macOS 26: an API newer than that stops the type check. */

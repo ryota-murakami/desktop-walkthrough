@@ -582,7 +582,7 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
 
         keyHintsLabel.lineBreakMode = .byTruncatingTail
         keyHintsLabel.maximumNumberOfLines = 1
-        keyHintsLabel.toolTip = "⏎ 送信 · ⌘⏎ すぐ質問 · ⇧⏎ / ⌥⏎ / \\⏎ 改行 · Esc 2 回で消去 · 空のとき ↑↓ で履歴"
+        keyHintsLabel.helpText = "⏎ 送信 · ⌘⏎ すぐ質問 · ⇧⏎ / ⌥⏎ / \\⏎ 改行 · Esc 2 回で消去 · 空のとき ↑↓ で履歴"
         // The text view carries the hint as its help: VoiceOver does not meet the row a second time
         keyHintsLabel.setAccessibilityElement(false)
         keyHintsLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -591,12 +591,12 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
         sendButton.isBordered = false
         sendButton.target = self
         sendButton.action = #selector(sendTapped)
-        sendButton.toolTip = "作業中でも送れます。次の手順の合間に届きます"
+        sendButton.helpText = "作業中でも送れます。次の手順の合間に届きます"
         sendButton.setAccessibilityLabel("送信")
         sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         sendButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        heightGrip.toolTip = "ドラッグで高さを変更・ダブルクリックで自動調整"
+        heightGrip.helpText = "ドラッグで高さを変更・ダブルクリックで自動調整"
         heightGrip.linesShown = { [unowned self] in self.shownLines }
         heightGrip.linesChosen = { [unowned self] in self.userLeastLines ?? InputBoxRule.leastLines }
         heightGrip.lineHeight = { [unowned self] in self.lineHeight }
@@ -604,6 +604,7 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
         heightGrip.onReset = { [unowned self] in self.setUserLeast(nil) }
 
         // VoiceOver meets the views in the order they were added: the text, the button, the grip
+        for (part, term) in [(heightGrip, .heightGrip), (keyHintsLabel, .keyHints), (sendButton, .sendButton)] as [(NSView, UITerm)] { part.uiTerm = term }
         for view in [surface, heightGrip] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)

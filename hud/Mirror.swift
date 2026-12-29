@@ -71,7 +71,16 @@ final class EdgeResizeHandle: HoverCursorView {
     /// buttons on a thin bar, and a press there resized the bar instead of pressing the button. Set
     /// by {@link HUD.buildStatusBar} to the bar's buttons that show; the panels' handles leave it nil.
     var yieldsTo: (() -> [NSView])?
-    init(_ edges: Edges) { self.edges = edges; super.init(frame: .zero) }
+    init(_ edges: Edges) {
+        self.edges = edges
+        super.init(frame: .zero)
+        uiTerm = .resizeHandle
+        // Where it leaves the pointer to a button, the button is what lies there
+        uiTermArea = { [weak self] point in
+            guard let self, let superview = self.superview else { return true }
+            return !self.yields(at: self.convert(point, to: superview))
+        }
+    }
     required init?(coder: NSCoder) { fatalError("not used") }
     /// The first click must start the drag: the panel is never the key window.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -304,6 +313,8 @@ extension HUD {
             if followsEnd, !self.scroll.isHidden { self.textView.scrollToEndOfDocument(nil) }
         }
         inputBox.build()
+        for (part, term) in [(mirrorRoot, .mirror), (scroll, .transcript), (inputBox, .inputBox), (mirrorStateLabel, .mirrorState), (mirrorZoomIn, .zoomButtons),
+                             (mirrorZoomOut, .zoomButtons), (mirrorZoomLabel, .zoomButtons), (mirrorCloseButton, .closeButton)] as [(NSView, UITerm)] { part.uiTerm = term }
 
         mirrorZoomLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         mirrorZoomLabel.textColor = .secondaryLabelColor
@@ -315,7 +326,7 @@ extension HUD {
         mirrorPage.attach()
         mirrorPage.webView.isHidden = true
 
-        mirrorGrip.toolTip = "ドラッグでミラーを移動"
+        mirrorGrip.helpText = "ドラッグでミラーを移動"
         mirrorGrip.onDragEnd = { [weak self] in self?.handleMirrorDragged() }
         // Invisible 6pt borders on every side and 14pt corners: drag any of them to resize
         for h in mirrorResizeHandles { h.onResize = { [weak self] r in self?.resizeMirror(to: r) } }

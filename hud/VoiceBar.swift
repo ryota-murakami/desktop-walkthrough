@@ -236,7 +236,7 @@ extension HUD {
         case .notAllowed: look = ("microphone.slash", .systemOrange, listening.state.tip)
         }
         voiceButton.show(symbol: look.symbol, tint: look.tint, level: listening.step.map { Double($0) / 6 })
-        if voiceButton.toolTip != look.tip { voiceButton.toolTip = look.tip }
+        if voiceButton.helpText != look.tip { voiceButton.helpText = look.tip }
     }
 
     /// Fill the microphone with the level while the user speaks: six steps from 12 dB above silence to −10 dBFS.

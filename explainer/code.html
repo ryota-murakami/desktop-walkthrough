@@ -697,6 +697,7 @@ function dragScrollStep(pointer, area, armed, atScreenEdge) {
   function makeValChip(rawText) {
     const span = document.createElement('span');
     span.className = 'val';
+    span.dataset.uiTerm = 'Values';
     span.title = cutValue(rawText, 200);
     const prefix = document.createElement('span');
     prefix.className = 'val-sr';

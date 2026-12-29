@@ -212,6 +212,9 @@ extension HUD {
         root.wantsLayer = true
         root.layer?.cornerRadius = surfaceCornerRadius
         askPanel.contentView = root
+        // The question's text lies on the grip and is no part of its own: over it the card is named
+        for (part, term) in [(root, .promptCard), (askLabel, .promptCard), (askGrip, .grip), (askOK, .okButton), (askNo, .noButton),
+                             (askExtras, .feedbackButtons), (askAnswerLine, .answerLine)] as [(NSView, UITerm)] { part.uiTerm = term }
         applyAskLook()
         askLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         askLabel.textColor = .labelColor
@@ -226,7 +229,7 @@ extension HUD {
         askOK.action = #selector(askOKTapped)
         // The whole card is a drag handle under the buttons: it can be moved off whatever it covers,
         // and clicking the parked strip (or grip of a hover-revealed parked card) pins it open in full
-        askGrip.toolTip = "ドラッグで移動（端に寄っているときはクリックで開く）"
+        askGrip.helpText = "ドラッグで移動（端に寄っているときはクリックで開く）"
         askGrip.canPinParked = { [weak self] in
             guard let self else { return false }
             return self.askParked && !self.askPinnedOpen
@@ -838,7 +841,7 @@ extension HUD {
             button.label = "✓ " + label
             button.widthAnchor.constraint(equalToConstant: button.intrinsicContentSize.width).isActive = true
             button.heightAnchor.constraint(equalToConstant: CapsuleButton.height).isActive = true
-            button.toolTip = "押すとエージェントに伝わります（確認は開いたままです）"
+            button.helpText = "押すとエージェントに伝わります（確認は開いたままです）"
             button.label = label
             askExtras.addArrangedSubview(button)
         }

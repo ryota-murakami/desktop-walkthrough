@@ -2359,9 +2359,14 @@ function startBlocks(content) {
   errors.push(...valueErrors);
   // The Handout's controller adds copy buttons of its own
   if (!handout) {
+    // The names of the page's parts, for the HUD's UI term label (hud/UITermLabel.swift)
+    for (const one of content.querySelectorAll('.diff-page')) one.dataset.uiTerm = 'Diff page';
+    for (const one of content.querySelectorAll('a[href^="https://github.com/"][href*="/blob/"]')) one.dataset.uiTerm = 'Code link';
+    for (const one of content.querySelectorAll('.val, .val-block, .val-source')) one.dataset.uiTerm = 'Values';
     for (const code of content.querySelectorAll('pre:not(.record) > code')) {
       const button = document.createElement('button');
       button.className = 'copy';
+      button.dataset.uiTerm = 'Copy button';
       button.textContent = 'コピー';
       button.addEventListener('click', () => {
         post({ type: 'copy', text: codeText(code) });
@@ -2383,10 +2388,12 @@ function startBlocks(content) {
       // A wrapper per block: the mark sits in the gutter, outside boxes that clip (code, tables)
       const wrap = document.createElement('div');
       wrap.className = 'rd-block';
+      wrap.dataset.uiTerm = 'Block';
       source.replaceWith(wrap);
       const mark = document.createElement('button');
       mark.type = 'button';
       mark.className = 'rd-mark rd-ui';
+      mark.dataset.uiTerm = 'Reading mark';
       mark.setAttribute('aria-pressed', 'false');
       mark.setAttribute('aria-label', `${i + 1} つ目のまとまりに読んだ印をつける`);
       mark.innerHTML = '<svg viewBox="0 0 18 18"><path d="M5 9.4l2.7 2.7L13 6.6"/></svg>';
@@ -2408,10 +2415,14 @@ function startBlocks(content) {
     const frame = document.createElement('div');
     frame.id = 'rd-frame';
     frame.className = 'rd-ui';
+    // The pointer goes through the frame and the rail: the label asks for these two by their place
+    frame.dataset.uiTerm = 'Reading frame';
+    frame.dataset.uiTermThrough = 'edge';
     const go = document.createElement('button');
     go.id = 'rd-go';
     go.type = 'button';
     go.className = 'rd-ui';
+    go.dataset.uiTerm = 'Read button';
     go.addEventListener('click', event => {
       event.stopPropagation();
       if (focus < 0) return;
@@ -2420,6 +2431,8 @@ function startBlocks(content) {
     const rail = document.createElement('div');
     rail.id = 'rd-rail';
     rail.className = 'rd-ui';
+    rail.dataset.uiTerm = 'Reading rail';
+    rail.dataset.uiTermThrough = 'all';
     rail.innerHTML = blocks.map(() => '<i></i>').join('');
     document.body.append(frame, go, rail);
     document.body.classList.add('rd-on');

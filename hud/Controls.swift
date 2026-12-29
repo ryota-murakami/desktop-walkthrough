@@ -43,11 +43,11 @@ final class IconButton: NSButton {
     /// microphone, which shows five states and the level of a voice. Set by {@link IconButton.show}.
     private var look: (symbol: String, tint: NSColor?, level: Double?)?
     /// The tooltip the button had before the flash: it has it again when the flash ends.
-    private var toolTipBeforeFlash: String?
+    private var helpTextBeforeFlash: String?
     /// True when the flash's tooltip stays after the symbol returns (e.g. a refused copy write).
-    private var keepToolTipAfterFlash = false
+    private var keepHelpTextAfterFlash = false
     /// True while a flash or a retained failure tooltip owns the button's tooltip.
-    var hasFlashToolTip: Bool { flashing != nil || keepToolTipAfterFlash }
+    var hasFlashToolTip: Bool { flashing != nil || keepHelpTextAfterFlash }
     /// Ends the flash; cancelled by a second flash and by {@link IconButton.endFlash}.
     private var flashTimer: Timer?
     /// True while the mouse button is held on it.
@@ -77,7 +77,7 @@ final class IconButton: NSButton {
         title = ""
         imagePosition = .imageOnly
         imageScaling = .scaleNone
-        toolTip = label
+        helpText = label
         setAccessibilityLabel(label)
         wantsLayer = true
         layer?.cornerRadius = 8
@@ -141,19 +141,19 @@ final class IconButton: NSButton {
     /// @param tint - That symbol's colour.
     /// @param text - Tooltip meanwhile: what the press did.
     /// @param seconds - How long it shows. A second flash before then starts the time over.
-    /// @param keepToolTip - True to keep `text` in the tooltip after the symbol restores (e.g. a refused copy).
+    /// @param keepHelpText - True to keep `text` in the tooltip after the symbol restores (e.g. a refused copy).
     ///
     /// @example
     /// ```swift
-    /// copyButton.flash(symbol: "checkmark", tint: explainAccent, toolTip: "コピーしました", seconds: 1.2)
+    /// copyButton.flash(symbol: "checkmark", tint: explainAccent, helpText: "コピーしました", seconds: 1.2)
     /// ```
-    func flash(symbol: String, tint: NSColor, toolTip text: String, seconds: TimeInterval, keepToolTip: Bool = false) {
+    func flash(symbol: String, tint: NSColor, helpText text: String, seconds: TimeInterval, keepHelpText: Bool = false) {
         flashTimer?.invalidate()
         // A flash over a flash keeps the tooltip from before the first
-        if flashing == nil && !keepToolTipAfterFlash { toolTipBeforeFlash = toolTip }
+        if flashing == nil && !keepHelpTextAfterFlash { helpTextBeforeFlash = helpText }
         flashing = (symbol, tint)
-        keepToolTipAfterFlash = keepToolTip
-        toolTip = text
+        keepHelpTextAfterFlash = keepHelpText
+        helpText = text
         updateLook()
         let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
             self?.finishFlashTimer()
@@ -169,7 +169,7 @@ final class IconButton: NSButton {
         flashTimer = nil
         guard flashing != nil else { return }
         flashing = nil
-        if !keepToolTipAfterFlash { toolTip = toolTipBeforeFlash }
+        if !keepHelpTextAfterFlash { helpText = helpTextBeforeFlash }
         updateLook()
     }
 
@@ -178,11 +178,11 @@ final class IconButton: NSButton {
     func endFlash() {
         flashTimer?.invalidate()
         flashTimer = nil
-        let hadKept = keepToolTipAfterFlash
-        keepToolTipAfterFlash = false
+        let hadKept = keepHelpTextAfterFlash
+        keepHelpTextAfterFlash = false
         guard flashing != nil || hadKept else { return }
         flashing = nil
-        if let before = toolTipBeforeFlash { toolTip = before }
+        if let before = helpTextBeforeFlash { helpText = before }
         updateLook()
     }
 
@@ -447,7 +447,7 @@ final class StopButton: NSButton {
             .font: NSFont.systemFont(ofSize: 14, weight: .bold), .foregroundColor: NSColor.white,
         ])
         let hint = settings.isOn("stop.hotkey") ? "（\(ShortcutConflictRule.stopDisplay) でも止められます）" : ""
-        toolTip = pending ? label : (value ? "停止を解除します（メッセージを送っても解除されます）" : "エージェントの処理を今すぐ止めます" + hint)
+        helpText = pending ? label : (value ? "停止を解除します（メッセージを送っても解除されます）" : "エージェントの処理を今すぐ止めます" + hint)
         // The visible title is just "停止": give assistive tools the full meaning
         setAccessibilityTitle(label)
         setAccessibilityLabel(label)
@@ -578,6 +578,7 @@ final class SettingRow: NSView {
         self.store = store
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        uiTerm = .settingRow
 
         let icon = NSImageView()
         icon.image = NSImage(systemSymbolName: setting.symbol, accessibilityDescription: nil)?
@@ -728,7 +729,7 @@ final class SettingRow: NSView {
         toggle?.isOn = store.isOn(setting.id)
         if setting.id == "bar.liquidGlass" {
             toggle?.isEnabled = !DisplayOptions.reduceTransparency
-            toggle?.toolTip = DisplayOptions.reduceTransparency ? "「透明度を下げる」がオンのため利用できません" : nil
+            toggle?.helpText = DisplayOptions.reduceTransparency ? "「透明度を下げる」がオンのため利用できません" : nil
         }
         if let slider, abs(slider.doubleValue - store.value(setting.id)) > 0.0001 { slider.doubleValue = store.value(setting.id) }
         // "Reduce transparency" makes every surface opaque and leaves the border its line alone: the sliders of what is
@@ -1114,7 +1115,7 @@ final class StateBadge: NSView {
         icon.contentTintColor = look.tint
         text.stringValue = look.label
         layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
-        toolTip = "セッションの状態：\(look.label)" + (settings.isOn("stop.hotkey") ? "（\(ShortcutConflictRule.stopDisplay) でいつでも止められます）" : "")
+        helpText = "セッションの状態：\(look.label)" + (settings.isOn("stop.hotkey") ? "（\(ShortcutConflictRule.stopDisplay) でいつでも止められます）" : "")
         setAccessibilityLabel("状態：\(look.label)")
     }
 

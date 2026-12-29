@@ -24,6 +24,7 @@ final class Caption {
         root.wantsLayer = true
         root.layer?.cornerRadius = surfaceCornerRadius
         panel.contentView = root
+        root.uiTerm = .caption
         label.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
         label.textColor = .labelColor
         label.lineBreakMode = .byCharWrapping

@@ -146,6 +146,7 @@ final class KeyDisplay {
     /// Give a line its look: white glyphs on a dark rounded bezel, readable over a white page and a dark editor alike.
     private func build(_ line: Line) {
         line.bezel.wantsLayer = true
+        line.bezel.uiTerm = .keyDisplay
         line.bezel.layer?.cornerRadius = 12
         line.bezel.layer?.backgroundColor = NSColor.black.withAlphaComponent(surfaceAlpha(0.8)).cgColor
         line.label.attributedStringValue = KeyDisplay.text(line.glyphs, count: 1)

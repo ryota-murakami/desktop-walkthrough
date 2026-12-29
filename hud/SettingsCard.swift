@@ -55,6 +55,8 @@ final class SettingsCard: NSObject {
             scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14),
         ])
         panel.contentView = root
+        root.uiTerm = .settingsCard
+        close.uiTerm = .closeButton
         recordingObserver = NotificationCenter.default.addObserver(forName: ShortcutRecorder.recordingChanged, object: nil, queue: .main) { [weak self] note in
             if (note.userInfo?["recording"] as? Bool) == false { self?.releaseKeyboard() }
         }

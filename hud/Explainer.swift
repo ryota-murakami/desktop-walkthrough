@@ -701,7 +701,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         zoomLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         zoomLabel.textColor = .secondaryLabelColor
         zoomLabel.alignment = .center
-        grip.toolTip = "ドラッグで解説パネルを移動"
+        grip.helpText = "ドラッグで解説パネルを移動"
         grip.onDragEnd = { [weak self] in self?.handleDragged() }
         // Invisible borders on every side and corner: drag any of them to resize
         for h in handles { h.onResize = { [weak self] r in self?.resize(to: r) } }
@@ -710,6 +710,11 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
+        // The page's number and title lie on the grip and are no parts of their own: over them the panel is named
+        for (part, term) in [(root, .explainer), (pageLabel, .explainer), (titleLabel, .explainer), (backButton, .backButton), (explainWait, .deliveryLine),
+                             (readCount, .readCount), (progressLine, .progressLine), (pageListButton, .pageListButton),
+                             (previousPageButton, .previousPageButton), (nextPageButton, .nextPageButton), (zoomOut, .zoomButtons),
+                             (zoomLabel, .zoomButtons), (zoomIn, .zoomButtons), (closeButton, .closeButton)] as [(NSView, UITerm)] { part.uiTerm = term }
         // The labels sit inside the grip so a drag that starts on them moves the panel too
         for v in [heading, pageLabel, titleLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -968,6 +973,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         // Under the panel's edge handles, over the darkness and the sheet before
         root.addSubview(sheet, positioned: .above, relativeTo: stacked.last ?? shade)
         sheet.webView.pageZoom = CGFloat(settings.value("explain.zoom"))
+        sheet.uiTerm = .stackedPage
         sheet.layer?.cornerRadius = surfaceCornerRadius
         sheet.layer?.masksToBounds = true
         sheet.layer?.backgroundColor = NSColor(rgba: AppearanceRule.explainerBackground).cgColor
@@ -1069,11 +1075,11 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if !stacked.isEmpty {
             let under = stacked.dropLast().last?.page ?? basePage
             backButton.label = NavigationRule.backToPage("\(under). \(title(of: under))")
-            backButton.toolTip = title(of: under)
+            backButton.helpText = title(of: under)
         }
         // The cross closes what is in front: the stacked page first
-        closeButton.toolTip = stacked.isEmpty ? NavigationRule.closeExplainer : NavigationRule.closeStacked
-        closeButton.setAccessibilityLabel(closeButton.toolTip)
+        closeButton.helpText = stacked.isEmpty ? NavigationRule.closeExplainer : NavigationRule.closeStacked
+        closeButton.setAccessibilityLabel(closeButton.helpText)
     }
 
     /// Show the panel when it is switched on and has a page; conceal it while `dw click-xy` needs it out of the way.

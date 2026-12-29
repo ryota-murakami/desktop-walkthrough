@@ -371,6 +371,11 @@ func appendedLineEnd(_ path: String, _ object: [String: Any]) -> Int? {
 /// and the pointer shows an open hand over it.
 final class DragHandle: HoverCursorView {
     override var hoverCursor: NSCursor { .openHand }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        uiTerm = .grip
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
     /// Called once the drag is over: when the primary button is up after the window server took the drag.
     var onDragEnd: (() -> Void)?
     /// Hands the drag of the window to the window server.
@@ -751,6 +756,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let effects = Effects()
     // Key display (dw press, dw keycast): the keys the walkthrough sends, see KeyCast.swift
     let keyDisplay = KeyDisplay()
+    // UI term label (show UI term on hover): the name of the part under the pointer, see UITermLabel.swift
+    let uiTermLabel = UITermLabel()
 
     // Approval prompt (dw ask)
     let askPanel = AskPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -912,6 +919,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         notePanel.barInLayout = { [unowned self] in self.isInDefaultLayout }
         codePreviews.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         keyDisplay.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
+        uiTermLabel.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
+        uiTermLabel.apply(isOn: settings.isOn(UITermRule.setting))
         if !loadBeforeMirror { explainer.attach() }
         // A click in the explainer puts it over the prompt card too
         explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
@@ -1023,6 +1032,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.codePreviews.tick()
             self?.updateAnnotations()
             self?.updateSideQuestion()
+            self?.uiTermLabel.step(isHidden: hudHidden)
         }
         // While a slider is held AppKit runs the run loop in its event tracking mode, where the timers above stand still
         RunLoop.main.add(Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
@@ -1100,6 +1110,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "side.askKey": applyAskKey()
         case "reading.marks", "reading.dim": applyReadingOptions()
         case "keycast.show": if !settings.isOn(id) { keyDisplay.hide() }
+        case UITermRule.setting: uiTermLabel.apply(isOn: settings.isOn(id))
         default: break
         }
     }

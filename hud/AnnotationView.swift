@@ -98,6 +98,8 @@ final class AnnotationView: NSView {
         wantsLayer = true
         text.look = look
         text.wantsLayer = true
+        // This view is as large as the display; the words' own view is as large as the block
+        text.uiTerm = .annotation
         for layer in [lineLayer, bubble] { self.layer?.addSublayer(layer) }
         bubble.backgroundColor = look.ground.cgColor
         bubble.cornerRadius = 20.25 * look.zoom
@@ -231,6 +233,7 @@ final class AnnotationNote: NSView {
         isHidden = true
         wantsLayer = true
         bubble.wantsLayer = true
+        uiTerm = .annotation
         addSubview(bubble)
         addSubview(label)
     }

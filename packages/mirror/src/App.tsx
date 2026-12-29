@@ -143,7 +143,7 @@ export function App() {
 
   return (
     <div className="mirror">
-      <div className="mirror-transcript">
+      <div className="mirror-transcript" data-ui-term="Transcript">
         <div ref={attach} className="mirror-scroll" onScroll={clearAtBottom}>
           {/* The first child is what grows; the scroll hook watches it */}
           {transcript || answers?.prompts.length ? (
@@ -153,7 +153,13 @@ export function App() {
           )}
         </div>
         {newRows && (
-          <button type="button" className="new-rows" aria-label="新しい行へ移動" onClick={reveal}>
+          <button
+            type="button"
+            className="new-rows"
+            data-ui-term="New rows button"
+            aria-label="新しい行へ移動"
+            onClick={reveal}
+          >
             ↓ 新しい行
           </button>
         )}

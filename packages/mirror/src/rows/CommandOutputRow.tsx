@@ -2,6 +2,7 @@ import type { CommandOutputRow as CommandOutputRowData } from '@dw/protocol'
 
 import { Markdown } from '../markdown/Markdown'
 import { Gutter } from '../terminal'
+import { UITerm } from '../UITerm'
 
 /** The sentinel Claude Code prints for a command that printed nothing. */
 const NO_CONTENT = '(no content)'
@@ -20,6 +21,10 @@ export function CommandOutputRow({ row }: { row: CommandOutputRowData }) {
   // Empty output and the "(no content)" sentinel draw nothing
   if (text === '' || text === NO_CONTENT) return null
   return (
-    <Gutter>{row.isErrored ? <div className="reply-error">{text}</div> : <Markdown source={text} />}</Gutter>
+    <UITerm name="Command output row">
+      <Gutter>
+        {row.isErrored ? <div className="reply-error">{text}</div> : <Markdown source={text} />}
+      </Gutter>
+    </UITerm>
   )
 }
