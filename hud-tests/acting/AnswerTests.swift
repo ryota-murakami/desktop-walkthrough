@@ -101,7 +101,7 @@ extension ActingCheck {
             hud.wholeButton.performClick(nil)
             expect.equal(hud.wholeLine.isVisible, false, "the second press closes it")
 
-            // A sentence about 13 points too wide beside the button fits when its 26 points return.
+            // A sentence about 13 points too wide beside the button fits when its 26 points and the gap of 6 return.
             hud.label.mark = ""
             hud.label.hole = nil
             let sample = String(repeating: "文", count: 100) as NSString

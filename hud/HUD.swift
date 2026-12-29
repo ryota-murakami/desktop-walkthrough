@@ -723,9 +723,11 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// are both there.
     let mirrorPage = MirrorPage()
     let answers = Answers()
-    let preparingButton = NSButton()
-    let arrivalButton = NSButton()
+    let preparingButton = AnswerButton()
+    let arrivalButton = AnswerButton()
     let answerButtons = NSStackView()
+    /// The room between {@link HUD.answerButtons} and the button on their right ({@link HUD.updateAnswersGap}).
+    var answersGap: NSLayoutConstraint?
     let wholeButton = NSButton()
     let wholeLine = NSPanel(contentRect:.zero, styleMask:[.borderless,.nonactivatingPanel], backing:.buffered,defer:true)
     let wholeLabel = NSTextField(wrappingLabelWithString:"")
@@ -1449,8 +1451,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         notePopup.refresh()
         codePreviews.refresh()
         answers.refresh(self)
-        updateAnswerButtons()
         let announcedQuestion = updateAsk()
+        // After the Prompt card: its hand on the bar takes room from the words of these buttons
+        updateAnswerButtons()
         bringPageForCard()
         let status = readStatus()
         let raw = status.flatMap { String(data: $0.data, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
