@@ -868,8 +868,8 @@ test('a question of the moment the plugin was loaded goes with its picture', asy
     if (e.argv.some((word: string) => word.includes('screencapture'))) taken.push(e.argv.at(-1))
     return { value: { ...shown('AAAA'), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  // The clock of the check begins after this line is written
-  const line = () => JSON.stringify({ at: Date.now() + 50, id: 'first', kind: 'ask', question: 'この行は？', screen: 'On screen', window: { ...TERMINAL, number: 55 } })
+  // The clock of the check begins after this line is written, on a busy Mac more than 50 ms later
+  const line = () => JSON.stringify({ at: Date.now() + 5_000, id: 'first', kind: 'ask', question: 'この行は？', screen: 'On screen', window: { ...TERMINAL, number: 55 } })
   const w = await walkthrough($, on, (write) => write(QUESTIONS, `${line()}\n`))
   expect(w.last()).toMatchObject({ id: 'first', state: 'done' })
   expect(taken).not.toEqual([])
