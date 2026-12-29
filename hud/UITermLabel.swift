@@ -85,22 +85,14 @@ final class UITermFinder {
             // What lies dark under it is what the user points at: Dimming is named where nothing else is
             if candidate.surface == .dimming { last.append(candidate) } else { found.append(candidate) }
         }
-        // The menu bar draws the icon in a process of its own: the icon's window is in no list here, and knows its place
-        if let icon = menuBarIcon(), let window = icon.window, window.frame.contains(point), !isUnderMenuBar(hit) {
+        // The menu bar draws the icon in a process of its own: the icon's window is in no list here, and knows its place. Under
+        // an app in full screen the menu bar is away, and the window keeps that place
+        if !isCovered, let icon = menuBarIcon(), let window = icon.window, window.frame.contains(point) {
             // The line of the Screen border lies over the menu bar, and the room beside it counts: the icon goes before it
             let item = Candidate(view: icon, surface: .menuBarItem, part: .menuBarItem, help: icon.helpText, page: nil)
             found.insert(item, at: found.firstIndex { $0.surface == .screenBorder } ?? found.endIndex)
         }
         return found + last
-    }
-
-    /// Whether the window that takes the click belongs under the menu bar: an app in full screen has the menu bar away, and the
-    /// icon's window keeps its place all the same. For the menu bar itself macOS answers with 0 or with a window of its level.
-    private func isUnderMenuBar(_ number: Int) -> Bool {
-        guard number != 0, let id = CGWindowID(exactly: number),
-              let window = (CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]])?.first,
-              let level = window[kCGWindowLayer as String] as? Int else { return false }
-        return level < NSWindow.Level.mainMenu.rawValue
     }
 
     /// The first candidate with a name. A page that has none for the place falls back to its surface, else to the next window.

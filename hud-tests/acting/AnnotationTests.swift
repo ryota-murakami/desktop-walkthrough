@@ -119,7 +119,7 @@ extension ActingCheck {
         // Value: protects=issue 356: an Annotation and the Guide pointer have their names, though their window lies over the whole
         //   display and hears no pointer; fails_when=the window is asked for as one, or the room around the arrow counts;
         //   seam=the request file as dw writes it, the check's clock and the label's pointer; no_claim=a real pointer (P29)
-        report.test("W506", "the UI term label names an Annotation and the Guide pointer") { expect in
+        report.test("W519", "the UI term label names an Annotation and the Guide pointer") { expect in
             guard let screen = NSScreen.main else { return expect.isTrue(false, found: "no display", expected: "one") }
             var words: String?, arrow: String?, beside: String?
             self.withUITerms {

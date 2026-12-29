@@ -1,4 +1,4 @@
-// The UI term label (W500 to W507, issues 356 and 362; W506 stands with the Annotations): the real label on the real surfaces, with a pointer, a mouse and a clock of the
+// The UI term label (W500 to W504, W518 and W520, issues 356 and 362; W519 stands with the Annotations): the real label on the real surfaces, with a pointer, a mouse and a clock of the
 // check. What only the window server does with a real pointer is in scripts/hud-mirror-pointer-check (P29, P30).
 import AppKit
 import WebKit
@@ -48,6 +48,18 @@ extension ActingCheck {
         guard let rect, let window = web.window else { return nil }
         let zoom = web.pageZoom
         return window.convertPoint(toScreen: web.convert(NSPoint(x: rect.midX * zoom, y: web.isFlipped ? rect.midY * zoom : web.bounds.height - rect.midY * zoom), to: nil))
+    }
+
+    /// Where the Menu bar item's icon is, once macOS has put it there: its window starts at another place.
+    private func iconPlace(on screen: NSScreen) -> NSRect {
+        var last = NSRect.zero, since = Date()
+        reach(within: 6) {
+            let now = self.hud.menuBarItem.button?.window?.frame ?? .zero
+            if now != last { (last, since) = (now, Date()) }
+            // At the top of the screen, and there for half a second
+            return now.maxY > screen.frame.maxY - 8 && now.minX > 0 && -since.timeIntervalSinceNow > 0.5
+        }
+        return last
     }
 
     func phaseUITerm() {
@@ -297,7 +309,7 @@ extension ActingCheck {
         //   have the Caption, the Question field and what celebrates; fails_when=the finder asks the list of the HUD's windows
         //   alone, or the page of the effects has no names; why_new=W502 shows three of the surfaces that let clicks through;
         //   seam=the settings and files a session writes, the effects as the HUD plays them; no_claim=the menu, once it is open
-        report.test("W505", "the Menu bar item, a Caption, the Question field, a Clear banner and an Achievement are named") { expect in
+        report.test("W518", "the Menu bar item, a Caption, the Question field, a Clear banner and an Achievement are named") { expect in
             func middle(_ frame: NSRect) -> NSPoint { NSPoint(x: frame.midX, y: frame.midY) }
             let kept = ["bar.menuBarItem", "feedback.effects", "mirror.visible", "explain.visible"].map { ($0, settings.value($0)) }
             defer { for (id, value) in kept { settings.set(id, value) } }
@@ -311,8 +323,7 @@ extension ActingCheck {
             var icon: UITermFound?, caption: String?, field: String?, banner: String?, achievement: String?
             withUITerms {
                 // Act: the icon, once the menu bar has given it a place
-                reach { (self.hud.menuBarItem.button?.window?.frame.minX ?? 0) > 0 }
-                icon = self.hud.menuBarItem.button?.window.flatMap { self.rest(at: middle($0.frame)) }
+                icon = self.rest(at: middle(self.iconPlace(on: screen)))
                 // Act: a Caption of a demonstration
                 Session.busy(true, turnId: "term-caption")
                 Session.act(turnId: "term-caption")
@@ -370,7 +381,7 @@ extension ActingCheck {
         //   where an app in full screen has the menu bar away; fails_when=the room beside the border's line wins, or the place
         //   the icon's window keeps is enough; seam=the window that takes the click: a real one of another app, as full screen
         //   would answer; no_claim=full screen itself
-        report.test("W507", "the Menu bar item keeps its name beside the Screen border, and has none under an app in full screen") { expect in
+        report.test("W520", "the Menu bar item keeps its name beside the Screen border, and has none under an app in full screen") { expect in
             let kept = settings.value("bar.menuBarItem"), windowAt = label.finder.windowAt
             defer {
                 settings.set("bar.menuBarItem", kept)
@@ -384,8 +395,7 @@ extension ActingCheck {
             }?[kCGWindowNumber as String] as? Int
             var besideBorder: String?, border: String?, covered: String?, back: String?
             withUITerms {
-                reach { (self.hud.menuBarItem.button?.window?.frame.minX ?? 0) > 0 }
-                let place = self.hud.menuBarItem.button?.window?.frame ?? .zero
+                let place = self.iconPlace(on: screen)
                 // Act: the edge of the screen in a demonstration, on the icon and in the middle
                 Session.busy(true, turnId: "term-icon")
                 Session.act(turnId: "term-icon")
