@@ -43,7 +43,7 @@ extension NSColor {
 let accent = NSColor.systemBlue
 /// Fill of the main answer and of a switch that is on: the system's colour for the primary control.
 let primaryFill = NSColor.controlAccentColor
-/// Border and highlight colour of the explainer, on the Status bar's book button and in the Code preview too.
+/// Border and highlight colour of the explainer, on the Status bar's Explainer button and in the Code preview too.
 let explainAccent = NSColor(rgba: AppearanceRule.explainAccent)
 /// Border colour of the note, so it is not mistaken for the explainer or the mirror.
 let noteAccent = NSColor.systemYellow

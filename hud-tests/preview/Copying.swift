@@ -169,7 +169,7 @@ extension PreviewCheck {
     /// Points between the right end of a preview's grip and its pin.
     private func gripToPinGap(in panel: CodePreviewPanel) -> CGFloat {
         // The grip right of the lines is the one that ends furthest right
-        let grip = views(DragHandle.self, in: panel.panel.contentView).max { frame(of: $0, in: panel).maxX < frame(of: $1, in: panel).maxX }
+        let grip = views(Grip.self, in: panel.panel.contentView).max { frame(of: $0, in: panel).maxX < frame(of: $1, in: panel).maxX }
         let pin = views(IconButton.self, in: panel.panel.contentView).first { $0.toolTip == "コードをピン留め" }
         return frame(of: pin, in: panel).minX - frame(of: grip, in: panel).maxX
     }
@@ -251,7 +251,7 @@ extension PreviewCheck {
             let controls = views(CodeHeaderControl.self, in: panel.panel.contentView)
             let path = frame(of: controls.first { $0.text == "src/board/Board.tsx" }, in: panel)
             let lines = frame(of: controls.first { $0.text == "L289–307" }, in: panel)
-            let grip = frame(of: views(DragHandle.self, in: panel.panel.contentView).max { $0.frame.maxX < $1.frame.maxX }, in: panel)
+            let grip = frame(of: views(Grip.self, in: panel.panel.contentView).max { $0.frame.maxX < $1.frame.maxX }, in: panel)
             let copy = frame(of: panel.copyButton, in: panel)
             let pin = frame(of: views(IconButton.self, in: panel.panel.contentView).first { $0.toolTip == "ピン留めを外す" }, in: panel)
             let close = frame(of: views(IconButton.self, in: panel.panel.contentView).first { $0.toolTip == "コードを閉じる" }, in: panel)

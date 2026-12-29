@@ -222,7 +222,7 @@ final class CompactActingMark: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
         translatesAutoresizingMaskIntoConstraints = false
-        toolTip = "Claude が Mac を操作中"
+        helpText = "Claude が Mac を操作中"
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

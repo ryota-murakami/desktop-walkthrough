@@ -1,6 +1,7 @@
 import type { ToolRow as ToolRowData } from '@dw/protocol'
 
 import { Dim, RowLayout } from '../terminal'
+import { UITerm } from '../UITerm'
 import { MARKER_COLOR, MARKER_LABEL, markerState } from './tools/marker'
 import { ResultOnlyRows } from './tools/StatusRows'
 import { describeCall } from './tools/title'
@@ -37,11 +38,17 @@ export function ToolRow({ row }: { row: ToolRowData }) {
   // A call whose input has not arrived has nothing to title: the terminal draws no row for it yet
   if (isAwaitingInput(row)) return null
   const title = describeCall(row)
-  if (title === null) return <ResultOnlyRows call={row} />
+  if (title === null) {
+    return (
+      <UITerm name="Tool row">
+        <ResultOnlyRows call={row} />
+      </UITerm>
+    )
+  }
   const state = markerState(row)
   const hasSummary = title.summary !== ''
   return (
-    <div className="tool-call">
+    <div className="tool-call" data-ui-term="Tool row">
       <RowLayout
         markerColor={MARKER_COLOR[state]}
         markerLabel={MARKER_LABEL[state]}

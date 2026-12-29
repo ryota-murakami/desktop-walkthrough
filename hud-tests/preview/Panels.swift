@@ -1,7 +1,7 @@
 // The preview check's cases of the reading panels around the code previews (issue 84): every edge and grip
 // sets its cursor from an always-active tracking area (W50), one outline width for every surface (W51), a click
 // in the Explainer sends a Prompt card behind it (W52), Command-C in an Explainer page and in a Note (W53), the
-// book button lit only while the Explainer is in sight (W54, with a window of another process over the panel),
+// Explainer button lit only while the Explainer is in sight (W54, with a window of another process over the panel),
 // a number in a table cell kept on one line (W55), the window server told that the HUD sets the pointer's
 // shape while another app is active (W56), and a click on a code link that starts an editor, in an Explainer
 // page and in a Note (W68). Read from the HUD's own objects and pages.
@@ -1146,19 +1146,19 @@ extension PreviewCheck {
     }
 
     private func litsTheBookButtonOnlyInSight() {
-        // Value: protects=issue 84, the book button stayed lit while the Explainer was out of sight behind an app's window:
+        // Value: protects=issue 84, the Explainer button stayed lit while the Explainer was out of sight behind an app's window:
         //   it is lit while the page is before the reader, unlit once a window of another process lies over the panel
         //   (explain.visible still on), and a press brings the covered panel forward, lit again, without closing it;
         //   fails_when=HUD.refresh lights the button from the switch (explain.visible) again, or a press on the unlit
         //   button closes the covered panel instead of bringing it forward (HUD.toggleExplainer);
-        //   why_new=no case read the book button;
+        //   why_new=no case read the Explainer button;
         //   seam=a plain window of another process (this program in its --cover form, Explainer.isCovered counts other
         //   processes only) over the panel; the button's own action (performClick);
-        //   no_claim=another desktop (no case switches desktops), and the chat button's rule for a Mirror on another desktop;
-        //   detail=the book button is lit while the Explainer is in sight, unlit while a window of another process (the
+        //   no_claim=another desktop (no case switches desktops), and the Mirror button's rule for a Mirror on another desktop;
+        //   detail=the Explainer button is lit while the Explainer is in sight, unlit while a window of another process (the
         //   check's program as `--cover`) lies over it with `explain.visible` still on, and a press brings the panel
         //   forward, lit, without closing it (`Explainer.isInSight`, `HUD.toggleExplainer`)
-        report.test("W54", "the book button is lit while the Explainer is in sight, unlit while another app's window covers it, and a press brings the panel forward lit") { expect in
+        report.test("W54", "the Explainer button is lit while the Explainer is in sight, unlit while another app's window covers it, and a press brings the panel forward lit") { expect in
             // Arrange: page 1 in front and in sight
             startOver()
             _ = showPage(1)
@@ -1190,14 +1190,14 @@ extension PreviewCheck {
         }
     }
 
-    /// Hold the book button's window query while WebKit draws the next Explainer page.
+    /// Hold the Explainer button's window query while WebKit draws the next Explainer page.
     private func loadsAPageDuringAWindowQuery() {
         // Value: protects=issue 80, a slow window server cannot block a page's render report;
         //   fails_when=refresh blocks the main thread or queues another query while one waits;
         //   seam=the window list waits for the test to release it; no_claim=launch time or VM speed;
-        //   detail=WebKit reports the next Explainer page while the book button waits for one window list
+        //   detail=WebKit reports the next Explainer page while the Explainer button waits for one window list
         //   (`Explainer.refreshBookButton`)
-        report.test("W59", "the Explainer renders another page while the book button waits for the window server") { expect in
+        report.test("W59", "the Explainer renders another page while the Explainer button waits for the window server") { expect in
             // Arrange
             startOver()
             _ = showPage(1)

@@ -622,8 +622,8 @@ extension HUD {
             let text = words(wide ? title : short, count)
             if button.title != text {
                 button.title = text
-                button.toolTip = title + "・ミラーの回答欄"
-                button.setAccessibilityLabel(button.toolTip)
+                button.helpText = title + "・ミラーの回答欄"
+                button.setAccessibilityLabel(button.helpText)
             }
             if button.isHidden != (count == 0) { button.isHidden = count == 0 }
         }

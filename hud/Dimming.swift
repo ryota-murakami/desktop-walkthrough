@@ -246,6 +246,9 @@ final class Dimming {
         content.wantsLayer = true
         content.layer?.addSublayer(shape)
         panel.contentView = content
+        content.uiTerm = .dimming
+        // Only where the screen is dark: not in the bright places, and not while it lights up
+        content.uiTermArea = { [weak self] point in self.map { $0.goal == 1 && $0.shape.path?.contains(point, using: .evenOdd) == true } ?? false }
         return panel
     }
 }

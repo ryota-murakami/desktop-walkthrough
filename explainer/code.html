@@ -693,6 +693,9 @@ function dragScrollStep(pointer, area, armed, atScreenEdge) {
     return map;
   }
 
+  // The name of a part in GLOSSARY.md, for the HUD's UI term label (hud/UITermLabel.swift)
+  window.dwUITerms = { 'Values': '.val' };
+
   /** Build one unselectable `.val` chip with a visually hidden `値：` prefix and `title` up to 200 chars. */
   function makeValChip(rawText) {
     const span = document.createElement('span');

@@ -79,7 +79,7 @@ extension ActingCheck {
                 expect.equal([before, shown.0, held.0, bordersOnScreen], [0, 1, 1, 0], "\(id): border windows at rest, moved, held for 5 s, after")
                 expect.equal([shown.1, held.1], [1, 1], "\(id): the border's opacity when moved and held for 5 s")
                 expect.equal([lingers, ended], [1, 0], "\(id): border wanted 1.9 s and 2.1 s after the slider was let go")
-                expect.equal(acting, false, "\(id): the acting label, the compact mark or 停止 beside the sample")
+                expect.equal(acting, false, "\(id): the acting label, the Compact acting mark or 停止 beside the sample")
                 expect.equal(hud.lastActivity, .waiting, "\(id): the session's state")
                 expect.equal(Array(spoken[spokenBefore...]), [], "\(id): lines spoken")
             }

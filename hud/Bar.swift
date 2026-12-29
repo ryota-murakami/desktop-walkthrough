@@ -363,7 +363,7 @@ extension HUD {
         // Top and bottom edges: drag either to change the bar's height
         for handle in [barTopHandle, barBottomHandle] {
             handle.onResize = { [weak self] frame in self?.resizeBarHeight(to: frame) }
-            handle.toolTip = "ドラッグでバーの高さを変更"
+            handle.helpText = "ドラッグでバーの高さを変更"
             // A press on a button's face reaches the button, though the handle lies over the button's edge
             handle.yieldsTo = { [unowned self] in self.shownBarButtons }
         }
@@ -371,9 +371,9 @@ extension HUD {
         barGripMark.textColor = NSColor.white.withAlphaComponent(0.8)
         barGripMark.translatesAutoresizingMaskIntoConstraints = false
         barGrip.addSubview(barGripMark)
-        barGrip.toolTip = "ドラッグでバーを移動"
+        barGrip.helpText = "ドラッグでバーを移動"
         barGrip.onDragEnd = { [weak self] in self?.handleBarMoved() }
-        barResizeHandle.toolTip = "ドラッグでバーの幅を変更"
+        barResizeHandle.helpText = "ドラッグでバーの幅を変更"
         // A hairline keeps the stop button visually apart from the everyday controls
         divider.wantsLayer = true
         divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.35).cgColor
@@ -405,7 +405,7 @@ extension HUD {
         answerButtons.orientation = .horizontal
         answerButtons.spacing = 6
         wholeLineButton.title = "⌄"
-        wholeLineButton.toolTip = "全文を表示"
+        wholeLineButton.helpText = "全文を表示"
         wholeLineButton.setAccessibilityLabel("全文を表示")
         wholeLineButton.isBordered = false
         wholeLineButton.target = self
@@ -424,6 +424,7 @@ extension HUD {
         let wholeScroll = makeScrollable(wholeLineLabel, inset: 12)
         wholeScroll.translatesAutoresizingMaskIntoConstraints = true
         wholeLine.contentView = wholeScroll
+        wholeScroll.uiTerm = .wholeLine
         for button in [answerPreparingButton, answerArrivedButton] {
             button.target = self
             button.action = #selector(showAnswer(_:))
@@ -432,6 +433,11 @@ extension HUD {
             button.heightAnchor.constraint(equalToConstant: 22).isActive = true
             answerButtons.addArrangedSubview(button)
         }
+        for (part, term) in [(barContent, .statusBar), (sentenceIcon, .sentenceIcon), (sentenceLabel, .sentence), (answerPreparingButton, .answerButtons),
+                             (answerArrivedButton, .answerButtons), (wholeLineButton, .wholeLineButton), (askButton, .promptCardButton),
+                             (explainerButton, .explainerButton), (voiceButton, .microphone), (mirrorButton, .mirrorButton), (settingsButton, .settingsButton),
+                             (actingLabel, .actingLabel), (preparingLabel, .preparingLabel), (compactActingMark, .compactActingMark), (stopButton, .stopButton),
+                             (stateBadge, .stateBadge), (barResizeHandle, .resizeHandle)] as [(NSView, UITerm)] { part.uiTerm = term }
         for v in [barGrip, sentenceIcon, sentenceLabel, answerButtons, askButton, explainerButton, voiceButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, compactActingMark, stopButton, stateBadge, barResizeHandle] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(v)
@@ -1333,7 +1339,7 @@ extension HUD {
         for plate in [actingLabel, preparingLabel] { plate.animates = settings.isOn("bar.shimmer") }
     }
 
-    /// The chat button: bring the mirror here when it is open on another desktop, otherwise show or hide it.
+    /// The Mirror button: bring the mirror here when it is open on another desktop, otherwise show or hide it.
     @objc func toggleMirror() {
         if settings.isOn("mirror.visible"), mirror.isOnAnotherSpace {
             mirror.orderFrontOnActiveSpace()
@@ -1342,7 +1348,7 @@ extension HUD {
         }
     }
 
-    /// The book button: bring the explainer forward when it is open on another desktop or another
+    /// The Explainer button: bring the explainer forward when it is open on another desktop or another
     /// window covers it (the button is then not lit, see {@link Explainer.isInSight}), otherwise show or hide it.
     @objc func toggleExplainer() {
         if settings.isOn("explain.visible"), explainer.isOnAnotherSpace || explainer.isCovered {

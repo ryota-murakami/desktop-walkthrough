@@ -51,7 +51,8 @@ final class MenuBarItemController: NSObject, NSMenuDelegate {
             .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
         image?.isTemplate = true
         button.image = image
-        button.toolTip = presentation.statusTitle
+        button.uiTerm = .menuBarItem
+        button.helpText = presentation.statusTitle
     }
 
     /// Remove the status item cleanly on HUD shutdown.

@@ -111,6 +111,9 @@ final class NoteHeader: HoverCursorView {
         readingMark.layer?.cornerRadius = 8
         readingMark.isHidden = true
         closeButton.hasExactFrame = true
+        uiTerm = .noteHeader
+        closeButton.uiTerm = .closeButton
+        readingMark.uiTerm = .readingMark
         for v in [chevron, titleLabel, linesLabel, placeLabel, readingMark, closeButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
@@ -147,10 +150,10 @@ final class NoteHeader: HoverCursorView {
     func show(_ note: HeldNote, place: String?, label: String, open: Bool) {
         isOpen = open
         titleLabel.stringValue = NoteRule.shownTitle(note.row.title)
-        toolTip = open ? nil : NavigationRule.openNote
+        helpText = open ? nil : NavigationRule.openNote
         // A folded row's title can be cut too: its tooltip keeps the whole title, with how to open the Note under it
-        titleLabel.toolTip = open ? titleLabel.stringValue : "\(titleLabel.stringValue)\n\(NavigationRule.openNote)"
-        setAccessibilityHelp(toolTip)
+        titleLabel.helpText = open ? titleLabel.stringValue : "\(titleLabel.stringValue)\n\(NavigationRule.openNote)"
+        setAccessibilityHelp(helpText)
         linesLabel.stringValue = note.lines.map { NoteRule.linesText($0, checked: note.linesChecked) } ?? ""
         placeLabel.stringValue = place ?? ""
         chevron.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
@@ -355,6 +358,7 @@ final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         webView.isHidden = true
         root.addSubview(webView)
         panel.contentView = root
+        root.uiTerm = .note
         // Start WebKit while the panel is hidden. No Note or frame file belongs to this page.
         let page = "\(explainDir)/note-preload.html"
         if exists(page) {
@@ -486,7 +490,7 @@ final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     private func makeHeader(_ id: String) -> NoteHeader {
         let header = NoteHeader(id: id)
-        header.toolTip = nil
+        header.helpText = nil
         header.onOpen = { [weak self] in self?.open(id) }
         header.onClose = { [weak self] in self?.close(id) }
         header.onDragEnd = { [weak self] in self?.handleDragged() }

@@ -28,6 +28,7 @@ final class SpokenQuestionPanel {
         root.layer?.borderColor = NSColor.separatorColor.hudCG
         root.layer?.borderWidth = 1
         panel.contentView = root
+        root.uiTerm = .spokenQuestion
         label.font = .systemFont(ofSize: 15)
         label.textColor = .secondaryLabelColor
         label.maximumNumberOfLines = QuestionFieldRule.mostLines

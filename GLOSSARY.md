@@ -122,7 +122,7 @@ The Prompt card that waits until the user has read a page, a Note or the sentenc
 _On screen_: カード
 
 **Delivery line**:
-The words that say that a press or a Prompt is on its way, and then that it arrived. The Status bar shows them for both, the Mirror under each Prompt from the Input box.
+The words that say that a press or a Prompt is on its way, and then that it arrived. The Status bar shows them for both, the Mirror under each Prompt from the Input box, and the Explainer at its foot for a press on Explain.
 _On screen_: 送信中…, 届きました
 
 **Mirror**:
@@ -148,6 +148,11 @@ _Avoid_: menu bar icon, status item (that is AppKit's name)
 The standard macOS window with the HUD's icon, the version of the plugin it belongs to and the build of its program. The Settings card and the Menu bar item open it.
 _On screen_: HUD について
 _Avoid_: version dialog, info panel
+
+**UI term label**:
+The small dark label beside a pointer that rests on the HUD: the name this glossary gives the part under it, and what a press there does. It comes while the setting `show UI term on hover` is on.
+_On screen_: show UI term on hover
+_Avoid_: tooltip (that is macOS's, which says only what a press does)
 
 **Screen border**:
 The glowing line around the screen while the agent operates the Mac. Without the Acting label and the Stop button it is a sample: the user is moving a slider of its settings.

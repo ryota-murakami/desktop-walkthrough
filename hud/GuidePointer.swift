@@ -24,6 +24,12 @@ final class GuidePointerView: NSView {
         let side = max(Self.size.width, Self.size.height) * zoom + Self.margin * 2 * zoom
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
         wantsLayer = true
+        uiTerm = .guidePointer
+        // The arrow without the room for its ring and shadow
+        uiTermArea = { [weak self] point in
+            guard let self else { return false }
+            return self.bounds.insetBy(dx: Self.margin * zoom, dy: Self.margin * zoom).contains(point)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

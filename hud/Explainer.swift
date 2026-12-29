@@ -553,7 +553,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     let panel = ReadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let root = NSView()
-    private let grip = DragHandle()
+    private let grip = Grip()
     private let heading = NSTextField(labelWithString: "⠿ 解説")
     var loading: NavigationLoad { top.loading }
     private let pageLabel = NSTextField(labelWithString: "")
@@ -701,7 +701,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         zoomLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         zoomLabel.textColor = .secondaryLabelColor
         zoomLabel.alignment = .center
-        grip.toolTip = "ドラッグで解説パネルを移動"
+        grip.helpText = "ドラッグで解説パネルを移動"
         grip.onDragEnd = { [weak self] in self?.handleDragged() }
         // Invisible borders on every side and corner: drag any of them to resize
         for h in handles { h.onResize = { [weak self] r in self?.resize(to: r) } }
@@ -710,6 +710,11 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
+        // The page's number and title lie on the grip and are no parts of their own: over them the panel is named
+        for (part, term) in [(root, .explainer), (pageLabel, .explainer), (titleLabel, .explainer), (backButton, .backButton), (explainWait, .deliveryLine),
+                             (readCount, .readCount), (progressLine, .progressLine), (pageListButton, .pageListButton),
+                             (previousPageButton, .previousPageButton), (nextPageButton, .nextPageButton), (zoomOut, .zoomButtons),
+                             (zoomLabel, .zoomButtons), (zoomIn, .zoomButtons), (closeButton, .closeButton)] as [(NSView, UITerm)] { part.uiTerm = term }
         // The labels sit inside the grip so a drag that starts on them moves the panel too
         for v in [heading, pageLabel, titleLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -968,6 +973,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         // Under the panel's edge handles, over the darkness and the sheet before
         root.addSubview(sheet, positioned: .above, relativeTo: stacked.last ?? shade)
         sheet.webView.pageZoom = CGFloat(settings.value("explain.zoom"))
+        sheet.uiTerm = .stackedPage
         sheet.layer?.cornerRadius = surfaceCornerRadius
         sheet.layer?.masksToBounds = true
         sheet.layer?.backgroundColor = NSColor(rgba: AppearanceRule.explainerBackground).cgColor
@@ -1069,11 +1075,11 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if !stacked.isEmpty {
             let under = stacked.dropLast().last?.page ?? basePage
             backButton.label = NavigationRule.backToPage("\(under). \(title(of: under))")
-            backButton.toolTip = title(of: under)
+            backButton.helpText = title(of: under)
         }
         // The cross closes what is in front: the stacked page first
-        closeButton.toolTip = stacked.isEmpty ? NavigationRule.closeExplainer : NavigationRule.closeStacked
-        closeButton.setAccessibilityLabel(closeButton.toolTip)
+        closeButton.helpText = stacked.isEmpty ? NavigationRule.closeExplainer : NavigationRule.closeStacked
+        closeButton.setAccessibilityLabel(closeButton.helpText)
     }
 
     /// Show the panel when it is switched on and has a page; conceal it while `dw click-xy` needs it out of the way.
@@ -1092,7 +1098,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     func applyLevel() { panel.level = settings.isOn("explain.floating") ? .floating : .normal }
 
     /// In front of the other apps' windows on the desktop the user is looking at, without taking focus
-    /// from them. A new page, `dw explain --show` and the book button call it: a panel left open on
+    /// from them. A new page, `dw explain --show` and the Explainer button call it: a panel left open on
     /// another desktop comes here. Nothing else moves the panel between desktops: {@link HUD.bringPageForCard}
     /// calls it only for a panel that is on this one.
     func bringToFront() {
@@ -1147,13 +1153,13 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     /// True while the reader has the panel before them: open on the desktop they are looking at,
-    /// with no window of another app over it. The book button on the bar shows this, not the switch:
+    /// with no window of another app over it. The Explainer button on the bar shows this, not the switch:
     /// a panel that an app has come in front of is not "shown" to the person looking for it.
     var isInSight: Bool { panel.isVisible && panel.isOnActiveSpace && !isCovered }
 
     private var checkingCoverage = false
 
-    /// Keep the book button current without blocking WebKit's render report on a window server query.
+    /// Keep the Explainer button current without blocking WebKit's render report on a window server query.
     /// HUD.refresh calls this on each tick. Clicks and Prompts still check isCovered synchronously.
     func refreshBookButton(_ button: IconButton) {
         guard let bounds = windowBounds, panel.isOnActiveSpace else {

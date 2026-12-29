@@ -166,6 +166,9 @@ final class SettingsStore {
         // On this Mac alone; the words go to the session as a Side question (issue 323)
         Setting(id: VoiceRule.setting, section: "general", title: "声で質問する", symbol: "microphone",
                 kind: .choice(options: VoiceMode.allCases.map(\.title)), defaultValue: 0, short: "声"),
+        // The owner's words for it, shown as written (issue 356)
+        Setting(id: UITermRule.setting, section: "general", title: "show UI term on hover", symbol: "character.cursor.ibeam",
+                kind: .toggle, defaultValue: 0, short: "UI term"),
         Setting(id: "hud.about", section: "general", title: "HUD について", symbol: "info.circle",
                 kind: .action(button: "開く", destructive: false)),
         Setting(id: "hud.quit", section: "general", title: "HUD", symbol: "power",

@@ -569,7 +569,7 @@ enum ActingRule {
     /// @param performing - The session state is `.performing`.
     /// @param typing - The HUD's mode is `typing`.
     /// @param labelShown - True when the full acting plate is already visible.
-    /// @param markUnderNotch - True when the compact mark itself lies under a display notch.
+    /// @param markUnderNotch - True when the Compact acting mark itself lies under a display notch.
     /// @param hudHidden - True while the HUD is hidden with its shortcut.
     /// @returns True while the agent has the Mac, the full plate is hidden, and the mark is visible.
     static func showsCompactMark(performing: Bool, typing: Bool, labelShown: Bool, markUnderNotch: Bool, hudHidden: Bool = false) -> Bool {

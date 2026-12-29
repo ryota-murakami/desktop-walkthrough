@@ -172,6 +172,7 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
     <section
       ref={area}
       className="answers"
+      data-ui-term="Answers area"
       aria-label="回答欄"
       tabIndex={-1}
       data-unread={!!unread}
@@ -225,7 +226,7 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
       )}
       {current && (
         <>
-          <div className="answer-controls">
+          <div className="answer-controls" data-ui-term="Answer controls">
             <span>回答{answers.length > 1 ? ' ' + (index + 1) + '/' + answers.length : ''}</span>
             {!!unread && <span className="answer-unread">● 未読 {unread}</span>}
             {newest?.unread && newest !== current && <button onClick={() => show(newest)}>新しい回答</button>}
@@ -254,7 +255,14 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
               </button>
             )}
           </div>
-          <div key={current.id} ref={content} className="answer-content" onClick={read} onWheel={read}>
+          <div
+            key={current.id}
+            ref={content}
+            className="answer-content"
+            data-ui-term="Answer"
+            onClick={read}
+            onWheel={read}
+          >
             <Columns className="transcript">
               {current.items.map((item, i) =>
                 item.kind === 'prompt' ? (
@@ -292,7 +300,12 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
               ))}
             </Columns>
           </div>
-          <div className="answer-status" onClick={read} data-state={current.state}>
+          <div
+            className="answer-status"
+            data-ui-term="Delivery line"
+            onClick={read}
+            data-state={current.state}
+          >
             {current.label}
             {current.state === 'failed' && (
               <button onClick={() => send('retry', current.id)}>もう一度送る</button>

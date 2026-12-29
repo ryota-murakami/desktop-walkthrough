@@ -350,7 +350,7 @@ func actingLabelFollowupRenderTests(_ report: TestReport) {
         let platePixel = markGrid.pixel(markGrid.width / 2, 4 * scale)
         expect.equal([platePixel.red, platePixel.green, platePixel.blue, platePixel.alpha],
                      [25, 31, 47, 255], "pill background around the dot matches the acting plate")
-        expect.equal(mark.accessibilityLabel() ?? "", "状態：Claude が Mac を操作中", "compact mark VoiceOver label")
+        expect.equal(mark.accessibilityLabel() ?? "", "状態：Claude が Mac を操作中", "Compact acting mark VoiceOver label")
     }
 
     // Value: protects=hiding and unhiding ActingLabel restarts shownAt and keeps a hidden or still

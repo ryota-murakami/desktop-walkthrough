@@ -102,7 +102,7 @@ export function Footer({ live }: { live: LiveDocument | undefined }) {
   // Nothing to say: no empty row between the conversation and the HUD's Input box
   if (items.length === 0 && modes.length === 0) return null
   return (
-    <div className="footer">
+    <div className="footer" data-ui-term="Footer">
       <div className="footer-hint">
         {items.map((item, index) => (
           <span key={item}>

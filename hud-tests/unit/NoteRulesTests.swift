@@ -175,7 +175,7 @@ func notePanelTests(_ report: TestReport) {
     //   on the press drags the panel;
     //   fails_when=every press drags (the window server's drag gives no release, so a press could not open a row) or a
     //   small tremor of the hand drags;
-    //   why_new=the header was a drag handle only;
+    //   why_new=the header was a Grip only;
     //   seam=none, a pure function;
     //   no_claim=the panel's move (W108)
     report.test("U312", "a press on a Note's header that moves under 3 pt opens the row, from 3 pt on it drags the panel") { expect in

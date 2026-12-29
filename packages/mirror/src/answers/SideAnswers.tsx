@@ -14,7 +14,7 @@ import './answers.css'
 export function SideAnswers({ answers }: { answers: SideAnswersList }) {
   if (answers.length === 0) return null
   return (
-    <details className="answers side-answers" aria-label="すぐ質問">
+    <details className="answers side-answers" data-ui-term="Side answer" aria-label="すぐ質問">
       <summary>すぐ質問 {answers.length} 件</summary>
       <Columns className="transcript">
         {answers.toReversed().map(({ id, question, text, at, state }) => (

@@ -163,6 +163,12 @@ extension HUD {
         outline.layer = layer
         outline.wantsLayer = true
         window.contentView = outline
+        outline.uiTerm = .screenBorder
+        // The window is as large as the display: only the line and what is close beside it are the border
+        outline.uiTermArea = { [weak self, weak outline] point in
+            guard let self, let outline, let screen = outline.window?.screen else { return false }
+            return UITermRule.isOnBorder(point, of: outline.bounds.size, lineWidth: Double(self.screenBorderWidth(on: screen)))
+        }
         return window
     }
 }

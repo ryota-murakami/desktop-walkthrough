@@ -367,10 +367,15 @@ func appendedLineEnd(_ path: String, _ object: [String: Any]) -> Int? {
     return SharedFile.appendedThrough(line + "\n", to: path, create: true)
 }
 
-/// Drag handle: dragging it moves the window it sits in (the grip of the bar and of each panel),
+/// Grip: dragging it moves the window it sits in (the grip of the bar and of each panel),
 /// and the pointer shows an open hand over it.
-final class DragHandle: HoverCursorView {
+final class Grip: HoverCursorView {
     override var hoverCursor: NSCursor { .openHand }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        uiTerm = .grip
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
     /// Called once the drag is over: when the primary button is up after the window server took the drag.
     var onDragEnd: (() -> Void)?
     /// Hands the drag of the window to the window server.
@@ -635,7 +640,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var panelEdgeHovered = false
     /// Height constraints of the bar's controls (buttons, then the divider), adjusted to the bar's height.
     var barControlHeights: [NSLayoutConstraint] = []
-    let barGrip = DragHandle()
+    let barGrip = Grip()
     let barGripMark = NSTextField(labelWithString: "⠿")
     /// Container of the bar's backdrop (`barMaterial` or `barGlass`) and `box`.
     let barContent = NSView()
@@ -702,7 +707,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// Material under the conversation and the mirror's colour over it (see {@link HUD.applyMirrorOpacity}).
     let mirrorMaterial = makeHUDMaterial(cornerRadius: surfaceCornerRadius)
     let mirrorTint = NSView()
-    let mirrorGrip = DragHandle()
+    let mirrorGrip = Grip()
     lazy var mirrorCloseButton = IconButton(symbol: "xmark", label: "ミラーを閉じる", pointSize: 12, target: self, action: #selector(closeMirror))
     let mirrorResizeHandles: [EdgeResizeHandle] = [
         EdgeResizeHandle([.left]), EdgeResizeHandle([.right]), EdgeResizeHandle([.top]), EdgeResizeHandle([.bottom]),
@@ -753,6 +758,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let effects = Effects()
     // Key display (dw press, dw keycast): the keys the walkthrough sends, see KeyCast.swift
     let keyDisplay = KeyDisplay()
+    // UI term label (show UI term on hover): the name of the part under the pointer, see UITermLabel.swift
+    let uiTermLabel = UITermLabel()
 
     // Approval prompt (dw ask)
     let askPanel = AskPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -914,6 +921,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         notePanel.barInLayout = { [unowned self] in self.isInDefaultLayout }
         codePreviews.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         keyDisplay.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
+        uiTermLabel.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
+        uiTermLabel.apply(isOn: settings.isOn(UITermRule.setting))
         if !loadBeforeMirror { explainer.attach() }
         // A click in the explainer puts it over the prompt card too
         explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
@@ -1025,6 +1034,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.codePreviews.tick()
             self?.updateAnnotations()
             self?.updateSideQuestion()
+            self?.uiTermLabel.step(isHidden: hudHidden)
         }
         // While a slider is held AppKit runs the run loop in its event tracking mode, where the timers above stand still
         RunLoop.main.add(Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
@@ -1102,6 +1112,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "side.askKey": applyAskKey()
         case "reading.marks", "reading.dim": applyReadingOptions()
         case "keycast.show": if !settings.isOn(id) { keyDisplay.hide() }
+        case UITermRule.setting: uiTermLabel.apply(isOn: settings.isOn(id))
         default: break
         }
     }

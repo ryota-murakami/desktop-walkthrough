@@ -171,3 +171,68 @@ test("shows a line a plugin logged under the plugin's name", () => {
   // Assert
   expect(container.textContent).toBe('⏺thinking-log: ✻ Comparing the two screens.')
 })
+
+// Value: protects=issue 356: the HUD's UI term label reads each kind of Row by its name in GLOSSARY.md;
+//   fails_when=a kind has no name, or the name of another; seam=none; no_claim=what the HUD asks the page (W503)
+test('each kind of Row carries its name for the UI term label', () => {
+  // Arrange
+  const rows: Row[] = [
+    { kind: 'prompt', id: '1', text: 'Open page two', origin: 'human' },
+    { kind: 'reply', id: '2', text: 'Checking.', isFirstOfReply: true, isSummary: false },
+    { kind: 'command-output', id: '3', text: 'done', isErrored: false },
+    { kind: 'turn-duration', id: '4', word: 'Worked', durationMs: 3000 },
+    { kind: 'notice', id: '5', text: 'Compacted', command: null },
+    { kind: 'log', id: '6', plugin: 'notes', text: 'saved' },
+    {
+      kind: 'tool',
+      id: '7',
+      tool: 'Bash',
+      input: { command: 'pwd' },
+      isRunning: true,
+      isErrored: false,
+      isInterrupted: false,
+    },
+    {
+      kind: 'tool-group',
+      id: '8',
+      isActive: false,
+      calls: ['src', 'docs'].map((folder) => ({
+        tool: 'Bash',
+        input: { command: `ls ${folder}` },
+        output: { stdout: 'a.ts', stderr: '', interrupted: false },
+        isRunning: false,
+        isErrored: false,
+        isInterrupted: false,
+      })),
+    },
+    {
+      kind: 'tool-group',
+      id: '9',
+      isActive: true,
+      calls: ['Read the cart', 'Read the order'].map((description) => ({
+        tool: 'Agent',
+        input: { description, prompt: description },
+        isRunning: true,
+        isErrored: false,
+        isInterrupted: false,
+      })),
+    },
+  ] as Row[]
+
+  // Act
+  const names = rows.map((row) => draw(row).querySelector('[data-ui-term]')?.getAttribute('data-ui-term'))
+
+  // Assert
+  expect(names).toEqual([
+    'Prompt row',
+    'Reply row',
+    'Command output row',
+    'Turn duration row',
+    'Notice row',
+    'Log row',
+    'Tool row',
+    'Tool group row',
+    // Agents that ran side by side have a layout of their own
+    'Tool group row',
+  ])
+})

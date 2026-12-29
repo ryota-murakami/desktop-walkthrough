@@ -734,9 +734,9 @@ extension ActingCheck {
 
     private func draggedCardStays() {
         // Value: protects=issue 84, the approval prompt covered the title of the page being read: it followed the bar and
-        //   could not be moved. Its left part is the card's drag handle; a card moved there is kept in ask-position at the
+        //   could not be moved. Its left part is the card's Grip; a card moved there is kept in ask-position at the
         //   HUD's next refresh, stays where it was put, and the next question opens there;
-        //   fails_when=the left part of the card is no drag handle (a label or a button takes the press), updateAsk takes
+        //   fails_when=the left part of the card is no Grip (a label or a button takes the press), updateAsk takes
         //   the moved card back to the bar, or writes no ask-position, or a new question opens by the bar again;
         //   why_new=W53 writes ask-position itself (its no_claim: the drag);
         //   seam=the card's own hitTest 10 pt from its left edge; the window's origin set as a drag of the window server
@@ -774,7 +774,7 @@ extension ActingCheck {
             // Assert
             expect.equal(opened, true, "the first question's card came up")
             expect.isTrue(pressed.map { $0 === hud.askGrip || $0.isDescendant(of: hud.askGrip) } ?? false,
-                          found: "\(String(describing: pressed.map { type(of: $0) })) 10 pt from the card's left edge", expected: "the card's drag handle (AskGrip)")
+                          found: "\(String(describing: pressed.map { type(of: $0) })) 10 pt from the card's left edge", expected: "the card's Grip (AskGrip)")
             expect.equal(kept, true, "ask-position holds the place the card was moved to")
             expect.isTrue(abs(stayed.x - target.x) <= 1 && abs(stayed.y - target.y) <= 1, found: "the card at \(stayed) after a refresh",
                           expected: "where it was put, \(target)")
@@ -969,7 +969,9 @@ extension ActingCheck {
             expect.isTrue((underTitle ?? 0) >= 20, found: "the first heading \(underTitle ?? 0) pt under 設定", expected: "20 or more")
             expect.isTrue(below.allSatisfy { $0 <= 8 }, found: "\(below) pt under the headings", expected: "8 or less")
             expect.isTrue(card.root.bounds.width <= 400, found: "a card of \(card.root.bounds.width) pt", expected: "400 or less")
-            expect.isTrue(card.list.frame.height <= 1700, found: "a list of \(card.list.frame.height) pt", expected: "1,700 or less")
+            // 1,700 pt for the 44 settings of issue 353, and one row's distance for each setting that came after
+            let most = 1700 + 32 * CGFloat(SettingsStore.registry.count - 44)
+            expect.isTrue(card.list.frame.height <= most, found: "a list of \(card.list.frame.height) pt", expected: "\(most) or less")
             expect.isTrue(folded.count <= 1, found: "\(folded) on two lines", expected: "one title at most")
             close()
         }
