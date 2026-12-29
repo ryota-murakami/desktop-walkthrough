@@ -59,7 +59,7 @@ test('a name of a part that GLOSSARY.md does not have is named with its place, i
       "  'Tool line': '#line',",
       '}',
     ],
-    'packages/mirror/src/Row.tsx': ['<UITerm name="Chip"><b /></UITerm>'],
+    'packages/mirror/src/Row.tsx': ['<UITerm name="Chip"><b /></UITerm>', '<UITerm', '  name="Pill"', '>'],
   })
 
   // Act and Assert
@@ -70,6 +70,7 @@ test('a name of a part that GLOSSARY.md does not have is named with its place, i
     `explainer/page.html:1: "Tick" ${say}`,
     `explainer/page.html:3: "Tool line" ${say}`,
     `packages/mirror/src/Row.tsx:1: "Chip" ${say}`,
+    `packages/mirror/src/Row.tsx:2: "Pill" ${say}`,
   ])
 })
 
@@ -81,18 +82,19 @@ test('a name that no view carries, and one that is not written out in a page, fa
   const root = tree({
     ...RIGHT,
     'hud/Bar.swift': ['bar.uiTerm = .statusBar'],
-    'packages/mirror/src/Row.tsx': ['<UITerm name={kind}><b /></UITerm>'],
+    'packages/mirror/src/Row.tsx': ['<UITerm name={kind}><b /></UITerm>', '<UITerm', '  name={kind}', '>'],
   })
 
   // Act and Assert
   expect(uiTermsFromTheGlossary(root)).toEqual([
     'hud/UITermRules.swift: no view of hud/ has the name "Next page button" (.nextPageButton)',
     'packages/mirror/src/Row.tsx:1: write the name of the part out, so that this check reads it',
+    'packages/mirror/src/Row.tsx:2: write the name of the part out, so that this check reads it',
   ])
 })
 
 // Value: protects=issue 356: no tooltip of macOS lies over the label; fails_when=a view's toolTip is written outside
-//   hud/UITerm.swift, or a comment about it is taken for one; seam=none; no_claim=what AppKit shows (W502, P30)
+//   hud/UITerm.swift, or a comment about it is taken for one; seam=none; no_claim=what AppKit shows (W500, P30)
 test('a toolTip written past helpText fails, a comment that names it does not', () => {
   // Arrange
   const root = tree({

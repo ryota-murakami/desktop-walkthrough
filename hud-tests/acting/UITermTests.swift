@@ -195,10 +195,19 @@ extension ActingCheck {
         //   seam=explainer/page.html and note.html as dw fills them; no_claim=every kind of Row (rows.spec.tsx)
         report.test("W503", "parts of the Explainer's page and of a Note are named, at a larger text size too") { expect in
             let zoom = settings.value("explain.zoom"), floats = settings.value("explain.floating")
+            let mirrorBefore = settings.value("mirror.visible"), frame = hud.explainer.panel.frame
             defer {
                 settings.set("explain.zoom", zoom)
                 settings.set("explain.floating", floats)
+                settings.set("mirror.visible", mirrorBefore)
+                hud.explainer.place(frame)
             }
+            // Clear of the check's bar, which lies over the middle of a small display, and of the Mirror
+            settings.set("mirror.visible", 0)
+            let area = hud.usableFrame(of: screen), bar = hud.panel.frame
+            let over = area.maxY - bar.maxY, under = bar.minY - area.minY
+            hud.explainer.place(over > under ? NSRect(x: area.minX + 20, y: bar.maxY + 10, width: 620, height: over - 20)
+                : NSRect(x: area.minX + 20, y: area.minY + 10, width: 620, height: under - 20))
             // Over the windows of the desktop this runs on: one that covers the page would keep its names back
             settings.set("explain.floating", 1)
             settings.set("explain.zoom", 1.3)
@@ -262,19 +271,26 @@ extension ActingCheck {
         // Value: protects=issue 356: the label is out of the way of a press and stays away until the pointer leaves the part;
         //   fails_when=it comes back over the button that was just pressed; seam=the counts of clicks; no_claim=that the press
         //   itself arrives at the first click (P29)
-        report.test("W504", "a press takes the UI term label away until the pointer has been somewhere else") { expect in
-            var before: String?, after: String?, elsewhere: String?, back: String?
+        report.test("W504", "a press takes the UI term label away until the pointer has left the button") { expect in
+            var before: String?, after: String?, elsewhere: String?, back: String?, passedBy: String?
             let place = middle(of: hud.settingsButton), other = middle(of: hud.mirrorButton)
             withUITerms {
                 before = self.rest(at: place)?.words
                 after = self.rest(at: place, clicks: 1)?.words
                 elsewhere = self.rest(at: other, clicks: 1)?.words
                 back = self.rest(at: place, clicks: 1)?.words
+                // Pressed again, and out and in again without a rest anywhere
+                self.label.counts = { (2, 0) }
+                self.label.step(isHidden: false)
+                self.label.pointer = { NSPoint(x: place.x, y: place.y - 300) }
+                self.label.step(isHidden: false)
+                passedBy = self.rest(at: place, clicks: 2)?.words
             }
             expect.equal(before, "Status bar › Settings button", "before the press")
             expect.equal(after, nil, "after it, the pointer where it was")
             expect.equal(elsewhere, "Status bar › Mirror button", "on the next button")
             expect.equal(back, "Status bar › Settings button", "back on the first")
+            expect.equal(passedBy, "Status bar › Settings button", "after the pointer left the pressed button for a moment")
         }
     }
 }

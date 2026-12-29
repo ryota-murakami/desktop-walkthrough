@@ -8,9 +8,9 @@ const HELP_TEXT = 'hud/UITerm.swift'
 const COMPONENT = 'packages/mirror/src/UITerm.tsx'
 
 /** A name the Mirror gives one of its parts: the attribute, or the component. */
-const IN_THE_MIRROR = /data-ui-term="([^"]*)"|<UITerm name="([^"]*)"/g
+const IN_THE_MIRROR = /data-ui-term="([^"]*)"|<UITerm\s+name="([^"]*)"/g
 /** The same with something else than a name written out, which this check could not read. */
-const NOT_WRITTEN_OUT = /data-ui-term=\{|<UITerm name=\{/
+const NOT_WRITTEN_OUT = /data-ui-term=\{|<UITerm\s+name=\{/g
 /** The table of a page of explainer/: each name with the selector of its part. */
 const TABLE = /window\.dwUITerms(?:Through)? = \{([^}]*)\}/g
 
@@ -41,7 +41,7 @@ export function uiTermsFromTheGlossary(root: string): string[] {
       'packages/mirror/src',
       (file) => file.endsWith('.tsx') && !isTest(file) && file !== COMPONENT,
     ),
-  ].map((file) => ({ file, code: codeLines(textOf(root, file)) }))
+  ].map((file) => ({ file, text: codeLines(textOf(root, file)).join('\n') }))
 
   const unknown = (place: string, name: string) =>
     glossary.has(name)
@@ -69,16 +69,16 @@ export function uiTermsFromTheGlossary(root: string): string[] {
         ),
       ),
     ),
-    ...mirror.flatMap(({ file, code }) =>
-      code.flatMap((line, at) => [
-        ...[...line.matchAll(IN_THE_MIRROR)].flatMap(([, attribute, component]) =>
-          unknown(`${file}:${at + 1}`, attribute ?? component ?? ''),
-        ),
-        ...(NOT_WRITTEN_OUT.test(line)
-          ? [`${file}:${at + 1}: write the name of the part out, so that this check reads it`]
-          : []),
-      ]),
-    ),
+    // Read as a whole: a tag can go over several lines
+    ...mirror.flatMap(({ file, text }) => [
+      ...[...text.matchAll(IN_THE_MIRROR)].flatMap((found) =>
+        unknown(`${file}:${lineAt(text, found.index)}`, found[1] ?? found[2] ?? ''),
+      ),
+      ...[...text.matchAll(NOT_WRITTEN_OUT)].map(
+        ({ index }) =>
+          `${file}:${lineAt(text, index)}: write the name of the part out, so that this check reads it`,
+      ),
+    ]),
     ...swift
       .filter(({ file }) => file !== HELP_TEXT)
       .flatMap(({ file, code }) =>

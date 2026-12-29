@@ -192,6 +192,31 @@ test('each kind of Row carries its name for the UI term label', () => {
       isErrored: false,
       isInterrupted: false,
     },
+    {
+      kind: 'tool-group',
+      id: '8',
+      isActive: false,
+      calls: ['src', 'docs'].map((folder) => ({
+        tool: 'Bash',
+        input: { command: `ls ${folder}` },
+        output: { stdout: 'a.ts', stderr: '', interrupted: false },
+        isRunning: false,
+        isErrored: false,
+        isInterrupted: false,
+      })),
+    },
+    {
+      kind: 'tool-group',
+      id: '9',
+      isActive: true,
+      calls: ['Read the cart', 'Read the order'].map((description) => ({
+        tool: 'Agent',
+        input: { description, prompt: description },
+        isRunning: true,
+        isErrored: false,
+        isInterrupted: false,
+      })),
+    },
   ] as Row[]
 
   // Act
@@ -206,5 +231,8 @@ test('each kind of Row carries its name for the UI term label', () => {
     'Notice row',
     'Log row',
     'Tool row',
+    'Tool group row',
+    // Agents that ran side by side have a layout of their own
+    'Tool group row',
   ])
 })

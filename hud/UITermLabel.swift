@@ -11,6 +11,8 @@ struct UITermFound: Equatable {
     let help: String?
     /// Which part it is: two buttons with one name are two.
     let id: String
+    /// Where the part is, in Cocoa screen coordinates.
+    let place: NSRect
 }
 
 /// Finds the named part of the HUD at a place on the screen.
@@ -45,12 +47,16 @@ final class UITermFinder {
       return near(r, 3) && !(parseFloat(style.borderTopWidth) > 0 && inner(r, 5));
     });
     const at = document.elementFromPoint(x, y);
-    let named = '';
+    let named = '', part = null;
     for (let element = at; element && !named; element = element.parentElement) {
       named = element.dataset?.uiTerm || (names.find(([, selector]) => element.matches(selector)) || [''])[0];
+      part = element;
     }
+    if (drawn && !(at && at.closest('button'))) [named, part] = [drawn[0], document.querySelector(drawn[1])];
+    // An element that draws no box of its own (`display: contents`) is where its first child is
+    const box = named && part ? (getComputedStyle(part).display === 'contents' ? part.firstElementChild || part : part).getBoundingClientRect() : null;
     const titled = at && at.closest('[title]');
-    return [drawn && !(at && at.closest('button')) ? drawn[0] : named, titled ? titled.title : ''];
+    return [named, titled ? titled.title : '', box ? [box.left, box.top, box.width, box.height] : []];
     """
 
     /// Look at a place.
@@ -80,17 +86,27 @@ final class UITermFinder {
     /// The first candidate with a name. A page that has none for the place falls back to its surface, else to the next window.
     private func ask(_ candidates: ArraySlice<Candidate>, _ then: @escaping (UITermFound?) -> Void) {
         guard let first = candidates.first else { return then(nil) }
-        func answer(part: String?, help: String?) {
+        func answer(part: String?, help: String?, place: NSRect?) {
             guard first.surface != nil || part != nil else { return self.ask(candidates.dropFirst(), then) }
             let words = UITermRule.words(surface: first.surface?.rawValue, part: part ?? first.part?.rawValue)
-            then(UITermFound(words: words, help: help ?? first.help, id: "\(ObjectIdentifier(first.view).hashValue) \(words)"))
+            then(UITermFound(words: words, help: help ?? first.help, id: "\(ObjectIdentifier(first.view).hashValue) \(words)",
+                             place: place ?? first.view.window?.convertToScreen(first.view.convert(first.view.bounds, to: nil)) ?? .zero))
         }
-        guard let page = first.page else { return answer(part: nil, help: nil) }
+        guard let page = first.page else { return answer(part: nil, help: nil, place: nil) }
         page.web.callAsyncJavaScript(Self.question, arguments: ["x": page.place.x, "y": page.place.y], in: nil, in: .page) { result in
             // A page whose process has gone gives an error: the surface alone is named
-            let said = (try? result.get()) as? [String] ?? []
-            answer(part: said.first.flatMap { $0.isEmpty ? nil : $0 }, help: said.last.flatMap { $0.isEmpty ? nil : $0 })
+            let said = (try? result.get()) as? [Any] ?? []
+            func words(_ index: Int) -> String? { (said.indices.contains(index) ? said[index] as? String : nil).flatMap { $0.isEmpty ? nil : $0 } }
+            answer(part: words(0), help: words(1), place: Self.place(of: said.last as? [Double], in: page.web))
         }
+    }
+
+    /// A box of a page, in CSS px from its top left corner, on the screen.
+    private static func place(of box: [Double]?, in web: WKWebView) -> NSRect? {
+        guard let box, box.count == 4, let window = web.window else { return nil }
+        let zoom = web.pageZoom, height = CGFloat(box[3]) * zoom, top = CGFloat(box[1]) * zoom
+        let inWeb = NSRect(x: CGFloat(box[0]) * zoom, y: web.isFlipped ? top : web.bounds.height - top - height, width: CGFloat(box[2]) * zoom, height: height)
+        return window.convertToScreen(web.convert(inWeb, to: nil))
     }
 
     /// The innermost named view of a window at a place, with the outermost name around it.
@@ -146,10 +162,14 @@ final class UITermLabel {
     private var watch = UITermRest()
     /// What the label says now; nil while it is away.
     private(set) var shown: UITermFound?
-    /// The part that was pressed: it stays without a label until the pointer is somewhere else.
-    private var pressed: String?
-    /// Counts what makes the answer of a page too late: a move, a press, the setting.
+    /// The part that was pressed: it stays without a label until the pointer has left it.
+    private var pressed: UITermFound?
+    /// Counts what makes the answer of a page too late: a move, a scroll, a press, the setting.
     private var turn = 0
+    /// True while a page has not answered yet. It is not asked again: the answer still holds while the pointer rests.
+    private var isAsking = false
+    /// Counts the presses, and the setting: only the last press says which part stays without a label.
+    private var presses = 0
     private var isOn = false
 
     /// The area of a screen the label may take: {@link HUD.usableFrame}, handed over by the HUD at launch.
@@ -197,6 +217,7 @@ final class UITermLabel {
         HelpTexts.areInLabel = isOn
         watch = UITermRest()
         pressed = nil
+        presses += 1
         if !isOn { leave() }
     }
 
@@ -207,17 +228,23 @@ final class UITermLabel {
         guard isOn else { return }
         guard !isHidden else { return leave() }
         let place = pointer(), counts = counts()
+        if let pressed, !pressed.place.contains(place) { self.pressed = nil }
         switch watch.step(pointer: place, clicks: counts.clicks, scrolls: counts.scrolls, isHeld: isHeld(), now: clock()) {
         case .wait: break
         case .leave: leave()
         case .press:
             leave()
             // Not `look`: the button is still down at the next step, which would drop the answer of a page as too late
-            finder.find(at: place, skipping: panel) { [weak self] found in self?.pressed = found?.id }
+            presses += 1
+            let press = presses
+            finder.find(at: place, skipping: panel) { [weak self] found in
+                guard let self, self.presses == press else { return }
+                self.pressed = found
+            }
         case .look:
             look(at: place) { [weak self] found in
                 guard let self else { return }
-                if found?.id != self.pressed { self.pressed = nil }
+                if found?.id != self.pressed?.id { self.pressed = nil }
                 guard let found, self.pressed == nil else { return self.leave() }
                 self.show(found, at: place)
             }
@@ -226,16 +253,19 @@ final class UITermLabel {
 
     /// Ask what is at a place. An answer that comes after the pointer went on is dropped.
     private func look(at place: NSPoint, then: @escaping (UITermFound?) -> Void) {
-        turn += 1
+        guard !isAsking else { return }
+        isAsking = true
         let asked = turn
         finder.find(at: place, skipping: panel) { [weak self] found in
             guard let self, self.turn == asked else { return }
+            self.isAsking = false
             then(found)
         }
     }
 
     private func leave() {
         turn += 1
+        isAsking = false
         guard shown != nil else { return }
         shown = nil
         panel.orderOut(nil)
