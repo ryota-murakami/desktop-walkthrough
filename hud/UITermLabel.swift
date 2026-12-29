@@ -234,7 +234,7 @@ final class UITermLabel {
 
     private func show(_ found: UITermFound, at place: NSPoint) {
         guard found != shown || !panel.isVisible else { return }
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(place) }) ?? NSScreen.main else { return }
+        guard let screen = NSScreen.main else { return }
         name.stringValue = found.words
         help.stringValue = found.help ?? ""
         help.isHidden = found.help == nil

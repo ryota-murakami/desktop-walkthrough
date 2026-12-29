@@ -122,7 +122,7 @@ The Prompt card that waits until the user has read a page, a Note or the sentenc
 _On screen_: カード
 
 **Delivery line**:
-The words that say that a press or a Prompt is on its way, and then that it arrived. The Status bar shows them for both, the Mirror under each Prompt from the Input box.
+The words that say that a press or a Prompt is on its way, and then that it arrived. The Status bar shows them for both, the Mirror under each Prompt from the Input box, and the Explainer at its foot for a press on Explain.
 _On screen_: 送信中…, 届きました
 
 **Mirror**:

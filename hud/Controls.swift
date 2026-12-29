@@ -47,7 +47,7 @@ final class IconButton: NSButton {
     /// True when the flash's tooltip stays after the symbol returns (e.g. a refused copy write).
     private var keepHelpTextAfterFlash = false
     /// True while a flash or a retained failure tooltip owns the button's tooltip.
-    var hasFlashToolTip: Bool { flashing != nil || keepHelpTextAfterFlash }
+    var hasFlashHelpText: Bool { flashing != nil || keepHelpTextAfterFlash }
     /// Ends the flash; cancelled by a second flash and by {@link IconButton.endFlash}.
     private var flashTimer: Timer?
     /// True while the mouse button is held on it.

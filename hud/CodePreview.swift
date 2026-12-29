@@ -836,7 +836,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         case "selection":
             let reported = body["text"] as? String ?? ""
             selection.update(text: reported)
-            if copyable != nil, !copyButton.hasFlashToolTip {
+            if copyable != nil, !copyButton.hasFlashHelpText {
                 copyButton.helpText = copyToolTip(baseLabel: copyBaseLabel, hasSelection: !reported.isEmpty)
             }
         case "drag":
