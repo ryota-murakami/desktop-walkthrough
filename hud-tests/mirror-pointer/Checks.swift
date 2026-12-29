@@ -61,6 +61,7 @@ final class MirrorPointerCheck {
         japaneseTyping()
         questionBesideTheWork()
         draftOnTheBar()
+        uiTermsUnderAPointer()
         // Last: it moves the bar to the top of the screen
         dragThatRests()
     }
@@ -637,6 +638,64 @@ final class MirrorPointerCheck {
         hud.annotations.clear(also: true)
         hud.side.sent = nil
         spin(0.3)
+    }
+
+    /// P29 and P30: `show UI term on hover` under a real pointer (issue 356).
+    func uiTermsUnderAPointer() {
+        func middle(_ view: NSView) -> NSPoint {
+            let frame = hud.screenRect(of: view)
+            return NSPoint(x: frame.midX, y: frame.midY)
+        }
+        /// The tooltip AppKit shows now: its window is one of the app's own.
+        func tooltipShows() -> Bool { NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("ToolTip") } }
+        let away = NSPoint(x: hud.panel.frame.midX, y: hud.panel.frame.minY - 260)
+        defer {
+            settings.set(UITermRule.setting, 0)
+            hands.move(to: away, rest: 0.2)
+        }
+
+        // Value: protects=issue 356: the label comes to a real pointer over another app's focus and is in the way of no press;
+        //   fails_when=the first click only takes the label away, the label takes the click, or the app in front loses the
+        //   keyboard; seam=a real pointer and a real click; no_claim=how the label looks
+        report.test("P29", "with show UI term on hover on, a button that shows its name works at the first click") { expect in
+            self.other.bringToFront()
+            settings.set(UITermRule.setting, 1)
+            self.hands.move(to: middle(self.hud.settingsButton), rest: 0.2)
+            reach { self.hud.uiTermLabel.shown != nil }
+            let said = self.hud.uiTermLabel.shown?.words, front = self.other.front
+            self.hands.click(at: middle(self.hud.settingsButton))
+            let opened = reach { self.hud.settingsCard.isOpen }
+            spin(0.6)
+            let after = self.hud.uiTermLabel.shown?.words
+            self.hands.click(at: middle(self.hud.settingsButton))
+            reach { !self.hud.settingsCard.isOpen }
+            // Assert
+            expect.equal(said, "Status bar › Settings button", "the label")
+            expect.equal(front, "TextEdit", "the app in front while it shows")
+            expect.equal(opened, true, "the Settings card after one click")
+            expect.equal(after, nil, "the label over the button that was pressed")
+            expect.equal(self.hud.settingsCard.isOpen, false, "the card after the second click")
+        }
+
+        // Value: protects=issue 356: one label for a button, not two: macOS's own comes only while the setting is off;
+        //   fails_when=a tooltip lies over the label, or none comes back; seam=a real pointer that rests, AppKit's own window
+        //   for tooltips; no_claim=the tooltip's words (W495)
+        report.test("P30", "macOS shows its tooltip for a button of the bar while show UI term on hover is off, and none while it is on") { expect in
+            settings.set(UITermRule.setting, 0)
+            self.hands.move(to: away, rest: 0.5)
+            self.hands.move(to: middle(self.hud.explainerButton), rest: 0.2)
+            let off = reach(within: 5) { tooltipShows() }
+            self.hands.move(to: away, rest: 1)
+            settings.set(UITermRule.setting, 1)
+            self.hands.move(to: middle(self.hud.explainerButton), rest: 0.2)
+            // Longer than macOS took above
+            let on = reach(within: 5) { tooltipShows() }
+            let said = self.hud.uiTermLabel.shown?.words
+            // Assert
+            expect.equal(off, true, "macOS's tooltip while it is off")
+            expect.equal(on, false, "macOS's tooltip while it is on")
+            expect.equal(said, "Status bar › Explainer button", "the label")
+        }
     }
 
     /// P19, P17 and P18: the system's Japanese input method on the box, with real keys. Without that input method, or
