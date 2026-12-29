@@ -386,9 +386,13 @@ final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if let open = openID, let report = shownLog.pending(of: open) { reportShown(report.frame) }
     }
 
-    /// The switch moved: the panel goes at once, or comes back with the Notes that are still there.
-    /// Called by {@link HUD.applySetting}.
-    func switched() { showOrHide() }
+    /// The switch moved: the panel goes at once, or comes back with the Notes that are still there. Called by
+    /// {@link HUD.applySetting}.
+    func switched() {
+        showOrHide()
+        // The bar may have moved over its place meanwhile: a layout places only the surfaces it sees
+        placeAgain()
+    }
 
     /// Order the panel in or out for the Note that is open, and write the moment an arrived Note is on screen.
     ///

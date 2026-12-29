@@ -36,7 +36,8 @@ extension HUD {
     /// 出す was pressed: switch the banner on until the walkthrough ends. Called by {@link HUD.answerDialog}.
     ///
     /// @param walkthrough - The one that asked, as {@link walkthroughPath} named it then.
-    /// @returns False when the switch did not move: the press is then no answer.
+    /// @returns True when the banner is on now, also when it was before; false when it could not be switched on: the press
+    ///   is then no answer.
     func grantBanner(in walkthrough: String) -> Bool {
         // On already by the user's own hand, or by a yes in this walkthrough. One of an earlier walkthrough that could not
         // be taken back is none: dw does not count it

@@ -1055,7 +1055,9 @@ final class CodePreviews {
             hover = CodePreviewHover()
             linkFromNote = fromNote
         }
-        guard settings.isOn("explain.codePreview"), let href, let parsed = parseCodeLink(href) else {
+        // Also what a page said just before the user switched its surface off
+        guard settings.isOn("explain.codePreview"), settings.isOn(fromNote ? "note.on" : "explain.on"),
+              let href, let parsed = parseCodeLink(href) else {
             link = nil
             return
         }

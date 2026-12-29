@@ -1106,7 +1106,7 @@ extension HUD {
         guard BarPointerRule.needsUpdate(pointer: mouse, barFrame: panel.frame,
                                          barIsActive: barHasPointerState, leftButtonDown: leftButtonDown) else { return }
         let dialogRect = dialogButton.isHidden ? nil : screenRect(of: dialogButton)
-        let explainRect = screenRect(of: explainerButton)
+        let explainRect = explainerButton.isHidden ? nil : screenRect(of: explainerButton)
         let voiceRect = voiceButton.isHidden ? nil : screenRect(of: voiceButton)
         let mirrorRect = screenRect(of: mirrorButton)
         let settingsRect = screenRect(of: settingsButton)
@@ -1114,7 +1114,7 @@ extension HUD {
         let resizeRect = screenRect(of: barResizeHandle)
         let gripRect = screenRect(of: barGrip)
         dialogButton.isHovered = dialogRect?.contains(mouse) ?? false
-        explainerButton.isHovered = explainRect.contains(mouse)
+        explainerButton.isHovered = explainRect?.contains(mouse) ?? false
         voiceButton.isHovered = voiceRect?.contains(mouse) ?? false
         mirrorButton.isHovered = mirrorRect.contains(mouse)
         settingsButton.isHovered = settingsRect.contains(mouse)

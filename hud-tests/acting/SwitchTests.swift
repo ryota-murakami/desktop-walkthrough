@@ -1,6 +1,7 @@
 // Acting checks of the two switches of the surfaces with text to read (issue 354): `note.on`, the banner (a Note), and
-// `explain.on`, the Explainer (W505 to W508), and of the user's yes to the banner for one walkthrough (W511 to W514). The real HUD: a switch moves as the Settings card moves it, and the panels
-// are read in the same turn of the run loop, before any tick of the HUD.
+// `explain.on`, the Explainer (W505 to W508, W516, W517), and of the user's yes to the banner for one walkthrough (W511 to
+// W514). The real HUD: a switch moves as the Settings card moves it, and the panels are read in the same turn of the run
+// loop, before any tick of the HUD.
 import AppKit
 @testable import StatusHUD
 
@@ -255,6 +256,44 @@ extension ActingCheck {
             // Assert
             expect.equal([replaced, isAnswer], [true, true], "the switch after the press on the replaced question, the second yes")
             expect.equal([first, grantedIn()], ["w514-a\n", "w514-b\n"], "the walkthrough each yes counts for")
+        }
+
+        // Value: protects=issue 354: a banner that comes back with its switch can be read and closed, whatever moved meanwhile
+        //   fails_when=it returns to a place that the Status bar or a layout has taken since, where its header is out of reach
+        //   seam=the hidden panel put under the top edge of the screen, as a bar that moved there leaves it; no_claim=every layout
+        report.test("W516", "a banner that returns with its switch stands inside the area that the bar leaves free") { expect in
+            // Arrange
+            keepNote("w516", seq: 1, title: "合計")
+            let shown = reach(within: 10) { banner.isVisible && self.hud.notePanel.isOpenAndPlaced }
+            guard let screen = NSScreen.main else { return expect.isTrue(false, found: "no display", expected: "the built-in display") }
+            let usable = hud.usableFrame(of: screen)
+            settings.set("note.on", 0)
+            banner.setFrameOrigin(NSPoint(x: banner.frame.minX, y: screen.frame.maxY - banner.frame.height))
+            let wasOutside = !usable.contains(banner.frame)
+            // Act
+            settings.set("note.on", 1)
+            // Assert
+            expect.equal([shown, wasOutside, banner.isVisible], [true, true, true], "shown, under the top edge while off, back")
+            expect.isTrue(usable.contains(banner.frame), found: "the banner at \(banner.frame)", expected: "inside \(usable)")
+            clearNotes()
+        }
+
+        // Value: protects=issue 354: no Code preview opens from a surface that the user has switched off
+        //   fails_when=what its page said of the pointer just before is taken up after the switch moved
+        //   seam=the page's message handed over by the check; no_claim=the preview's own opening (hud-tests/preview)
+        report.test("W517", "a link of the Explainer's page counts no more once the Explainer is off") { expect in
+            // Arrange
+            let link = "https://github.com/acme/shop/blob/\(String(repeating: "a", count: 40))/src/Cart.php#L10-L12"
+            let place = CGRect(x: 300, y: 300, width: 80, height: 16)
+            defer { hud.codePreviews.linkChanged(href: nil, rect: .zero); settings.set("explain.on", 1) }
+            hud.codePreviews.linkChanged(href: link, rect: place)
+            let whileOn = hud.codePreviews.link != nil
+            // Act
+            settings.set("explain.on", 0)
+            let afterOff = hud.codePreviews.link != nil
+            hud.codePreviews.linkChanged(href: link, rect: place)
+            // Assert
+            expect.equal([whileOn, afterOff, hud.codePreviews.link != nil], [true, false, false], "a link: while on, switched off, said late")
         }
     }
 }
