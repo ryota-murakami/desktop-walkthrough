@@ -139,7 +139,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/
 
 ## Reference Pointers
 
-- **Terminology (canonical names)**: read [GLOSSARY.md](GLOSSARY.md) before naming HUD surfaces, states, or commands.
+- **Terminology (canonical names)**: read [GLOSSARY.md](GLOSSARY.md) before naming HUD surfaces, their parts, states, or commands.
 - **What the user sees on the HUD (surfaces, bar states, Navigation, Spaces, layouts)**: read [references/hud.md](references/hud.md).
 - **Cutting or moving text of `SKILL.md` or `references/`**: read [docs/development/editing-the-manual.md](docs/development/editing-the-manual.md).
 - **HUD/bridge/test development loop**: [references/developing.md](references/developing.md) says which file of `docs/development/` to read before changing `hud/`, `hooks/`, `packages/dw`, or `hud-tests/`.
