@@ -21,6 +21,9 @@ struct UITermFound: Equatable {
 /// nothing of the pointer, and the parts of a page are in no view. This one asks the windows from front to back, then the
 /// views, then the page. Owned by {@link UITermLabel}.
 final class UITermFinder {
+    /// The Menu bar item's icon, handed over by the HUD at launch; nil while it is not in the menu bar.
+    var menuBarIcon: () -> NSView? = { nil }
+
     /// A window whose views have an answer. A page has still to be asked about its part.
     private struct Candidate {
         let view: NSView
@@ -79,6 +82,10 @@ final class UITermFinder {
                   let candidate = look(in: root, at: window.convertPoint(fromScreen: point)) else { continue }
             // What lies dark under it is what the user points at: Dimming is named where nothing else is
             if candidate.surface == .dimming { last.append(candidate) } else { found.append(candidate) }
+        }
+        // The menu bar draws the icon in a process of its own: the icon's window is in no list here, and knows its place
+        if let icon = menuBarIcon(), let window = icon.window, window.frame.contains(point) {
+            found.append(Candidate(view: icon, surface: .menuBarItem, part: .menuBarItem, help: icon.helpText, page: nil))
         }
         return found + last
     }
@@ -158,7 +165,7 @@ final class UITermLabel {
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     private let name = NSTextField(labelWithString: "")
     private let help = NSTextField(wrappingLabelWithString: "")
-    private let finder = UITermFinder()
+    let finder = UITermFinder()
     private var watch = UITermRest()
     /// What the label says now; nil while it is away.
     private(set) var shown: UITermFound?

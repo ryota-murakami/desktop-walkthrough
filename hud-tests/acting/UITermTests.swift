@@ -1,4 +1,4 @@
-// The UI term label (W500 to W504, issue 356): the real label on the real surfaces, with a pointer, a mouse and a clock of the
+// The UI term label (W500 to W505, issues 356 and 362; W506 stands with the Annotations): the real label on the real surfaces, with a pointer, a mouse and a clock of the
 // check. What only the window server does with a real pointer is in scripts/hud-mirror-pointer-check (P29, P30).
 import AppKit
 import WebKit
@@ -15,7 +15,7 @@ extension ActingCheck {
     }
 
     /// Rest the pointer at a place and read the label once it says something, or nil after a second and a half without one.
-    private func rest(at place: NSPoint, clicks: UInt32 = 0) -> UITermFound? {
+    func rest(at place: NSPoint, clicks: UInt32 = 0) -> UITermFound? {
         label.pointer = { place }
         label.counts = { (clicks, 0) }
         // The label of the place before goes first
@@ -25,7 +25,7 @@ extension ActingCheck {
     }
 
     /// Turn the setting on with nothing of the Mac's own pointer in the check, and everything back at the end.
-    private func withUITerms(_ body: () -> Void) {
+    func withUITerms(_ body: () -> Void) {
         let real = (label.pointer, label.isHeld, label.counts)
         label.pointer = { NSPoint(x: -5000, y: -5000) }
         label.isHeld = { false }
@@ -291,6 +291,78 @@ extension ActingCheck {
             expect.equal(elsewhere, "Status bar › Mirror button", "on the next button")
             expect.equal(back, "Status bar › Settings button", "back on the first")
             expect.equal(passedBy, "Status bar › Settings button", "after the pointer left the pressed button for a moment")
+        }
+
+        // Value: protects=issue 362: the Menu bar item's icon has its name, though macOS draws it in a process of its own, and so
+        //   have the Caption, the Question field and what celebrates; fails_when=the finder asks the list of the HUD's windows
+        //   alone, or the page of the effects has no names; why_new=W502 shows three of the surfaces that let clicks through;
+        //   seam=the settings and files a session writes, the effects as the HUD plays them; no_claim=the menu, once it is open
+        report.test("W505", "the Menu bar item, a Caption, the Question field, a Clear banner and an Achievement are named") { expect in
+            func middle(_ frame: NSRect) -> NSPoint { NSPoint(x: frame.midX, y: frame.midY) }
+            let kept = ["bar.menuBarItem", "feedback.effects", "mirror.visible", "explain.visible"].map { ($0, settings.value($0)) }
+            defer { for (id, value) in kept { settings.set(id, value) } }
+            // Nothing else lies where these show
+            for id in ["mirror.visible", "explain.visible"] { settings.set(id, 0) }
+            for id in ["bar.menuBarItem", "feedback.effects"] { settings.set(id, 1) }
+            try? FileManager.default.createDirectory(atPath: explainDir, withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(atPath: effectsPagePath)
+            try? FileManager.default.copyItem(atPath: "explainer/effects.html", toPath: effectsPagePath)
+            let area = hud.usableFrame(of: screen)
+            var icon: UITermFound?, caption: String?, field: String?, banner: String?, achievement: String?
+            withUITerms {
+                // Act: the icon, once the menu bar has given it a place
+                reach { (self.hud.menuBarItem.button?.window?.frame.minX ?? 0) > 0 }
+                icon = self.hud.menuBarItem.button?.window.flatMap { self.rest(at: middle($0.frame)) }
+                // Act: a Caption of a demonstration
+                Session.busy(true, turnId: "term-caption")
+                Session.act(turnId: "term-caption")
+                self.hud.refresh()
+                self.finishFade()
+                self.hud.refresh()
+                let near = NSRect(x: area.minX + 40, y: area.midY, width: 80, height: 28)
+                let request: [String: Any] = ["id": "term-caption", "text": "金額の小さい順に並べ替えます",
+                                              "anchor": [near.minX, screen.frame.height - near.maxY, near.width, near.height].map(Double.init),
+                                              "demonstration": self.hud.demonstration?.trimmingCharacters(in: .newlines) ?? ""]
+                try? JSONSerialization.data(withJSONObject: request).write(to: URL(fileURLWithPath: captionPath), options: .atomic)
+                self.hud.refresh()
+                if self.hud.caption.panel.isVisible { caption = self.rest(at: middle(self.hud.caption.panel.frame))?.words }
+                Session.endAct()
+                Session.busy(false)
+                self.hud.refresh()
+                self.finishFade()
+                // Act: the Question field
+                self.hud.toggleQuestionField()
+                reach { self.hud.side.field.panel.isVisible }
+                field = self.rest(at: middle(self.hud.side.field.panel.frame))?.words
+                self.hud.side.field.close(keepsText: false)
+                // Act: what celebrates, for the second or two it is there; the pointer waits at its place
+                let page = NSRect(x: area.midX - 300, y: area.midY - 150, width: 600, height: 300)
+                func play(_ name: String, _ payload: [String: Any], at place: NSPoint) -> String? {
+                    self.label.pointer = { place }
+                    reach { self.label.shown == nil }
+                    self.hud.effects.play(name, payload, on: screen)
+                    reach(within: 6) { self.label.shown != nil }
+                    let said = self.label.shown?.words
+                    // It leaves by itself, and the label with it
+                    reach(within: 6) { self.label.shown == nil }
+                    return said
+                }
+                var strip = self.hud.effects.rect(page, on: screen)
+                strip["title"] = "解説 1"
+                strip["stats"] = ["✓ 読んだまとまり 3/3"]
+                banner = play("banner", strip, at: middle(page))
+                let top = self.hud.effects.point(NSPoint(x: page.midX, y: page.maxY), on: screen)
+                achievement = play("toast", ["cx": top.x, "top": top.y, "title": "はじめの一歩", "desc": "最初のまとまりを読んだ", "points": 5],
+                                   at: NSPoint(x: page.midX, y: page.maxY - 26))
+            }
+            hud.refresh()
+            // Assert
+            expect.equal(icon?.words, "Menu bar item", "on the icon")
+            expect.equal(icon?.help?.hasPrefix("状態：") ?? false, true, "the state under it")
+            expect.equal(caption, "Caption", "on a Caption")
+            expect.equal(field, "Question field", "on the Question field")
+            expect.equal(banner, "Clear banner", "on the banner across a cleared page")
+            expect.equal(achievement, "Achievement", "on an Achievement")
         }
     }
 }

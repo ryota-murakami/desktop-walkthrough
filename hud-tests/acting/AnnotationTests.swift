@@ -116,6 +116,27 @@ extension ActingCheck {
         }
         let button = CGRect(x: 300, y: 400, width: 84, height: 26)
 
+        // Value: protects=issue 356: an Annotation and the Guide pointer have their names, though their window lies over the whole
+        //   display and hears no pointer; fails_when=the window is asked for as one, or the room around the arrow counts;
+        //   seam=the request file as dw writes it, the check's clock and the label's pointer; no_claim=a real pointer (P29)
+        report.test("W506", "the UI term label names an Annotation and the Guide pointer") { expect in
+            guard let screen = NSScreen.main else { return expect.isTrue(false, found: "no display", expected: "one") }
+            var words: String?, arrow: String?, beside: String?
+            self.withUITerms {
+                self.annotate("term", "@300,400,84,26\nこの列で並べ替えます")
+                pass(1)
+                let block = self.blocks.first?.block ?? .zero, tip = self.arrow?.point ?? .zero
+                func seen(_ x: CGFloat, _ y: CGFloat) -> String? { self.rest(at: NSPoint(x: x, y: screen.frame.maxY - y))?.words }
+                words = seen(block.midX, block.midY)
+                arrow = seen(tip.x + 5, tip.y + 6)
+                beside = seen(tip.x - 12, tip.y - 12)
+            }
+            empty()
+            expect.equal(words, "Annotation", "on the words")
+            expect.equal(arrow, "Guide pointer", "on the arrow")
+            expect.isTrue(beside != "Guide pointer" && beside != "Annotation", found: beside ?? "nothing", expected: "no name of the two in the room around the arrow")
+        }
+
         // Value: protects=issue 319: a few words stand beside a rectangle with the pointer on it, outside a Demonstration, and
         //   dw hears of it; fails_when=nothing is drawn, the target is covered, the app in front loses the keyboard, or
         //   dw annotate waits for ever; seam=the request file as dw writes it, the check's clock;
