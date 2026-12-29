@@ -923,6 +923,31 @@ func actingFollowupTests(_ report: TestReport) {
                      "compact slot clears icon buttons from the notch with no extra offsets")
     }
 
+    // Value: protects=issue 353: the buttons about the user's questions stay out from under the notch of this Mac's Default
+    //   Layout: 準備中 and 回答 take the place of the long words where those would reach under it;
+    //   fails_when=the hand on the bar pushes 質問の回答を準備中 under the camera housing, the margin beside the notch is left
+    //   out, the short words show where the long ones have room, or a bar of 980 pt gets the long ones;
+    //   seam=the numbers of the bar and the notch by hand; no_claim=the width of the real words (W499)
+    report.test("U693", "the long words of the Answer buttons show on a wide bar unless they would reach under the notch") { expect in
+        // Arrange: the notch [771.5, 956.5], widened [761.5, 966.5]; buttons of 320 pt with the long words
+        let bar = CGRect(x: 0, y: 1085, width: 1728, height: 32)
+        let notches = [CGRect(x: 771.5, y: 1085, width: 185, height: 32)]
+        func long(_ bar: CGRect, to trailing: Double, notches: [CGRect]) -> Bool {
+            AnswerWordsRule.areLong(bar: bar, trailing: trailing, width: 320, notches: notches)
+        }
+        // Act: they end beside the Explainer's button, beside the hand, and where they touch the margin
+        let besideExplainer = long(bar, to: 1312, notches: notches)
+        let besideHand = long(bar, to: 1268, notches: notches)
+        let touching = long(bar, to: 1286.5, notches: notches), inMargin = long(bar, to: 1286, notches: notches)
+        let below = long(bar.offsetBy(dx: 0, dy: -200), to: 1268, notches: notches), noNotch = long(bar, to: 1268, notches: [])
+        let narrow = long(CGRect(x: 0, y: 500, width: 980, height: 32), to: 600, notches: [])
+        // Assert
+        expect.equal([besideExplainer, besideHand], [true, false], "from 992, clear of the notch, and from 948, under it")
+        expect.equal([touching, inMargin], [true, false], "from 966.5 and from 966")
+        expect.equal([below, noNotch], [true, true], "a bar below the notch, and a display without one")
+        expect.equal(narrow, false, "a bar of 980 pt")
+    }
+
     // Value: protects=when the stop button or compact icon buttons still intersect the notch, TrailingSlot.plan
     //   shifts them left of the notch with exact slotTrailingInset or controlsExtraGap;
     //   fails_when=stop or icon buttons remain behind the camera housing;

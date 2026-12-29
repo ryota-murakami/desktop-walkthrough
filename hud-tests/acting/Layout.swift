@@ -143,7 +143,7 @@ extension ActingCheck {
         spin(0.05)
     }
 
-    /// The `Layout` menu and Default Layout: W45, W44, W34 to W37, W40, W38, W55, W39, W50, W54, W53, W85, W119, W121, W80, W81, turning it off
+    /// The `Layout` menu and Default Layout: W45, W44, W34 to W37, W40, W38, W55, W39, W50, W54, W53, W85, W119, W121, W495, W496, W80, W81, turning it off
     /// (W72 to W79), then the first launches (W41 to W43, W51, W52, W46 to W49, W56, W82 to W84).
     func phaseLayout() {
         symbolsExist()
@@ -159,6 +159,7 @@ extension ActingCheck {
         placedCardStaysUnderTheBarAcrossDismissal()
         draggedCardStays()
         settingsCardOnTheScreen()
+        settingsCardRows()
         clearSurfacesMirrorAndPromptCard()
         surfacesAndDragsUnderTheBar()
         turningTheLayoutOff()
@@ -876,6 +877,101 @@ extension ActingCheck {
             expect.isTrue(twoLines > 0, found: "no title of two lines", expected: "the longest ones on two")
             hud.settingsCard.toggle()
             reach(within: 2) { !self.hud.settingsCard.isOpen }
+        }
+    }
+
+    /// W495 and W496: the settings card's scroll bar and the distances of its rows (issue 353).
+    private func settingsCardRows() {
+        /// The card open with one kind of scroll bar, its list laid out for it.
+        func opened(_ style: NSScroller.Style) -> (list: SettingsList, scroll: NSScrollView, root: NSView)? {
+            if !hud.settingsCard.isOpen { hud.settingsCard.toggle() }
+            guard reach(within: 2, { self.hud.settingsCard.isOpen }), let list = hud.settingsCard.list, let scroll = list.enclosingScrollView,
+                  let root = list.window?.contentView else { return nil }
+            scroll.scrollerStyle = style
+            spin(0.3)
+            return (list, scroll, root)
+        }
+        /// Close the card, with the kind of scroll bar this Mac shows.
+        func close() {
+            hud.settingsCard.list?.enclosingScrollView?.scrollerStyle = NSScroller.preferredScrollerStyle
+            hud.settingsCard.dismiss()
+        }
+        /// The title, the value and the control of a row.
+        func parts(_ row: SettingRow) -> [NSView] {
+            let found: [[NSView]] = [views(NSTextField.self, in: row), views(HUDSwitch.self, in: row), views(NSSlider.self, in: row),
+                                     views(NSButton.self, in: row), views(ShortcutRecorder.self, in: row)]
+            return found.flatMap { $0 }
+        }
+        /// True for a row whose title takes a second line.
+        func isTwoLines(_ row: SettingRow) -> Bool { views(NSTextField.self, in: row).contains { $0.bounds.height > 24 } }
+
+        // Value: protects=issue 353: every switch, slider, button, value and title of the settings card can be seen and pressed
+        //   while the scroll bar shows, the one that floats over the list and the one that has a place of its own;
+        //   fails_when=the rows reach under the scroll bar (47 of 101 parts lay under it);
+        //   seam=the scroll view's own scrollerStyle, which System Settings → Appearance → Show scroll bars sets for a user;
+        //   no_claim=the scroll bar as drawn, and a press on it
+        report.test("W495", "no title, value or control of the settings card lies under its scroll bar, whichever kind of scroll bar shows") { expect in
+            var widths: [CGFloat] = []
+            for (name, style) in [("over the list", NSScroller.Style.overlay), ("beside the list", .legacy)] {
+                // Arrange & Act
+                guard let card = opened(style), let scroller = card.scroll.verticalScroller else {
+                    expect.isTrue(false, found: "no scroll bar in the card", expected: "one \(name)")
+                    continue
+                }
+                let strip = scroller.convert(scroller.bounds, to: card.root)
+                let rows = SettingsStore.registry.compactMap { card.list.row($0.id) }
+                let under = rows.filter { row in
+                    parts(row).contains { part in
+                        let frame = part.convert(part.bounds, to: card.root)
+                        return frame.maxX > strip.minX && frame.minX < strip.maxX
+                    }
+                }
+                widths.append(card.list.frame.width)
+                // Assert
+                expect.equal(card.scroll.scrollerStyle, style, "the kind of scroll bar")
+                expect.isTrue(strip.width >= 10, found: "a scroll bar of \(strip.width) pt", expected: "one with a place, \(name)")
+                expect.equal(rows.count, SettingsStore.registry.count, "rows read")
+                expect.equal(under.map(\.setting.title), [], "rows with a part under the scroll bar \(name)")
+            }
+            expect.equal(Set(widths).count, 1, "widths of the list with the two kinds, \(widths)")
+            close()
+        }
+
+        // Value: protects=issue 353: the eye runs down the settings card at one pace and sees where a group begins, on a card
+        //   that stays small;
+        //   fails_when=a slider's row is thinner than a switch's, a heading stands as near to the group above as to its own,
+        //   the card or its list grows past its limit, or more than one title takes a second line;
+        //   seam=the frames of the real card; no_claim=how it looks (the pictures of the pull request)
+        report.test("W496", "the rows of the settings card keep one distance whatever they hold, and a heading stands nearer to its own group") { expect in
+            // Arrange & Act
+            guard let card = opened(.overlay) else { return expect.isTrue(false, found: "no settings card", expected: "the card open") }
+            let shown = card.list.arrangedSubviews
+            var pitches: Set<Double> = [], above: [Double] = [], below: [Double] = []
+            for (upper, lower) in zip(shown, shown.dropFirst()) {
+                let one = upper.convert(upper.bounds, to: card.root), next = lower.convert(lower.bounds, to: card.root)
+                let gap = Double(one.minY - next.maxY)
+                if upper is NSTextField { below.append(gap) }
+                if lower is NSTextField { above.append(gap) }
+                if let first = upper as? SettingRow, let second = lower as? SettingRow, !isTwoLines(first), !isTwoLines(second) {
+                    pitches.insert((Double(one.midY - next.midY) * 2).rounded() / 2)
+                }
+            }
+            let cardTitle = views(NSTextField.self, in: card.root).first { $0.stringValue == "設定" }
+            let underTitle = cardTitle.flatMap { title in
+                shown.first.map { Double(title.convert(title.bounds, to: card.root).minY - $0.convert($0.bounds, to: card.root).maxY) }
+            }
+            let folded = shown.compactMap { $0 as? SettingRow }.filter(isTwoLines).map(\.setting.title)
+            // Assert
+            expect.equal(pitches.count, 1, "distances from one row's middle to the next \(pitches.sorted())")
+            expect.isTrue(pitches.allSatisfy { (30...34).contains($0) }, found: "rows \(pitches.sorted()) pt apart", expected: "30 to 34")
+            expect.equal([above.count, below.count], [SettingsStore.sections.count - 1, SettingsStore.sections.count], "headings with a group above and below")
+            expect.isTrue(above.allSatisfy { $0 >= 20 }, found: "\(above) pt over the headings", expected: "20 or more")
+            expect.isTrue((underTitle ?? 0) >= 20, found: "the first heading \(underTitle ?? 0) pt under 設定", expected: "20 or more")
+            expect.isTrue(below.allSatisfy { $0 <= 8 }, found: "\(below) pt under the headings", expected: "8 or less")
+            expect.isTrue(card.root.bounds.width <= 400, found: "a card of \(card.root.bounds.width) pt", expected: "400 or less")
+            expect.isTrue(card.list.frame.height <= 1700, found: "a list of \(card.list.frame.height) pt", expected: "1,700 or less")
+            expect.isTrue(folded.count <= 1, found: "\(folded) on two lines", expected: "one title at most")
+            close()
         }
     }
 

@@ -743,6 +743,26 @@ extension ActingRule {
     }
 }
 
+/// Which words the Status bar's Answer buttons carry: 質問の回答を準備中 and 回答が届きました, or 準備中 and 回答.
+///
+/// Why it exists: the buttons grow to the left from the hand or the Explainer's button, and on a bar beside the display
+/// notch the long words of both reached under it (issue 353). Asked by {@link HUD.updateAnswerButtons} at every refresh.
+enum AnswerWordsRule {
+    /// True when the long words have room.
+    ///
+    /// @param bar - The bar's frame, in screen points.
+    /// @param trailing - Where the buttons end, in screen points.
+    /// @param width - Width of the buttons that show with the long words, and of ⌄ with its gap also while ⌄ is hidden:
+    ///   the words then stay the same when it comes and goes, and it cannot come and go because of them.
+    /// @param notches - The display notches, as {@link HUD.notchRects} returns them.
+    /// @returns False on a bar of 980 pt or less, and where the buttons would reach under a notch or its margin.
+    static func areLong(bar: CGRect, trailing: Double, width: Double, notches: [CGRect]) -> Bool {
+        guard bar.width > 980 else { return false }
+        let place = CGRect(x: trailing - width, y: Double(bar.minY), width: width, height: Double(bar.height))
+        return !ActingRule.underAnyNotch(rect: place, notches: notches)
+    }
+}
+
 /// Widths at the trailing end of the bar: the slot that holds the acting label with the stop
 /// button, or the state badge.
 ///

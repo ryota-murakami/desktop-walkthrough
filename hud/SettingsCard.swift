@@ -7,7 +7,13 @@ import AppKit
 /// anything, which a menu cannot do. It scrolls when the list outgrows the screen.
 /// Created and owned by {@link HUD}; opened by the bar's settings button.
 final class SettingsCard: NSObject {
-    static let width: CGFloat = 348
+    /// Every title but the longest fits on one line.
+    static let width: CGFloat = 392
+    /// From the card's edges to its rows. The scroll bar (17 pt) lies in the right one, clear of every control.
+    private static let sideMargin: CGFloat = 20
+    /// Over the first heading and under the last row, scrolled with them: the first heading stands as far from 設定 as the
+    /// others from the group above.
+    private static let listInset: CGFloat = 14
     private weak var hud: HUD?
     /// Keyable for the shortcut recorder alone: with `becomesKeyOnlyIfNeeded` no other control takes the keyboard
     private let panel = KeyablePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -37,22 +43,23 @@ final class SettingsCard: NSObject {
         title.textColor = .labelColor
         let close = IconButton(symbol: "xmark", label: "設定を閉じる", pointSize: 12, target: self, action: #selector(closePressed))
         list = SettingsList(store: settings)
-        let scroll = makeScrollable(list, inset: 0)
+        let scroll = makeScrollable(list, inset: Self.listInset, sideMargin: Self.sideMargin)
         for v in [title, close, scroll] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
         NSLayoutConstraint.activate([
             title.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
-            title.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            title.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: Self.sideMargin),
             close.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            close.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+            // The cross itself, not its button, ends where the controls of the rows end
+            close.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: 8 - Self.sideMargin),
             close.widthAnchor.constraint(equalToConstant: 28),
             close.heightAnchor.constraint(equalToConstant: 28),
             scroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
-            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
         ])
         panel.contentView = root
         recordingObserver = NotificationCenter.default.addObserver(forName: ShortcutRecorder.recordingChanged, object: nil, queue: .main) { [weak self] note in
@@ -123,7 +130,7 @@ final class SettingsCard: NSObject {
         guard let hud, let screen = hud.panel.screen ?? NSScreen.main else { return }
         let button = hud.screenRect(of: hud.settingsButton)
         let bar = hud.panel.frame
-        let wanted = list.fittingSize.height + 12 + 22 + 6 + 14
+        let wanted = list.fittingSize.height + 2 * Self.listInset + 12 + 22 + 6 + 8
         // The bar's height over the button's span: the card clears the whole bar and lines up with the button
         let anchor = NSRect(x: button.minX, y: bar.minY, width: button.width, height: bar.height)
         let frame = popupFrame(size: NSSize(width: Self.width, height: wanted), anchor: anchor, visible: hud.usableFrame(of: screen),

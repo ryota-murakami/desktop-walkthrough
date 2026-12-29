@@ -101,7 +101,7 @@ extension ActingCheck {
             hud.wholeLineButton.performClick(nil)
             expect.equal(hud.wholeLine.isVisible, false, "the second press closes it")
 
-            // A sentence about 13 points too wide beside the button fits when its 26 points return.
+            // A sentence about 13 points too wide beside the button fits when its 26 points and the gap of 6 return.
             hud.sentenceLabel.mark = ""
             hud.sentenceLabel.hole = nil
             let sample = String(repeating: "文", count: 100) as NSString
@@ -657,6 +657,8 @@ extension ActingCheck {
             hud.askNotifier.onReveal?("answer:\(line.utf8.count)")
             expect.equal(hud.answers.unread, [0], "reopening the read Answer leaves the other unread")
         }
+
+        answerButtonsOnTheBar()
 
         // Value: protects=an Answer with more Prompts than the Transcript retains
         //   fails_when=the first local Prompt ages out and the reply or its actions disappear
