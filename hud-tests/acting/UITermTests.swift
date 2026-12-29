@@ -103,7 +103,8 @@ extension ActingCheck {
             let preview = CodePreviewPanel()
             let roots: [(String, NSView?)] = [
                 ("Status bar", hud.panel.contentView), ("Mirror", hud.mirror.contentView), ("Explainer", hud.explainer.panel.contentView),
-                ("Note", hud.notePanel.panel.contentView), ("Note header", header), ("Code preview", preview.panel.contentView),
+                // The controls of a Note are those of its rows' headers
+                ("Note", header), ("Code preview", preview.panel.contentView),
                 ("Prompt card", hud.askPanel.contentView), ("Settings card", hud.settingsCard.list.window?.contentView),
             ]
             // Act
@@ -116,14 +117,14 @@ extension ActingCheck {
                 for control in controls {
                     // Its own name, or that of a part around it: not the surface's
                     let terms = sequence(first: control, next: \.superview).compactMap(\.uiTerm)
-                    if terms.isEmpty || (terms.count == 1 && name != "Note header") { without.append("\(name): \(type(of: control)) \(control.accessibilityLabel() ?? "")") }
+                    if terms.isEmpty || (terms.count == 1 && name != "Note") { without.append("\(name): \(type(of: control)) \(control.accessibilityLabel() ?? "")") }
                 }
             }
             try? FileManager.default.removeItem(atPath: askPath)
             hud.refresh()
             // Assert
             expect.equal(without, [], "controls without a name of their own")
-            expect.isTrue(counts.allSatisfy { $0 > 0 } && counts[0] >= 10 && counts[7] >= 40, found: "\(counts) controls", expected: "some on every surface, 10 on the Status bar, 40 on the Settings card")
+            expect.isTrue(counts.allSatisfy { $0 > 0 } && counts[0] >= 10 && counts[6] >= 40, found: "\(counts) controls", expected: "some on every surface, 10 on the Status bar, 40 on the Settings card")
         }
 
         // Value: protects=issue 356: the surfaces that let every click through have a name too, each only where it draws;
@@ -155,6 +156,7 @@ extension ActingCheck {
                 try? "\(Date().timeIntervalSince1970)\tcmd+v\n".write(toFile: keyCastPath, atomically: true, encoding: .utf8)
                 reach { self.hud.keyDisplay.panel.isVisible }
                 keys = self.rest(at: NSPoint(x: self.hud.keyDisplay.panel.frame.minX + 30, y: self.hud.keyDisplay.panel.frame.midY))?.words
+                self.hud.keyDisplay.hide()
                 // Act: a card about a place in an app
                 let editor = NSRect(x: screen.frame.minX + 40, y: screen.frame.minY + 120, width: 600, height: 300)
                 self.hud.dimming.windows = { [DimmingWindow(number: 700_002, frame: editor)] }
@@ -187,8 +189,13 @@ extension ActingCheck {
         //   drawing that lets the pointer through is not found, or the label keeps the name of a page that is gone;
         //   seam=explainer/page.html and note.html as dw fills them; no_claim=every kind of Row (rows.spec.tsx)
         report.test("W498", "parts of the Explainer's page and of a Note are named, at a larger text size too") { expect in
-            let zoom = settings.value("explain.zoom")
-            defer { settings.set("explain.zoom", zoom) }
+            let zoom = settings.value("explain.zoom"), floats = settings.value("explain.floating")
+            defer {
+                settings.set("explain.zoom", zoom)
+                settings.set("explain.floating", floats)
+            }
+            // Over the windows of the desktop this runs on: one that covers the page would keep its names back
+            settings.set("explain.floating", 1)
             settings.set("explain.zoom", 1.3)
             try? FileManager.default.removeItem(atPath: "\(explainDir)/pages")
             publish([1], writing: "割引を適用した関数。\n\n[Cart](https://github.com/acme/shop/blob/main/src/cart.ts#L3)")
