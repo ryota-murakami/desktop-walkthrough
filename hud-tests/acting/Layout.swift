@@ -1,8 +1,8 @@
 // The `Layout` menu and Default Layout in the acting check (issue 14), W34 to W40, W44, W45, W50, W53 to W55, W80, W81 and
-// W85, and turning it off (issue 75), W72 to W79, read from the HUD's own objects and files. W76, W77 and the second half
-// of W39 start this program once more as a first launch of the HUD on scratch folders of their own; the other first
-// launches are a phase of their own (FirstLaunch.swift). This phase moves the bar to the top of the screen, so it begins
-// the second part.
+// W85, and turning it off (issue 75), W72 to W79, read from the HUD's own objects and files. W76, W77, W287 and the second
+// half of W39 start this program once more as a first launch of the HUD on scratch folders of their own; the cases about
+// the first launch itself are a phase of their own (FirstLaunch.swift). This phase moves the bar to the top of the screen,
+// so it begins the second part.
 import AppKit
 import QuartzCore
 @testable import StatusHUD

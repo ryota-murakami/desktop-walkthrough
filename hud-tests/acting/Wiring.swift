@@ -59,7 +59,7 @@ final class ActingCheck {
              // Before the layouts: they move the bar, and these cases read it where the fixture put it
              phaseStatusLine,
              // Here for the time alone: on GitHub's runners the second part came to 270 s, the limit of a run (#362, #364).
-             // The first launches come last: they read nothing of this HUD
+             // The first launches come last: they need nothing that another phase leaves
              phaseUITerm, phaseFirstLaunches],
             [// It moves the bar to the top of the screen
              phaseLayout,

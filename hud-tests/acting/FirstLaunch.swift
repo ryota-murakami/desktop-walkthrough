@@ -277,8 +277,8 @@ extension ActingCheck {
     /// or by 位置と幅 → リセット, is in Default Layout at the next launch too; a bar saved off every connected
     /// screen is shown in Default Layout and its files are left as they are.
     ///
-    /// A phase of its own (issue 364): each case starts a HUD in a process and a folder of its own and reads nothing of the
-    /// check's HUD, so it may stand in either part.
+    /// A phase of its own (issue 364), which may stand in either part: its cases start HUDs in processes and folders of their
+    /// own (W359 and W42 go on with W41's folder). Of the check's HUD they ask only where Default Layout is on its screen.
     func phaseFirstLaunches() {
         let earlier = earlierFrames()
         let folder = firstLaunchFolder("first-launch", appliedBefore: false, frames: earlier)
