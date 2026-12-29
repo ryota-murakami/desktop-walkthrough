@@ -276,7 +276,10 @@ extension ActingCheck {
     /// gives the next launch the bar from before the layout; a bar the HUD placed by itself, at a launch
     /// or by 位置と幅 → リセット, is in Default Layout at the next launch too; a bar saved off every connected
     /// screen is shown in Default Layout and its files are left as they are.
-    func firstLaunches() {
+    ///
+    /// A phase of its own (issue 364): each case starts a HUD in a process and a folder of its own and reads nothing of the
+    /// check's HUD, so it may stand in either part.
+    func phaseFirstLaunches() {
         let earlier = earlierFrames()
         let folder = firstLaunchFolder("first-launch", appliedBefore: false, frames: earlier)
         let names = earlier.keys.sorted()
