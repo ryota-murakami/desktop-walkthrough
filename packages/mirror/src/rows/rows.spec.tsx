@@ -173,7 +173,7 @@ test("shows a line a plugin logged under the plugin's name", () => {
 })
 
 // Value: protects=issue 356: the HUD's UI term label reads each kind of Row by its name in GLOSSARY.md;
-//   fails_when=a kind has no name, or the name of another; seam=none; no_claim=what the HUD asks the page (W498)
+//   fails_when=a kind has no name, or the name of another; seam=none; no_claim=what the HUD asks the page (W503)
 test('each kind of Row carries its name for the UI term label', () => {
   // Arrange
   const rows: Row[] = [

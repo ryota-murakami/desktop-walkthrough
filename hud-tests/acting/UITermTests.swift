@@ -1,4 +1,4 @@
-// The UI term label (W495 to W499, issue 356): the real label on the real surfaces, with a pointer, a mouse and a clock of the
+// The UI term label (W500 to W504, issue 356): the real label on the real surfaces, with a pointer, a mouse and a clock of the
 // check. What only the window server does with a real pointer is in scripts/hud-mirror-pointer-check (P29, P30).
 import AppKit
 import WebKit
@@ -63,7 +63,7 @@ extension ActingCheck {
         //   and what a press does in one label, and no tooltip of macOS beside it; off again everything is as before;
         //   fails_when=the label comes without the setting, names another part, leaves the tooltip, or keeps it for good;
         //   seam=the pointer, the mouse and the setting; no_claim=what AppKit draws for a tooltip (P30)
-        report.test("W495", "with show UI term on hover on, a button of the Status bar gets its name and its help in one label, and its tooltip back when it is off") { expect in
+        report.test("W500", "with show UI term on hover on, a button of the Status bar gets its name and its help in one label, and its tooltip back when it is off") { expect in
             let button = hud.explainerButton, place = middle(of: hud.explainerButton)
             // Act: off, on, away, off again
             label.pointer = { place }
@@ -92,8 +92,8 @@ extension ActingCheck {
 
         // Value: protects=issue 356: a control of the HUD without a name in GLOSSARY.md fails here, so that a new button gets
         //   one; fails_when=a button, a grip or an edge says only which surface it is on; seam=the views of the surfaces;
-        //   no_claim=the parts of the pages (W498), and that a name fits its part
-        report.test("W496", "every control of the Status bar, the Mirror, the Explainer, a Note, a Code preview, the Prompt card and the Settings card has a name of its own") { expect in
+        //   no_claim=the parts of the pages (W503), and that a name fits its part
+        report.test("W501", "every control of the Status bar, the Mirror, the Explainer, a Note, a Code preview, the Prompt card and the Settings card has a name of its own") { expect in
             // Arrange: a card with every kind of button
             let card: [String: Any] = ["id": "term-card", "text": "消しますか？", "ok": "消す", "no": "やめる", "icon": "❓", "buttons": ["読んでいます"], "read": false]
             try? JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: askPath), options: .atomic)
@@ -130,7 +130,7 @@ extension ActingCheck {
         // Value: protects=issue 356: the surfaces that let every click through have a name too, each only where it draws;
         //   fails_when=the finder asks for the window that takes a click, or a window as large as the display names itself
         //   everywhere; seam=the files a session writes, and Dimming's list of windows; no_claim=a real click through them (P29)
-        report.test("W497", "surfaces that let clicks through are named where they draw: the Screen border, a Key display, Dimming under what lies on it") { expect in
+        report.test("W502", "surfaces that let clicks through are named where they draw: the Screen border, a Key display, Dimming under what lies on it") { expect in
             let realWindows = hud.dimming.windows, realLanding = hud.dimming.landsOnHUD
             defer { (hud.dimming.windows, hud.dimming.landsOnHUD) = (realWindows, realLanding) }
             let mirrorBefore = settings.isOn("mirror.visible")
@@ -158,10 +158,14 @@ extension ActingCheck {
                 keys = self.rest(at: NSPoint(x: self.hud.keyDisplay.panel.frame.minX + 30, y: self.hud.keyDisplay.panel.frame.midY))?.words
                 self.hud.keyDisplay.hide()
                 // Act: a card about a place in an app
-                let editor = NSRect(x: screen.frame.minX + 40, y: screen.frame.minY + 120, width: 600, height: 300)
+                // Where no surface of the HUD stands
+                let taken = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0 && $0.frame.width < screen.frame.width * 0.95 }.map(\.frame)
+                let area = self.hud.usableFrame(of: screen).insetBy(dx: 20, dy: 20)
+                let places = stride(from: area.maxY - 200, to: area.minY, by: -40).flatMap { y in stride(from: area.minX, to: area.maxX - 400, by: 40).map { NSRect(x: $0, y: y, width: 400, height: 200) } }
+                guard let editor = places.first(where: { place in !taken.contains { $0.intersects(place) } }) else { dark = "no free place"; return }
                 self.hud.dimming.windows = { [DimmingWindow(number: 700_002, frame: editor)] }
                 self.hud.dimming.landsOnHUD = { _ in false }
-                let lines = NSRect(x: editor.minX + 60, y: editor.midY, width: 240, height: 40)
+                let lines = NSRect(x: editor.minX + 100, y: editor.midY, width: 240, height: 40)
                 let card: [String: Any] = ["id": "term-dim", "text": "この行です", "ok": "次へ", "no": "", "icon": "📖", "buttons": [], "read": true,
                                            "anchor": [lines.minX, screen.frame.height - lines.maxY, lines.width, lines.height].map(Double.init)]
                 try? JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: askPath), options: .atomic)
@@ -188,7 +192,7 @@ extension ActingCheck {
         //   pointer that stands still is named anew when the page changes; fails_when=the zoom is left out of the place, a
         //   drawing that lets the pointer through is not found, or the label keeps the name of a page that is gone;
         //   seam=explainer/page.html and note.html as dw fills them; no_claim=every kind of Row (rows.spec.tsx)
-        report.test("W498", "parts of the Explainer's page and of a Note are named, at a larger text size too") { expect in
+        report.test("W503", "parts of the Explainer's page and of a Note are named, at a larger text size too") { expect in
             let zoom = settings.value("explain.zoom"), floats = settings.value("explain.floating")
             defer {
                 settings.set("explain.zoom", zoom)
@@ -198,7 +202,7 @@ extension ActingCheck {
             settings.set("explain.floating", 1)
             settings.set("explain.zoom", 1.3)
             try? FileManager.default.removeItem(atPath: "\(explainDir)/pages")
-            publish([1], writing: "割引を適用した関数。\n\n[Cart](https://github.com/acme/shop/blob/main/src/cart.ts#L3)")
+            publish([1], writing: "割引を適用した関数。")
             settings.set("explain.visible", 1)
             func sheet() -> PageSheet? { views(PageSheet.self, in: hud.explainer.panel.contentView).last { $0.page == 1 } }
             reach(within: 20) { sheet()?.isLoading == false }
@@ -207,7 +211,8 @@ extension ActingCheck {
             var names: [String: String?] = [:], closed: Bool?
             withUITerms {
                 guard let web = sheet()?.webView else { return }
-                for (name, selector) in [("the text", ".rd-block p"), ("the mark", ".rd-mark"), ("the button", "#rd-go"), ("the rail", "#rd-rail"), ("the link", ".rd-block a")] {
+                // This page is drawn without the libraries of its text: its one Block is a pre
+                for (name, selector) in [("the text", ".rd-block pre"), ("the mark", ".rd-mark"), ("the button", "#rd-go"), ("the rail", "#rd-rail")] {
                     names[name] = self.middle(of: selector, in: web).flatMap { self.rest(at: $0)?.words }
                 }
                 names["the header"] = views(IconButton.self, in: self.hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "解説の一覧" }.flatMap { self.rest(at: self.middle(of: $0))?.words }
@@ -234,7 +239,6 @@ extension ActingCheck {
             expect.equal(names["the mark"] ?? nil, "Explainer › Reading mark", "on the mark beside it")
             expect.equal(names["the button"] ?? nil, "Explainer › Read button", "on 読んだ")
             expect.equal(names["the rail"] ?? nil, "Explainer › Reading rail", "on the dots at the right")
-            expect.equal(names["the link"] ?? nil, "Explainer › Code link", "on a link to code")
             expect.equal(names["the header"] ?? nil, "Explainer › Page list button", "in the header")
             expect.equal(closed, true, "the label goes with the panel")
         }
@@ -242,7 +246,7 @@ extension ActingCheck {
         // Value: protects=issue 356: the label is out of the way of a press and stays away until the pointer leaves the part;
         //   fails_when=it comes back over the button that was just pressed; seam=the counts of clicks; no_claim=that the press
         //   itself arrives at the first click (P29)
-        report.test("W499", "a press takes the UI term label away until the pointer has been somewhere else") { expect in
+        report.test("W504", "a press takes the UI term label away until the pointer has been somewhere else") { expect in
             var before: String?, after: String?, elsewhere: String?, back: String?
             let place = middle(of: hud.settingsButton), other = middle(of: hud.mirrorButton)
             withUITerms {

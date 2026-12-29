@@ -69,7 +69,7 @@ test('a name of a part that GLOSSARY.md does not have is named with its place, i
 
 // Value: protects=issue 356: every name of the list is on a view, and every name of a page can be read by the check;
 //   fails_when=a part is taken out and its name stays, or a name is put together at run time and nobody looks it up;
-//   seam=none; no_claim=that every part has a name (W496)
+//   seam=none; no_claim=that every part has a name (W501)
 test('a name that no view carries, and one that is not written out in a page, fail', () => {
   // Arrange
   const root = tree({
@@ -86,7 +86,7 @@ test('a name that no view carries, and one that is not written out in a page, fa
 })
 
 // Value: protects=issue 356: no tooltip of macOS lies over the label; fails_when=a view's toolTip is written outside
-//   hud/UITerm.swift, or a comment about it is taken for one; seam=none; no_claim=what AppKit shows (W497, P30)
+//   hud/UITerm.swift, or a comment about it is taken for one; seam=none; no_claim=what AppKit shows (W502, P30)
 test('a toolTip written past helpText fails, a comment that names it does not', () => {
   // Arrange
   const root = tree({

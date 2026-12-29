@@ -679,7 +679,7 @@ final class MirrorPointerCheck {
 
         // Value: protects=issue 356: one label for a button, not two: macOS's own comes only while the setting is off;
         //   fails_when=a tooltip lies over the label, or none comes back; seam=a real pointer that rests, AppKit's own window
-        //   for tooltips; no_claim=the tooltip's words (W495)
+        //   for tooltips; no_claim=the tooltip's words (W500)
         report.test("P30", "macOS shows its tooltip for a button of the bar while show UI term on hover is off, and none while it is on") { expect in
             settings.set(UITermRule.setting, 0)
             self.hands.move(to: away, rest: 0.5)
