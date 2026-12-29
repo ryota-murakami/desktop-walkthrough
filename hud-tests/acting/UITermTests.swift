@@ -165,6 +165,9 @@ extension ActingCheck {
                 self.finishFade()
                 // Act: a key the agent sends
                 settings.set("keycast.show", 1)
+                // The display goes on from the byte it stopped at: a file as long as the one before would hold no news
+                try? FileManager.default.removeItem(atPath: keyCastPath)
+                self.hud.keyDisplay.poll(avoiding: nil)
                 try? "\(Date().timeIntervalSince1970)\tcmd+v\n".write(toFile: keyCastPath, atomically: true, encoding: .utf8)
                 reach { self.hud.keyDisplay.panel.isVisible }
                 keys = self.rest(at: NSPoint(x: self.hud.keyDisplay.panel.frame.minX + 30, y: self.hud.keyDisplay.panel.frame.midY))?.words
