@@ -1016,7 +1016,7 @@ func allowCursorInBackground() {
 /// and the HUD's panels are never that, because they must not take focus from the app being
 /// demonstrated. So an edge could be dragged, but nothing showed it. A tracking area that is always
 /// active sets the cursor directly instead, which the window server accepts from the HUD after
-/// {@link allowCursorInBackground}. Subclassed by every resize handle and drag handle of the HUD.
+/// {@link allowCursorInBackground}. Subclassed by every resize handle and Grip of the HUD.
 class HoverCursorView: NSView {
     /// The shape to show over this view. Subclasses override it.
     var hoverCursor: NSCursor { .arrow }

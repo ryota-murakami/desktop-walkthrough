@@ -876,7 +876,7 @@ func actingFollowupTests(_ report: TestReport) {
 
     // Value: protects=the compact ownership mark shows beside the stop button iff the agent has the Mac,
     //   the full plate is hidden, the mark itself is clear of the notch, and the HUD is visible;
-    //   fails_when=the compact mark shows alongside the full plate, while typing, under the notch, or while hidden;
+    //   fails_when=the Compact acting mark shows alongside the full plate, while typing, under the notch, or while hidden;
     //   no_claim=actual pixel drawing (U240 checks that)
     report.test("U235", "the compact ownership mark shows only while acting when the full plate cannot show") { expect in
         // Arrange & Act
@@ -889,7 +889,7 @@ func actingFollowupTests(_ report: TestReport) {
         // Assert
         expect.equal([narrowActing, withFullPlate, whileTyping, underNotch, whileHidden, atRest],
                      [true, false, false, false, false, false],
-                     "compact mark: narrow acting, full plate shown, typing, under notch, hidden, at rest")
+                     "Compact acting mark: narrow acting, full plate shown, typing, under notch, hidden, at rest")
     }
 
     // Value: protects=a bar straddling two displays detects the notch on a secondary display too;

@@ -646,8 +646,14 @@ final class MirrorPointerCheck {
             let frame = hud.screenRect(of: view)
             return NSPoint(x: frame.midX, y: frame.midY)
         }
-        /// The tooltip AppKit shows now: its window is one of the app's own.
-        func tooltipShows() -> Bool { NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("ToolTip") } }
+        /// The tooltip AppKit shows now: a window of the app's own whose class comes from a framework, over all others.
+        func tooltipShows() -> Bool {
+            NSApp.windows.contains { window in
+                let name = String(describing: type(of: window))
+                return window.isVisible && window.alphaValue > 0 && window.level.rawValue > NSWindow.Level.statusBar.rawValue + 1
+                    && name != "NSPanel" && name != "NSWindow" && Bundle(for: type(of: window)) != Bundle.main
+            }
+        }
         let away = NSPoint(x: hud.panel.frame.midX, y: hud.panel.frame.minY - 260)
         defer {
             settings.set(UITermRule.setting, 0)
@@ -680,7 +686,9 @@ final class MirrorPointerCheck {
         // Value: protects=issue 356: one label for a button, not two: macOS's own comes only while the setting is off;
         //   fails_when=a tooltip lies over the label, or none comes back; seam=a real pointer that rests, AppKit's own window
         //   for tooltips; no_claim=the tooltip's words (W500)
-        report.test("P30", "macOS shows its tooltip for a button of the bar while show UI term on hover is off, and none while it is on") { expect in
+        report.test("P30", "while the user writes in the Mirror, macOS shows its tooltip for a button of the bar with show UI term on hover off, and none with it on") { expect in
+            // AppKit shows a tooltip in the active app alone: the HUD is active while the user writes in the Input box
+            self.hands.click(at: self.pointInBox())
             settings.set(UITermRule.setting, 0)
             self.hands.move(to: away, rest: 0.5)
             self.hands.move(to: middle(self.hud.explainerButton), rest: 0.2)

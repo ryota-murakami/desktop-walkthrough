@@ -734,9 +734,9 @@ extension ActingCheck {
 
     private func draggedCardStays() {
         // Value: protects=issue 84, the approval prompt covered the title of the page being read: it followed the bar and
-        //   could not be moved. Its left part is the card's drag handle; a card moved there is kept in ask-position at the
+        //   could not be moved. Its left part is the card's Grip; a card moved there is kept in ask-position at the
         //   HUD's next refresh, stays where it was put, and the next question opens there;
-        //   fails_when=the left part of the card is no drag handle (a label or a button takes the press), updateAsk takes
+        //   fails_when=the left part of the card is no Grip (a label or a button takes the press), updateAsk takes
         //   the moved card back to the bar, or writes no ask-position, or a new question opens by the bar again;
         //   why_new=W53 writes ask-position itself (its no_claim: the drag);
         //   seam=the card's own hitTest 10 pt from its left edge; the window's origin set as a drag of the window server
@@ -774,7 +774,7 @@ extension ActingCheck {
             // Assert
             expect.equal(opened, true, "the first question's card came up")
             expect.isTrue(pressed.map { $0 === hud.askGrip || $0.isDescendant(of: hud.askGrip) } ?? false,
-                          found: "\(String(describing: pressed.map { type(of: $0) })) 10 pt from the card's left edge", expected: "the card's drag handle (AskGrip)")
+                          found: "\(String(describing: pressed.map { type(of: $0) })) 10 pt from the card's left edge", expected: "the card's Grip (AskGrip)")
             expect.equal(kept, true, "ask-position holds the place the card was moved to")
             expect.isTrue(abs(stayed.x - target.x) <= 1 && abs(stayed.y - target.y) <= 1, found: "the card at \(stayed) after a refresh",
                           expected: "where it was put, \(target)")

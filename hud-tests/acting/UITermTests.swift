@@ -209,7 +209,7 @@ extension ActingCheck {
             reach(within: 20) { sheet()?.isLoading == false }
             // The page fills its space, and its marks come with the first report
             spin(0.5)
-            var names: [String: String?] = [:], closed: Bool?, afterPress: String?
+            var names: [String: String?] = [:], closed: String?, afterPress: String?
             withUITerms {
                 guard let web = sheet()?.webView else { return }
                 // This page is drawn without the libraries of its text: its one Block is a pre
@@ -217,10 +217,12 @@ extension ActingCheck {
                     names[name] = self.middle(of: selector, in: web).flatMap { self.rest(at: $0)?.words }
                 }
                 names["the header"] = views(IconButton.self, in: self.hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "解説の一覧" }.flatMap { self.rest(at: self.middle(of: $0))?.words }
-                // A press on a button of the page, as long as a hand's: the page answers while the button is still down
+                // A press on a button of the page, held: the HUD's next step comes before the page has answered
                 if let mark = self.middle(of: ".rd-mark", in: web), self.rest(at: mark) != nil {
                     self.label.isHeld = { true }
                     self.label.counts = { (1, 0) }
+                    self.label.step(isHidden: false)
+                    self.label.step(isHidden: false)
                     spin(0.2)
                     self.label.isHeld = { false }
                     spin(0.9)
@@ -229,7 +231,9 @@ extension ActingCheck {
                 _ = views(IconButton.self, in: self.hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "解説の一覧" }.map { self.rest(at: self.middle(of: $0), clicks: 1) }
                 // The panel goes under a pointer that stands still
                 settings.set("explain.visible", 0)
-                closed = reach(within: 2) { self.label.shown == nil }
+                reach(within: 2) { self.label.shown?.words.hasPrefix("Explainer") != true }
+                // What lay under the panel may be named now
+                closed = self.label.shown?.words ?? ""
             }
             publish([])
             // Act: a Note with its button
@@ -252,7 +256,7 @@ extension ActingCheck {
             expect.equal(names["the rail"] ?? nil, "Explainer › Reading rail", "on the dots at the right")
             expect.equal(names["the header"] ?? nil, "Explainer › Page list button", "in the header")
             expect.equal(afterPress, nil, "on the mark that was just pressed")
-            expect.equal(closed, true, "the label goes with the panel")
+            expect.isTrue(closed.map { !$0.hasPrefix("Explainer") } ?? false, found: "\(closed ?? "no page")", expected: "no name of the panel that is gone")
         }
 
         // Value: protects=issue 356: the label is out of the way of a press and stays away until the pointer leaves the part;

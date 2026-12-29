@@ -367,9 +367,9 @@ func appendedLineEnd(_ path: String, _ object: [String: Any]) -> Int? {
     return SharedFile.appendedThrough(line + "\n", to: path, create: true)
 }
 
-/// Drag handle: dragging it moves the window it sits in (the grip of the bar and of each panel),
+/// Grip: dragging it moves the window it sits in (the grip of the bar and of each panel),
 /// and the pointer shows an open hand over it.
-final class DragHandle: HoverCursorView {
+final class Grip: HoverCursorView {
     override var hoverCursor: NSCursor { .openHand }
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -640,7 +640,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var panelEdgeHovered = false
     /// Height constraints of the bar's controls (buttons, then the divider), adjusted to the bar's height.
     var barControlHeights: [NSLayoutConstraint] = []
-    let barGrip = DragHandle()
+    let barGrip = Grip()
     let barGripMark = NSTextField(labelWithString: "⠿")
     /// Container of the bar's backdrop (`barMaterial` or `barGlass`) and `box`.
     let barContent = NSView()
@@ -707,7 +707,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// Material under the conversation and the mirror's colour over it (see {@link HUD.applyMirrorOpacity}).
     let mirrorMaterial = makeHUDMaterial(cornerRadius: surfaceCornerRadius)
     let mirrorTint = NSView()
-    let mirrorGrip = DragHandle()
+    let mirrorGrip = Grip()
     lazy var mirrorCloseButton = IconButton(symbol: "xmark", label: "ミラーを閉じる", pointSize: 12, target: self, action: #selector(closeMirror))
     let mirrorResizeHandles: [EdgeResizeHandle] = [
         EdgeResizeHandle([.left]), EdgeResizeHandle([.right]), EdgeResizeHandle([.top]), EdgeResizeHandle([.bottom]),

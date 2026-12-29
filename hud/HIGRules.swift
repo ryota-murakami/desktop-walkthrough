@@ -1230,7 +1230,7 @@ enum AskStageRule {
         questionOpen && !hudHidden && cardVisible && cardOnActiveSpace && !tucked && shownInFull
     }
 
-    /// The hand button's look, like the book and chat buttons beside it: lit while its card is before the
+    /// The hand button's look, like the Explainer button and the Mirror button beside it: lit while its card is before the
     /// user, a dot on the unlit button while the question waits out of sight.
     ///
     /// @param inSight - {@link AskStageRule.inSight}.

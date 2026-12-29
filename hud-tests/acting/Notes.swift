@@ -145,7 +145,7 @@ extension ActingCheck {
         //   moves 3 pt drags the panel and opens nothing;
         //   fails_when=every press drags (the drag of the window server sends no release, so no row could open) or a
         //   drag of 3 pt opens the row;
-        //   why_new=the header was a drag handle only;
+        //   why_new=the header was a Grip only;
         //   seam=the header's own mouseDown, mouseDragged and mouseUp with the pointer held (NoteHeader.pointer);
         //   no_claim=a drag by the real pointer;
         //   detail=A trace in the VM showed the 3 pt move at release, then the unfinished fold moved the panel back

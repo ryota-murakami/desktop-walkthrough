@@ -57,8 +57,8 @@ struct CodePreviewContent {
 
 /// A text in a preview's header that acts when it is clicked and moves the window when it is dragged.
 ///
-/// Why it exists: the header is the preview's drag handle from edge to edge, and the path and the
-/// lines in it are controls too. A view takes a mouse-down either as a drag ({@link DragHandle}) or
+/// Why it exists: the header is the preview's Grip from edge to edge, and the path and the
+/// lines in it are controls too. A view takes a mouse-down either as a drag ({@link Grip}) or
 /// as a press, so this one waits: a pointer that moves 3 pt with the button down drags the window,
 /// one that is released in place presses. Used by {@link CodePreviewPanel} for the path (opens the
 /// link) and for the lines (returns to them).
@@ -68,7 +68,7 @@ final class CodeHeaderControl: HoverCursorView {
 
     /// Called for a press: a click, or VoiceOver's press.
     var onPress: (() -> Void)?
-    /// False when there is nothing to act on (e.g. header lines for a notice): acts as a plain label and drag handle.
+    /// False when there is nothing to act on (e.g. header lines for a notice): acts as a plain label and Grip.
     var isInteractive = true {
         didSet {
             if oldValue != isInteractive {
@@ -104,7 +104,7 @@ final class CodeHeaderControl: HoverCursorView {
         translatesAutoresizingMaskIntoConstraints = false
         label.translatesAutoresizingMaskIntoConstraints = false
         label.lineBreakMode = breakMode
-        // As wide as its text and no wider: the header beside it is the drag handle
+        // As wide as its text and no wider: the header beside it is the Grip
         label.setContentHuggingPriority(.required, for: .horizontal)
         label.setContentCompressionResistancePriority(yields ? .defaultLow : .required, for: .horizontal)
         addSubview(label)
@@ -239,9 +239,9 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     private let root = NSView()
     private let strip = NSView()
     private let rule = NSView()
-    /// The header is a drag handle wherever it is not a control: left of the path, and right of the lines.
-    private let leadGrip = DragHandle()
-    private let grip = DragHandle()
+    /// The header is a Grip wherever it is not a control: left of the path, and right of the lines.
+    private let leadGrip = Grip()
+    private let grip = Grip()
     /// Displays `owner/repo@ref` quietly inside `grip`, yielding gracefully on narrow headers.
     private let repoRefLabel = NSTextField(labelWithString: "")
     private let icon = NSImageView()

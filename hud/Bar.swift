@@ -1339,7 +1339,7 @@ extension HUD {
         for plate in [actingLabel, preparingLabel] { plate.animates = settings.isOn("bar.shimmer") }
     }
 
-    /// The chat button: bring the mirror here when it is open on another desktop, otherwise show or hide it.
+    /// The Mirror button: bring the mirror here when it is open on another desktop, otherwise show or hide it.
     @objc func toggleMirror() {
         if settings.isOn("mirror.visible"), mirror.isOnAnotherSpace {
             mirror.orderFrontOnActiveSpace()
@@ -1348,7 +1348,7 @@ extension HUD {
         }
     }
 
-    /// The book button: bring the explainer forward when it is open on another desktop or another
+    /// The Explainer button: bring the explainer forward when it is open on another desktop or another
     /// window covers it (the button is then not lit, see {@link Explainer.isInSight}), otherwise show or hide it.
     @objc func toggleExplainer() {
         if settings.isOn("explain.visible"), explainer.isOnAnotherSpace || explainer.isCovered {
