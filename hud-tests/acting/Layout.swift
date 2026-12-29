@@ -969,7 +969,9 @@ extension ActingCheck {
             expect.isTrue((underTitle ?? 0) >= 20, found: "the first heading \(underTitle ?? 0) pt under 設定", expected: "20 or more")
             expect.isTrue(below.allSatisfy { $0 <= 8 }, found: "\(below) pt under the headings", expected: "8 or less")
             expect.isTrue(card.root.bounds.width <= 400, found: "a card of \(card.root.bounds.width) pt", expected: "400 or less")
-            expect.isTrue(card.list.frame.height <= 1700, found: "a list of \(card.list.frame.height) pt", expected: "1,700 or less")
+            // 1,700 pt for the 44 settings of issue 353, and one row's distance for each setting that came after
+            let most = 1700 + 32 * CGFloat(SettingsStore.registry.count - 44)
+            expect.isTrue(card.list.frame.height <= most, found: "a list of \(card.list.frame.height) pt", expected: "\(most) or less")
             expect.isTrue(folded.count <= 1, found: "\(folded) on two lines", expected: "one title at most")
             close()
         }

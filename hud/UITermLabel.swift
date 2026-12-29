@@ -159,8 +159,8 @@ final class UITermLabel {
     static let widest: CGFloat = 380
 
     init() {
-        // Over every surface it names, the effects layer (statusBar + 1) too
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
+        // Beside the effects layer, the highest level a window of the HUD has: ordered in last, it lies over that one too
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.collectionBehavior = hudCollectionBehavior
         panel.isOpaque = false
         panel.backgroundColor = .clear
