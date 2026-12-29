@@ -57,7 +57,9 @@ final class HandEar: VoiceEar {
     private(set) var isDropped = false
     init(_ words: String?, hangs: Bool = false) { self.words = words; self.hangs = hangs }
     func hear(_ sound: [Int16]) { heard += sound.count }
-    func finish() async -> String? {
+    /// On the main actor, as its making is: the threads of Swift's concurrency can all be busy for longer than the 0.3 s that
+    /// {@link ActingCheck.listen} gives an ear, and its words were lost then (issue 364).
+    @MainActor func finish() async -> String? {
         if hangs { await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in } }
         while isSlow { try? await Task.sleep(for: .milliseconds(10)) }
         return words
@@ -72,7 +74,7 @@ extension ActingCheck {
     /// @param asks - The words go on to the Bridge's file, as in the HUD (SpokenQuestionTests.swift).
     func listen(_ sound: HandSound, _ ears: [HandEar], mode: VoiceMode = .always, asks: Bool = false) -> () -> [VoiceTurn.Step] {
         var next = 0
-        let listening = Listening(voice: Voice(source: sound, makeEar: {
+        let listening = Listening(voice: Voice(source: sound, makeEar: { @MainActor in
             guard next < ears.count else { throw HandSound.Refused() }
             let ear = ears[next]
             next += 1
