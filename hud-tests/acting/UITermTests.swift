@@ -1,4 +1,4 @@
-// The UI term label (W500 to W505, issues 356 and 362; W506 stands with the Annotations): the real label on the real surfaces, with a pointer, a mouse and a clock of the
+// The UI term label (W500 to W507, issues 356 and 362; W506 stands with the Annotations): the real label on the real surfaces, with a pointer, a mouse and a clock of the
 // check. What only the window server does with a real pointer is in scripts/hud-mirror-pointer-check (P29, P30).
 import AppKit
 import WebKit
@@ -357,12 +357,59 @@ extension ActingCheck {
             }
             hud.refresh()
             // Assert
-            expect.equal(icon?.words, "Menu bar item", "on the icon")
+            let place = hud.menuBarItem.button?.window?.frame ?? .zero
+            expect.equal(icon?.words, "Menu bar item", "on the icon (at \(place), where a click goes to window \(label.finder.windowAt(middle(place))))")
             expect.equal(icon?.help?.hasPrefix("状態：") ?? false, true, "the state under it")
             expect.equal(caption, "Caption", "on a Caption")
             expect.equal(field, "Question field", "on the Question field")
             expect.equal(banner, "Clear banner", "on the banner across a cleared page")
             expect.equal(achievement, "Achievement", "on an Achievement")
+        }
+
+        // Value: protects=issue 362: the icon has its name up to the edge of the screen while the Screen border shows, and none
+        //   where an app in full screen has the menu bar away; fails_when=the room beside the border's line wins, or the place
+        //   the icon's window keeps is enough; seam=the window that takes the click: a real one of another app, as full screen
+        //   would answer; no_claim=full screen itself
+        report.test("W507", "the Menu bar item keeps its name beside the Screen border, and has none under an app in full screen") { expect in
+            let kept = settings.value("bar.menuBarItem"), windowAt = label.finder.windowAt
+            defer {
+                settings.set("bar.menuBarItem", kept)
+                label.finder.windowAt = windowAt
+            }
+            settings.set("bar.menuBarItem", 1)
+            let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            // An app's window or the desktop: anything that belongs under the menu bar
+            let other = windows.first {
+                ($0[kCGWindowLayer as String] as? Int ?? 1) <= 0 && $0[kCGWindowOwnerPID as String] as? Int32 != ProcessInfo.processInfo.processIdentifier
+            }?[kCGWindowNumber as String] as? Int
+            var besideBorder: String?, border: String?, covered: String?, back: String?
+            withUITerms {
+                reach { (self.hud.menuBarItem.button?.window?.frame.minX ?? 0) > 0 }
+                let place = self.hud.menuBarItem.button?.window?.frame ?? .zero
+                // Act: the edge of the screen in a demonstration, on the icon and in the middle
+                Session.busy(true, turnId: "term-icon")
+                Session.act(turnId: "term-icon")
+                self.hud.refresh()
+                self.finishFade()
+                besideBorder = self.rest(at: NSPoint(x: place.midX, y: screen.frame.maxY - 4))?.words
+                border = self.rest(at: NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 4))?.words
+                Session.endAct()
+                Session.busy(false)
+                self.hud.refresh()
+                self.finishFade()
+                // Act: another app's window takes the click there, and goes again
+                if let other { self.label.finder.windowAt = { _ in other } }
+                covered = self.rest(at: NSPoint(x: place.midX, y: place.midY))?.words
+                self.label.finder.windowAt = windowAt
+                back = self.rest(at: NSPoint(x: place.midX, y: place.midY))?.words
+            }
+            hud.refresh()
+            // Assert
+            expect.isTrue(other != nil, found: "no window of another app", expected: "one")
+            expect.equal(besideBorder, "Menu bar item", "on the icon, 4 pt from the edge")
+            expect.equal(border, "Screen border", "beside the icon, 4 pt from the edge")
+            expect.equal(covered, nil, "where another app's window lies")
+            expect.equal(back, "Menu bar item", "once it is gone")
         }
     }
 }
