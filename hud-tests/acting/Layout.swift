@@ -1,7 +1,8 @@
-// The last part of the acting check: the `Layout` menu and Default Layout (issue 14), W34 to W56 and W80 to W85,
-// and turning it off (issue 75), W72 to W79, read from the HUD's own objects and files. W41 to W43, W46 to W49,
-// W51, W52, W56, W76, W77 and the second half of W39 start this program once more as a first launch of the HUD on
-// scratch folders of their own (FirstLaunch.swift). The phase moves the bar to the top of the screen, so it runs last.
+// The `Layout` menu and Default Layout in the acting check (issue 14), W34 to W40, W44, W45, W50, W53 to W55, W80, W81 and
+// W85, and turning it off (issue 75), W72 to W79, read from the HUD's own objects and files. W76, W77, W287 and the second
+// half of W39 start this program once more as a first launch of the HUD on scratch folders of their own; the cases about
+// the first launch itself are a phase of their own (FirstLaunch.swift). This phase moves the bar to the top of the screen,
+// so it begins the second part.
 import AppKit
 import QuartzCore
 @testable import StatusHUD
@@ -144,7 +145,7 @@ extension ActingCheck {
     }
 
     /// The `Layout` menu and Default Layout: W45, W44, W34 to W37, W40, W38, W55, W39, W50, W54, W53, W85, W119, W121, W495, W496, W80, W81, turning it off
-    /// (W72 to W79), then the first launches (W41 to W43, W51, W52, W46 to W49, W56, W82 to W84).
+    /// (W72 to W79).
     func phaseLayout() {
         symbolsExist()
         noticeLasts()
@@ -163,7 +164,6 @@ extension ActingCheck {
         clearSurfacesMirrorAndDialog()
         surfacesAndDragsUnderTheBar()
         turningTheLayoutOff()
-        firstLaunches()
     }
 
     // MARK: the menu

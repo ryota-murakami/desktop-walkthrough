@@ -23,7 +23,7 @@ const BENCH_USAGE =
 
 /** What the acting check prints once it took the lock and built its program. */
 const ACTING_BEGINS =
-  'hud-acting-check: shows a second status bar for about five minutes, the screen border for part of that time, and towards the end thirty-four short launches of a HUD of its own; the Mac stays usable\n'
+  'hud-acting-check: shows a second status bar for about six minutes, the screen border for part of that time, and in between more than thirty short launches of a HUD of its own; the Mac stays usable\n'
 
 /** Until the test says end, with the file `end`, and no longer than the tests run. */
 const UNTIL_END = `while [ ! -e end ] && kill -0 ${process.pid} 2> /dev/null; do sleep 0.05; done`

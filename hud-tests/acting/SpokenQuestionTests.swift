@@ -513,26 +513,31 @@ extension ActingCheck {
             let chord = hud.side.chord, keys = NSEvent.ModifierFlags(rawValue: UInt(ModifierKeys.rightOption | ModifierKeys.rightCommand))
             chord.setKeys(ModifierKeys.held(keys))
             defer { hud.applyAskKey() }
-            func press(for seconds: Double, _ held: () -> Void = {}) {
+            func hold(_ held: () -> Void) {
                 chord.modifiersChanged(keys, at: ProcessInfo.processInfo.systemUptime)
-                spin(seconds)
+                spin(0.4)
                 held()
                 chord.modifiersChanged([], at: ProcessInfo.processInfo.systemUptime)
                 spin(0.05)
             }
             expect.equal(sound.isOpen, false, "closed before the keys")
-            press(for: 0.4) {
+            hold {
                 expect.equal(reach { sound.isOpen }, true, "open while they are held")
                 sound.play(ms: 300, level: -62)
                 sound.play(ms: 600, level: -25)
             }
             expect.equal(reach { self.said == ["ask これは何。", "commit"] }, true, "asked as they are let go (\(said))")
             expect.equal([sound.isOpen, hud.side.field.isOpen], [false, false], "closed again, and no field")
-            press(for: 0.1)
+            // Short by the times of its events, with no wait between them: GitHub's runner stands still for a second at times,
+            // and a wait of 0.1 s became a hold (issue 364)
+            let down = ProcessInfo.processInfo.systemUptime
+            chord.modifiersChanged(keys, at: down)
+            chord.modifiersChanged([], at: down + 0.1)
+            reach { hud.side.field.isOpen }
             expect.equal([sound.isOpen, hud.side.field.isOpen], [false, true], "a short press opens the field and no microphone")
             hud.side.field.close(keepsText: false)
             // Off while the keys are held, let go, and on again
-            press(for: 0.4) {
+            hold {
                 expect.equal(reach { sound.isOpen }, true, "held once more")
                 settings.set(VoiceRule.setting, 0)
                 expect.equal(reach { !sound.isOpen }, true, "off closes it")
