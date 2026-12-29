@@ -8353,7 +8353,7 @@ Usage: dw <command> [args]
                                  keeps it, a Handout leaves it out
   explain <file.md> --back       add the page behind the app's window (the app stays the thing to look at)
   explain --back | --show        put the panel behind the app's window (the app is the thing to watch) / in front again
-  explain --hide                 close the panel (the book button on the bar, a new page or --show reopens it)
+  explain --hide                 close the panel (the Explainer button on the bar, a new page or --show reopens it)
   explain --clear                remove every explainer page (the record keeps them in pages/cleared-<time>/)
   explain --clear-code           remove only the Code preview cache (explain/code/), keeping every page
   explain --progress             what the reader marked as read: blocks of each page, notes understood, achievements
@@ -8469,7 +8469,7 @@ Usage: dw <command> [args]
   debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note] [--no-step]
                                  show the Pause: a Note under the browser, and an explainer page (the line's meaning,
                                  the code with its run-time values, a picture of the browser) in the closed panel:
-                                 the book button opens it
+                                 the Explainer button opens it
   debug resume <name> [--wait SECONDS] [--keep-note]
                                  let the session run on (--wait: then wait for the next Pause of any session)
   debug status

@@ -279,7 +279,7 @@ extension ActingCheck {
             hud.panel.contentView?.layoutSubtreeIfNeeded()
             let places = { () -> [CGFloat] in
                 self.hud.panel.contentView?.layoutSubtreeIfNeeded()
-                return [self.hud.explainButton.frame.minX, self.hud.mirrorButton.frame.minX, self.hud.stopButton.frame.minX]
+                return [self.hud.explainerButton.frame.minX, self.hud.mirrorButton.frame.minX, self.hud.stopButton.frame.minX]
             }
             let before = places()
             _ = listen(sound, [HandEar(nil)])
@@ -336,7 +336,7 @@ extension ActingCheck {
             _ = listen(sound, (0..<6).map { _ in HandEar(nil) }, mode: .whileExplaining)
             defer { stopListening() }
             hud.askPanel.orderOut(nil)
-            hud.notePopup.panel.orderOut(nil)
+            hud.notePanel.panel.orderOut(nil)
             let wasUp = hud.explainer.panel.isVisible
             hud.explainer.panel.orderOut(nil)
             hud.updateListening()

@@ -7,7 +7,7 @@ import Carbon.HIToolbox
 /// The words of a question, grey while it may go on. They take no click and no key.
 ///
 /// Why it exists: the user has to see what was understood before anything comes of it. Owned by {@link Listening}.
-final class SpokenWords {
+final class SpokenQuestionPanel {
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     let label = NSTextField(wrappingLabelWithString: "")
     static let padding = CGSize(width: 14, height: 11)

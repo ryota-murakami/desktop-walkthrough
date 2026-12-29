@@ -197,7 +197,7 @@ extension HUD {
         guard let data = FileManager.default.contents(atPath: statePath),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             // Show disconnection once, including a first launch without a Bridge.
-            if wasBusy != nil || busyLabel.stringValue.isEmpty { busyLabel.stringValue = "（Mod未接続）" }
+            if wasBusy != nil || mirrorStateLabel.stringValue.isEmpty { mirrorStateLabel.stringValue = "（Mod未接続）" }
             modBusy = nil
             modTurnId = nil
             modTurnStartedAt = nil
@@ -224,8 +224,8 @@ extension HUD {
         }
         // A new turn can keep the same label. Only a change of state needs a redraw.
         guard wasBusy != busy else { return }
-        busyLabel.stringValue = busy ? "● 作業中" : "○ 待機中（メッセージ待ち）"
-        busyLabel.textColor = busy ? NSColor.systemGreen : NSColor.systemYellow
+        mirrorStateLabel.stringValue = busy ? "● 作業中" : "○ 待機中（メッセージ待ち）"
+        mirrorStateLabel.textColor = busy ? NSColor.systemGreen : NSColor.systemYellow
     }
 
     func buildMirror() {
@@ -258,7 +258,7 @@ extension HUD {
 
         mirrorTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         mirrorTitle.textColor = .labelColor
-        busyLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        mirrorStateLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
 
         textView.delegate = self
         textView.isEditable = false
@@ -305,9 +305,9 @@ extension HUD {
         }
         inputBox.build()
 
-        zoomLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        zoomLabel.textColor = .secondaryLabelColor
-        zoomLabel.alignment = .center
+        mirrorZoomLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        mirrorZoomLabel.textColor = .secondaryLabelColor
+        mirrorZoomLabel.alignment = .center
         updateZoomLabel()
 
         // The page that draws the conversation: under the header, down to the Input box's grip.
@@ -318,41 +318,41 @@ extension HUD {
         mirrorGrip.toolTip = "ドラッグでミラーを移動"
         mirrorGrip.onDragEnd = { [weak self] in self?.handleMirrorDragged() }
         // Invisible 6pt borders on every side and 14pt corners: drag any of them to resize
-        for h in mirrorHandles { h.onResize = { [weak self] r in self?.resizeMirror(to: r) } }
+        for h in mirrorResizeHandles { h.onResize = { [weak self] r in self?.resizeMirror(to: r) } }
         // The header labels sit inside the grip so a drag that starts on them moves the mirror too
-        for v in [mirrorGrip, scroll, mirrorPage.webView, inputBox, zoomIn, zoomOut, zoomLabel, closeButton] as [NSView] {
+        for v in [mirrorGrip, scroll, mirrorPage.webView, inputBox, mirrorZoomIn, mirrorZoomOut, mirrorZoomLabel, mirrorCloseButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
-        for v in [mirrorTitle, busyLabel] as [NSView] {
+        for v in [mirrorTitle, mirrorStateLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             mirrorGrip.addSubview(v)
         }
         NSLayoutConstraint.activate([
             mirrorGrip.topAnchor.constraint(equalTo: root.topAnchor),
             mirrorGrip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            mirrorGrip.trailingAnchor.constraint(equalTo: zoomOut.leadingAnchor, constant: -6),
+            mirrorGrip.trailingAnchor.constraint(equalTo: mirrorZoomOut.leadingAnchor, constant: -6),
             mirrorGrip.heightAnchor.constraint(equalToConstant: 36),
             mirrorTitle.centerYAnchor.constraint(equalTo: mirrorGrip.centerYAnchor),
             mirrorTitle.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            busyLabel.centerYAnchor.constraint(equalTo: mirrorTitle.centerYAnchor),
-            busyLabel.leadingAnchor.constraint(equalTo: mirrorTitle.trailingAnchor, constant: 12),
+            mirrorStateLabel.centerYAnchor.constraint(equalTo: mirrorTitle.centerYAnchor),
+            mirrorStateLabel.leadingAnchor.constraint(equalTo: mirrorTitle.trailingAnchor, constant: 12),
 
-            closeButton.centerYAnchor.constraint(equalTo: mirrorGrip.centerYAnchor),
-            closeButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
-            closeButton.widthAnchor.constraint(equalToConstant: 28),
-            closeButton.heightAnchor.constraint(equalToConstant: 28),
-            zoomIn.centerYAnchor.constraint(equalTo: mirrorGrip.centerYAnchor),
-            zoomIn.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -12),
-            zoomIn.widthAnchor.constraint(equalToConstant: 28),
-            zoomIn.heightAnchor.constraint(equalToConstant: 28),
-            zoomLabel.centerYAnchor.constraint(equalTo: mirrorGrip.centerYAnchor),
-            zoomLabel.trailingAnchor.constraint(equalTo: zoomIn.leadingAnchor, constant: -2),
-            zoomLabel.widthAnchor.constraint(equalToConstant: 42),
-            zoomOut.centerYAnchor.constraint(equalTo: mirrorGrip.centerYAnchor),
-            zoomOut.trailingAnchor.constraint(equalTo: zoomLabel.leadingAnchor, constant: -2),
-            zoomOut.widthAnchor.constraint(equalToConstant: 28),
-            zoomOut.heightAnchor.constraint(equalToConstant: 28),
+            mirrorCloseButton.centerYAnchor.constraint(equalTo: mirrorGrip.centerYAnchor),
+            mirrorCloseButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+            mirrorCloseButton.widthAnchor.constraint(equalToConstant: 28),
+            mirrorCloseButton.heightAnchor.constraint(equalToConstant: 28),
+            mirrorZoomIn.centerYAnchor.constraint(equalTo: mirrorGrip.centerYAnchor),
+            mirrorZoomIn.trailingAnchor.constraint(equalTo: mirrorCloseButton.leadingAnchor, constant: -12),
+            mirrorZoomIn.widthAnchor.constraint(equalToConstant: 28),
+            mirrorZoomIn.heightAnchor.constraint(equalToConstant: 28),
+            mirrorZoomLabel.centerYAnchor.constraint(equalTo: mirrorGrip.centerYAnchor),
+            mirrorZoomLabel.trailingAnchor.constraint(equalTo: mirrorZoomIn.leadingAnchor, constant: -2),
+            mirrorZoomLabel.widthAnchor.constraint(equalToConstant: 42),
+            mirrorZoomOut.centerYAnchor.constraint(equalTo: mirrorGrip.centerYAnchor),
+            mirrorZoomOut.trailingAnchor.constraint(equalTo: mirrorZoomLabel.leadingAnchor, constant: -2),
+            mirrorZoomOut.widthAnchor.constraint(equalToConstant: 28),
+            mirrorZoomOut.heightAnchor.constraint(equalToConstant: 28),
 
             scroll.topAnchor.constraint(equalTo: mirrorGrip.bottomAnchor, constant: CGFloat(InputBoxRule.headerGap)),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 4),
@@ -368,7 +368,7 @@ extension HUD {
             inputBox.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -CGFloat(InputBoxRule.edgeGap)),
         ])
         // Under the header's buttons, over everything else (see pinEdgeHandles)
-        pinEdgeHandles(mirrorHandles, to: root, below: zoomIn)
+        pinEdgeHandles(mirrorResizeHandles, to: root, below: mirrorZoomIn)
         mirror.contentView = root
         // A frame saved at a smaller zoom may be too low for the zoom the HUD starts with
         holdMirrorLeastHeight()
@@ -810,7 +810,7 @@ extension HUD {
         }
     }
 
-    func updateZoomLabel() { zoomLabel.stringValue = percentText(Double(zoom)) }
+    func updateZoomLabel() { mirrorZoomLabel.stringValue = percentText(Double(zoom)) }
 
     @objc func zoomInTapped() { settings.set("mirror.zoom", Double(zoom) + 0.1) }
     @objc func zoomOutTapped() { settings.set("mirror.zoom", Double(zoom) - 0.1) }

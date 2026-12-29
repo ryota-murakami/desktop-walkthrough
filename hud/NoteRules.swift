@@ -8,7 +8,7 @@ import Foundation
 /// One Note as the panel's rules see it.
 ///
 /// Why it exists: the panel holds the Note without `--keep` (`note.json`) and up to five kept Notes
-/// (`explain/kept/`), and the rules decide on their ids and order alone. Made by {@link NotePopup}
+/// (`explain/kept/`), and the rules decide on their ids and order alone. Made by {@link NotePanel}
 /// from the files `dw note` writes.
 struct NoteRow: Equatable {
     let id: String
@@ -24,7 +24,7 @@ struct NoteRow: Equatable {
 ///
 /// Why it exists: a second question removed the answer to the first. Answers now stay until the
 /// reader closes them, as rows of one panel: the open row is its header and its page, every other row
-/// a header. Asked by {@link NotePopup} on every change of the Notes and of the open row.
+/// a header. Asked by {@link NotePanel} on every change of the Notes and of the open row.
 enum NoteRule {
     /// Height of a row's header, in points: the header of the open row too.
     static let headerHeight = 32.0
@@ -144,7 +144,7 @@ struct NoteShownReport: Equatable {
 /// Why it exists: a report is written only when it differs from the one the file holds, as a write into the
 /// kept Notes' folder makes the HUD read that folder again. `dw note` prints the frame and `dw pause` reads the
 /// fit, so the file must hold the newest report: a report counts as in the file only once its write succeeded
-/// (issue 177). Owned by {@link NotePopup}, which hands each report to {@link NoteShownLog.report} with the
+/// (issue 177). Owned by {@link NotePanel}, which hands each report to {@link NoteShownLog.report} with the
 /// write itself, and asks {@link NoteShownLog.pending} on every refresh tick.
 struct NoteShownLog {
     /// The last report of each Note that counts as in its file, by id.
@@ -171,7 +171,7 @@ struct NoteShownLog {
         return true
     }
 
-    /// The newest report of Note `id` when its file does not hold it (its write failed): {@link NotePopup.refresh}
+    /// The newest report of Note `id` when its file does not hold it (its write failed): {@link NotePanel.refresh}
     /// reports it again on the next tick. Nil when the file holds the newest report.
     func pending(of id: String) -> NoteShownReport? {
         guard let last = newest[id], written[id] != last else { return nil }

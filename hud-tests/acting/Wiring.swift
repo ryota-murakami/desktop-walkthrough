@@ -81,7 +81,7 @@ final class ActingCheck {
     // MARK: readings
 
     /// Whether the Screen border is visible during a state transition.
-    var bordersOnScreen: Int { hud.performingBorder?.isVisible == true ? 1 : 0 }
+    var bordersOnScreen: Int { hud.screenBorder?.isVisible == true ? 1 : 0 }
     /// The state badge's name for assistive tools ("状態：待機中").
     var badgeName: String { hud.stateBadge.accessibilityLabel() ?? "" }
     /// Width of the trailing slot, in points.
@@ -120,7 +120,7 @@ final class ActingCheck {
 
     /// The image a border window stretches over its screen, as pixels.
     func borderImage() -> PixelGrid? {
-        guard let contents = hud.performingBorder?.contentView?.layer?.contents else { return nil }
+        guard let contents = hud.screenBorder?.contentView?.layer?.contents else { return nil }
         let object = contents as CFTypeRef
         guard CFGetTypeID(object) == CGImage.typeID else { return nil }
         return PixelGrid(image: object as! CGImage)
@@ -165,7 +165,7 @@ final class ActingCheck {
         w1.equal(hud.stateBadge.isHidden, false, "badge hidden")
         w1.equal(hud.stopButton.isHidden, true, "stop button hidden")
         report.record("W1", "nothing says acting while the agent waits: no border, no plate, the state badge in the stop button's place", w1)
-        atRest = (hud.divider.frame, hud.label.frame, slotWidth)
+        atRest = (hud.divider.frame, hud.sentenceLabel.frame, slotWidth)
 
         // W16. Arrange and act: the bridge names what a running turn does, before anything has acted
         var w16 = Expectation()
@@ -216,12 +216,12 @@ final class ActingCheck {
         var w3 = Expectation()
         // With the check's clock standing, nothing may have moved in those ticks
         w3.equal(hud.borderOpacity, 0, "opacity while the clock stands")
-        w3.equal(Double(hud.performingBorder?.alphaValue ?? -1), 0, "the border's opacity while the clock stands")
+        w3.equal(Double(hud.screenBorder?.alphaValue ?? -1), 0, "the border's opacity while the clock stands")
         let steps = stepFade()
         w3.isTrue(zip(steps, [0.25, 0.5, 0.75, 1]).allSatisfy { abs($0 - $1) < 1e-6 }, found: "opacity after four steps of 0.05 s: \(steps)", expected: "[0.25, 0.5, 0.75, 1.0]")
         clock.now += 0.05
         spin(0.1)
-        w3.equal(Double(hud.performingBorder?.alphaValue ?? -1), 1, "the border's opacity at the end")
+        w3.equal(Double(hud.screenBorder?.alphaValue ?? -1), 1, "the border's opacity at the end")
         report.record("W3", "the border fades in over 0.2 seconds in equal steps", w3)
 
         // W11, first half. Assert: the handoff was said once
@@ -231,16 +231,16 @@ final class ActingCheck {
         var w4 = Expectation()
         if let atRest {
             w4.equal(hud.divider.frame, atRest.divider, "divider's frame while acting")
-            w4.equal(hud.label.frame, atRest.status, "status line's frame while acting")
+            w4.equal(hud.sentenceLabel.frame, atRest.status, "status line's frame while acting")
             w4.equal(atRest.slot, fullSlot, "slot at rest (the plate's \(plate) pt, 8 and 88)")
         }
         w4.equal(slotWidth, fullSlot, "slot while acting (the plate's \(plate) pt, 8 and 88)")
-        w4.equal(hud.label.frame.width, 1000 - 219 - fullSlot, "status line on a bar of 1000 pt (less 219 of fixed parts and the slot)")
+        w4.equal(hud.sentenceLabel.frame.width, 1000 - 219 - fullSlot, "status line on a bar of 1000 pt (less 219 of fixed parts and the slot)")
         report.record("W4", "nothing on the bar moves when the agent takes the Mac: one slot for the plate and the stop button in every state", w4)
 
         // W12. Assert: the border's windows let everything through and stretch one small image
         var w12 = Expectation()
-        if let screen = NSScreen.main, let window = hud.performingBorder {
+        if let screen = NSScreen.main, let window = hud.screenBorder {
             let scale = max(1, Int(screen.backingScaleFactor.rounded(.up)))
             w12.equal(window.ignoresMouseEvents, true, "ignores the mouse")
             w12.equal(window.isOpaque, false, "opaque")
@@ -273,7 +273,7 @@ final class ActingCheck {
         // W27. Written by the coverage audit of /gstack-ship.
         // Value: protects=the live HUD started on a settings.json with border.width 64 draws an 8 pt line and keeps the
         //   stretched middle (the whole screen) clear;
-        //   fails_when=performingBorderWidth stops calling BorderGlow.lineWidth or loses its ceiling, so every screen
+        //   fails_when=screenBorderWidth stops calling BorderGlow.lineWidth or loses its ceiling, so every screen
         //   turns 34 to 38% blue while the agent acts;
         //   why_new=U24 and U25 call BorderGlow directly; the store's set() clamps, so only a file read at launch holds 64;
         //   seam=none;
@@ -465,7 +465,7 @@ final class ActingCheck {
         // Value: protects=the width setting stops at 8 pt, the widest line drawn, and its thinnest line is one physical
         //   pixel on this screen;
         //   fails_when=the slider's top goes back to a literal other than BorderGlow.widestLine (a dead zone above 8), or
-        //   performingBorderWidth hands lineWidth a scale of 1 on a Retina screen;
+        //   screenBorderWidth hands lineWidth a scale of 1 on a Retina screen;
         //   why_new=W18 sets 4 and 2 pt only; Settings.swift and Border.swift are not in the unit build;
         //   seam=none;
         //   no_claim=how NSSlider draws its knob; on a Retina screen the 0.5 pt half also passes with no scale floor at all
@@ -773,14 +773,14 @@ final class ActingCheck {
         func widths(bar: CGFloat) -> (slot: CGFloat, status: CGFloat) {
             placeBar(x: home.minX, y: home.minY, width: bar)
             hud.setAskButton(shown: true)
-            hud.setStatusIcon("stop.circle.fill", tint: .labelColor)
+            hud.setSentenceIcon("stop.circle.fill", tint: .labelColor)
             hud.box.layoutSubtreeIfNeeded()
-            return (slotWidth, hud.label.frame.width)
+            return (slotWidth, hud.sentenceLabel.frame.width)
         }
         let fits = widths(bar: fitThreshold)
         let tooNarrow = widths(bar: fitThreshold - 1)
         hud.setAskButton(shown: false)
-        hud.setStatusIcon(nil, tint: .labelColor)
+        hud.setSentenceIcon(nil, tint: .labelColor)
         // Assert
         w19.equal(fits.slot, fullSlot, "slot on a bar of \(fitThreshold) pt")
         w19.equal(fits.status, 200, "status line on a bar of \(fitThreshold) pt with the prompt button and the status icon")
@@ -849,22 +849,22 @@ final class ActingCheck {
             // Act: the bar across the notch, so that the status line crosses it and the plate is clear
             let crossX = notch.minX - 138
             placeBar(x: crossX, y: top, width: home.width)
-            reach(within: 1) { !self.hud.actingLabel.isHidden && self.hud.label.hole != nil }
+            reach(within: 1) { !self.hud.actingLabel.isHidden && self.hud.sentenceLabel.hole != nil }
             hud.box.layoutSubtreeIfNeeded()
             // Assert
-            let text = hud.screenRect(of: hud.label)
+            let text = hud.screenRect(of: hud.sentenceLabel)
             w17.equal(hud.actingLabel.isHidden, false, "plate hidden with the plate beside the notch")
-            w17.equal(hud.label.hole?.width, notch.width + 20, "width of the status line's hole (the notch and 10 pt on either side)")
-            w17.equal(hud.label.hole?.minX, notch.minX - 10 - text.minX, "left end of the status line's hole")
+            w17.equal(hud.sentenceLabel.hole?.width, notch.width + 20, "width of the status line's hole (the notch and 10 pt on either side)")
+            w17.equal(hud.sentenceLabel.hole?.minX, notch.minX - 10 - text.minX, "left end of the status line's hole")
             // Act: the first place again, moved down below the notch
             placeBar(x: underX, y: top - 200, width: home.width)
-            reach(within: 1) { !self.hud.actingLabel.isHidden && self.hud.label.hole == nil }
+            reach(within: 1) { !self.hud.actingLabel.isHidden && self.hud.sentenceLabel.hole == nil }
             // Assert
             w17.equal(hud.actingLabel.isHidden, false, "plate hidden below the notch at the same place")
-            w17.equal(hud.label.hole == nil, true, "the status line has no hole below the notch")
+            w17.equal(hud.sentenceLabel.hole == nil, true, "the status line has no hole below the notch")
         } else {
             // Assert: a display without a notch
-            w17.equal(hud.label.hole == nil, true, "the status line has no hole on a display without a notch")
+            w17.equal(hud.sentenceLabel.hole == nil, true, "the status line has no hole on a display without a notch")
             w17.equal(hud.actingLabel.isHidden, false, "plate hidden on a display without a notch")
         }
         report.record("W17", "beside the display notch the status line keeps its hole and a plate under the notch hides; below it both are whole (no notch: no hole)", w17)

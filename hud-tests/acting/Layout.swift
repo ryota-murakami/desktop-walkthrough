@@ -200,25 +200,25 @@ extension ActingCheck {
         reach { self.hud.lastActivity == .waiting }
         // Act
         hud.showLayoutNotice(.applied)
-        let shown = reach { self.hud.label.stringValue == Self.noticeLine }
+        let shown = reach { self.hud.sentenceLabel.stringValue == Self.noticeLine }
         clock.now += 3.9
         spin(0.3)
-        let atAlmostFour = hud.label.stringValue
+        let atAlmostFour = hud.sentenceLabel.stringValue
         clock.now += 0.2
-        let gone = reach { self.hud.label.stringValue == "The acting check is running" }
+        let gone = reach { self.hud.sentenceLabel.stringValue == "The acting check is running" }
         // Assert
-        w44.isTrue(shown, found: "the status line: \(hud.label.stringValue)", expected: Self.noticeLine)
+        w44.isTrue(shown, found: "the status line: \(hud.sentenceLabel.stringValue)", expected: Self.noticeLine)
         w44.equal(atAlmostFour, Self.noticeLine, "the status line 3.9 s later")
-        w44.isTrue(gone, found: "the status line 4.1 s later: \(hud.label.stringValue)", expected: "the agent's line again, The acting check is running")
+        w44.isTrue(gone, found: "the status line 4.1 s later: \(hud.sentenceLabel.stringValue)", expected: "the agent's line again, The acting check is running")
         // Act: the sentence again, and a narration 0 s later
         hud.showLayoutNotice(.applied)
-        reach { self.hud.label.stringValue == Self.noticeLine }
+        reach { self.hud.sentenceLabel.stringValue == Self.noticeLine }
         try? "A narration".write(toFile: statusPath, atomically: true, encoding: .utf8)
-        let narrated = reach { self.hud.label.stringValue == "A narration" }
+        let narrated = reach { self.hud.sentenceLabel.stringValue == "A narration" }
         // Assert
-        w44.isTrue(narrated, found: "the status line after a narration: \(hud.label.stringValue)", expected: "A narration, at once")
+        w44.isTrue(narrated, found: "the status line after a narration: \(hud.sentenceLabel.stringValue)", expected: "A narration, at once")
         try? "The acting check is running".write(toFile: statusPath, atomically: true, encoding: .utf8)
-        reach { self.hud.label.stringValue == "The acting check is running" }
+        reach { self.hud.sentenceLabel.stringValue == "The acting check is running" }
         report.record("W44", "the status line says Default Layout を適用しました（設定 → Layout） for 4 seconds, or until the agent's next narration", w44)
     }
 
@@ -416,7 +416,7 @@ extension ActingCheck {
             let frame = hud.panel.frame
             hud.resizeBarHeight(to: NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height))
             hud.box.layoutSubtreeIfNeeded()
-            let buttons: [(String, NSView)] = [("解説", hud.explainButton), ("ミラー", hud.mirrorButton), ("設定", hud.settingsButton),
+            let buttons: [(String, NSView)] = [("解説", hud.explainerButton), ("ミラー", hud.mirrorButton), ("設定", hud.settingsButton),
                                                ("停止", hud.stopButton), ("plate", hud.actingLabel), ("badge", hud.stateBadge)]
             // Assert: the heights
             w38.equal(hud.panel.frame.height, height, "bar height")
@@ -427,7 +427,7 @@ extension ActingCheck {
                     w38.equal(view.frame.height, 30, "\(name)'s height on a bar of 38 pt")
                 }
             }
-            w38.isTrue(hud.label.font.pointSize >= 13, found: "the status line's type \(hud.label.font.pointSize) pt on a bar of \(height) pt", expected: "13 pt or more")
+            w38.isTrue(hud.sentenceLabel.font.pointSize >= 13, found: "the status line's type \(hud.sentenceLabel.font.pointSize) pt on a bar of \(height) pt", expected: "13 pt or more")
             // Act and assert: a press 1 pt inside each edge of 停止 and of the settings button
             for (name, button) in [("停止", hud.stopButton as NSView), ("設定", hud.settingsButton as NSView)] {
                 for edge in ["top", "bottom"] {
@@ -448,7 +448,7 @@ extension ActingCheck {
                 }
             }
             // Assert: the top edge over the status line still takes the pointer for the height handle
-            let status = hud.screenRect(of: hud.label)
+            let status = hud.screenRect(of: hud.sentenceLabel)
             w38.equal(hud.barHeightHandle(at: NSPoint(x: status.midX, y: hud.panel.frame.maxY - 1)) === hud.barTopHandle, true,
                       "the top handle 1 pt under the bar's top edge over the status line")
         }
@@ -512,7 +512,7 @@ extension ActingCheck {
                                found: "the resize cursor 1 pt inside the \(edge) edge of \(name) on a bar of \(height) pt",
                                expected: "the arrow there, where a press reaches the button")
                     // Assert: beside the buttons, on the same edge, it does
-                    let status = hud.screenRect(of: hud.label)
+                    let status = hud.screenRect(of: hud.sentenceLabel)
                     if let asked = cursors(at: NSPoint(x: status.midX, y: point.y)) {
                         beside += 1
                         w55.isTrue(asked.entered === asked.handle.hoverCursor && asked.moved === asked.handle.hoverCursor,
@@ -619,7 +619,7 @@ extension ActingCheck {
         //   no_claim=dw's own note page and its text (the page stands in for it), a Note the user dragged (it keeps its
         //   top-left corner, under the usable frame's top), and the reset's path into the layout (the same step moves it);
         //   detail=a Note open near the top of the screen when Default Layout is chosen is placed again with its upper
-        //   edge at or under the bar's lower edge (`NotePopup.placeAgain`, called by `HUD.clearSurfaces`)
+        //   edge at or under the bar's lower edge (`NotePanel.placeAgain`, called by `HUD.clearSurfaces`)
         report.test("W54", "a Note open at the top of the screen when Default Layout is chosen is placed again under the bar") { expect in
             // Arrange: the bar low on the screen, and a Note beside a line near the top of the screen
             placeBar(x: home.minX, y: home.minY, width: home.width)
@@ -631,14 +631,14 @@ extension ActingCheck {
             try? page.write(toFile: notePagePath, atomically: true, encoding: .utf8)
             try? "{\"id\": \"layout-note\", \"title\": \"Note\", \"width\": 360, \"anchor\": [120, 40, 200, 20]}"
                 .write(toFile: notePath, atomically: true, encoding: .utf8)
-            let shown = reach(within: 10) { self.hud.notePopup.panel.isVisible }
-            let before = hud.notePopup.panel.frame
+            let shown = reach(within: 10) { self.hud.notePanel.panel.isVisible }
+            let before = hud.notePanel.panel.frame
             // Act: Default Layout chosen, as the Layout row chooses it
             settings.set("layout.name", 0)
             settings.perform("layout.name")
             let inLayout = reachLayout()
             spin(0.3)
-            let bar = hud.panel.frame, note = hud.notePopup.panel.frame
+            let bar = hud.panel.frame, note = hud.notePanel.panel.frame
             // Assert
             expect.equal([shown, inLayout], [true, true], "the Note shown, and the bar in the layout")
             expect.isTrue(before.maxY > bar.minY, found: "the Note's upper edge at \(before.maxY) before, the bar's lower edge at \(bar.minY)",
@@ -647,7 +647,7 @@ extension ActingCheck {
                           expected: "at or under the bar's lower edge")
             // The Note goes, as it goes when dw note --clear removes its file
             try? FileManager.default.removeItem(atPath: notePath)
-            reach { !self.hud.notePopup.panel.isVisible }
+            reach { !self.hud.notePanel.panel.isVisible }
         }
     }
 
@@ -1033,16 +1033,16 @@ extension ActingCheck {
     }
 
     private func surfacesAndDragsUnderTheBar() {
-        // Value: protects=issue 22: under Default Layout, Explainer reset, Explainer/Mirror resizes, KeyCast,
+        // Value: protects=issue 22: under Default Layout, Explainer reset, Explainer/Mirror resizes, KeyDisplay,
         //   dragged Explainer/Mirror/Note releases, dragging the bar back into Default Layout, and SettingsStore
         //   preservation of unparseable settings.json all hold their invariants;
         //   fails_when=resizes or dragged surfaces stay under the bar, bar dragged back does not clear surfaces,
-        //   KeyCast overlaps the bar, or SettingsStore overwrites corrupt settings.json without keeping it aside;
+        //   KeyDisplay overlaps the bar, or SettingsStore overwrites corrupt settings.json without keeping it aside;
         //   seam=real HUD panels, resize/drag handlers, and isolated SettingsStore scratch folder;
         //   detail=under Default Layout the surfaces keep clear of the bar after resizes, the Explainer's reset, the
-        //   Key display (`KeyCast`), drags and the bar dragged back into the layout, and a `settings.json` that does
+        //   Key display (`KeyDisplay`), drags and the bar dragged back into the layout, and a `settings.json` that does
         //   not parse is kept aside before it is written again
-        report.test("W81", "under Default Layout, resizes, Explainer reset, KeyCast, dragged surfaces, bar re-entry and corrupt settings.json backup hold") { expect in
+        report.test("W81", "under Default Layout, resizes, Explainer reset, KeyDisplay, dragged surfaces, bar re-entry and corrupt settings.json backup hold") { expect in
             // Arrange: bar in Default Layout
             if !hud.isInDefaultLayout {
                 settings.perform("layout.name")
@@ -1080,15 +1080,15 @@ extension ActingCheck {
             expect.isTrue(hud.explainer.panel.frame.maxY <= bar.minY + 0.5,
                           found: "Explainer maxY \(hud.explainer.panel.frame.maxY) after bar dragged back into layout",
                           expected: "cleared <= \(bar.minY)")
-            // Act & Assert 5: KeyCast stays inside usable frame under the bar
+            // Act & Assert 5: KeyDisplay stays inside usable frame under the bar
             settings.set("keycast.show", 1)
             try? "\(Int(Date().timeIntervalSince1970))\tcmd+v\n".write(toFile: keyCastPath, atomically: true, encoding: .utf8)
-            let keyShown = reach(within: 3) { self.hud.keyCast.panel.isVisible }
-            expect.equal(keyShown, true, "KeyCast shown under Default Layout")
-            expect.isTrue(hud.keyCast.panel.frame.maxY <= bar.minY + 0.5,
-                          found: "KeyCast maxY \(hud.keyCast.panel.frame.maxY), bar minY \(bar.minY)",
-                          expected: "KeyCast under the bar")
-            hud.keyCast.hide()
+            let keyShown = reach(within: 3) { self.hud.keyDisplay.panel.isVisible }
+            expect.equal(keyShown, true, "KeyDisplay shown under Default Layout")
+            expect.isTrue(hud.keyDisplay.panel.frame.maxY <= bar.minY + 0.5,
+                          found: "KeyDisplay maxY \(hud.keyDisplay.panel.frame.maxY), bar minY \(bar.minY)",
+                          expected: "KeyDisplay under the bar")
+            hud.keyDisplay.hide()
             settings.set("keycast.show", 0)
             // Act & Assert 6: SettingsStore keeps an unparseable settings.json aside before first save
             let corruptDir = "\(scratch)/corrupt-settings-unit"
@@ -1211,9 +1211,9 @@ extension ActingCheck {
             // Act
             expect.equal(turnOffFromMenu(), true, "the bar moved out of the layout")
             let failure = "前の配置に戻せませんでした（hud-width）。設定 → Layout からもう一度 解除 できます"
-            let shown = reach { self.hud.label.stringValue == failure }
+            let shown = reach { self.hud.sentenceLabel.stringValue == failure }
             // Assert
-            expect.isTrue(shown, found: hud.label.stringValue, expected: failure)
+            expect.isTrue(shown, found: hud.sentenceLabel.stringValue, expected: failure)
             expect.equal(hud.lastSymbol, "exclamationmark.triangle.fill", "the failure symbol")
             let heard = spoken.dropFirst(spokenBefore)
             expect.equal(heard.filter { $0 == "前の配置に戻せませんでした" }.count, 1, "one failure announcement")
@@ -1223,7 +1223,7 @@ extension ActingCheck {
             expect.equal(layoutOffItem?.isEnabled, true, "解除 stays enabled")
             try? fm.removeItem(atPath: widthPath)
             expect.equal(turnOffFromMenu(), true, "retry after the destination becomes writable")
-            expect.equal(reach { self.hud.label.stringValue == Self.offLine }, true, "successful retry")
+            expect.equal(reach { self.hud.sentenceLabel.stringValue == Self.offLine }, true, "successful retry")
             expect.equal(exists("\(stateDir)/layout-restore-pending"), false, "the retry cleared its marker")
             expect.equal(frameFiles(in: stateDir), original, "all frame files restored")
             hud.toggleSettings()
@@ -1237,7 +1237,7 @@ extension ActingCheck {
             try? fm.removeItem(atPath: widthPath)
             try? fm.createDirectory(atPath: widthPath, withIntermediateDirectories: false)
             expect.equal(turnOffFromMenu(), true, "leave the layout with a blocked width")
-            expect.equal(reach { self.hud.label.stringValue == failure }, true, "the second write failed")
+            expect.equal(reach { self.hud.sentenceLabel.stringValue == failure }, true, "the second write failed")
             try? fm.removeItem(atPath: widthPath)
             expect.equal(applyFromMenu(), true, "reapply after fixing the blocked file")
             expect.equal(exists("\(stateDir)/layout-restore-pending"), false, "applying the layout cleared the retry")
@@ -1308,7 +1308,7 @@ extension ActingCheck {
         let (chose, closedAtOnce, _, seen) = observeLayoutChoice(Self.offItem)
         let left = reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout }
         let cardBack = reach { self.hud.askPanel.frame.origin == cardStart }
-        let said = reach { self.hud.label.stringValue == Self.offLine }
+        let said = reach { self.hud.sentenceLabel.stringValue == Self.offLine }
         let after = surfaceFrames
         let written = frameFiles(in: stateDir)
         let file = layoutFile ?? [:]
@@ -1328,7 +1328,7 @@ extension ActingCheck {
         w72.equal(exists(barLayoutPath), false, "hud-layout after 解除")
         w72.isTrue(layoutFile != nil && file["top"] == nil && file["bottom"] == nil, found: "layout.json \(file)", expected: "no top or bottom after 解除")
         w72.equal(hud.barInDefaultLayout, false, "the HUD's barInDefaultLayout after 解除")
-        w72.isTrue(said, found: "the status line: \(hud.label.stringValue)", expected: Self.offLine)
+        w72.isTrue(said, found: "the status line: \(hud.sentenceLabel.stringValue)", expected: Self.offLine)
         w72.equal(Array(spoken.dropFirst(spokenBefore)).filter { $0 == Self.offSpoken }.count, 1, "times VoiceOver heard \(Self.offSpoken)")
         let between = seen.filter { !same($0, inLayout[0]) && !same($0, before[0]) && $0.minY > min(before[0].minY, inLayout[0].minY) && $0.minY < max(before[0].minY, inLayout[0].minY) }
         w72.isTrue(!between.isEmpty, found: "frames seen in 0.3 s: none between \(inLayout[0]) and \(before[0])",
@@ -1586,24 +1586,24 @@ extension ActingCheck {
             let applied = applyFromMenu()
             let bar = hud.panel.frame
             let wroteLayoutFile = exists(barLayoutPath)
-            let realDrag = hud.grip.dragWindow
-            hud.grip.dragWindow = { _, _ in }
-            let point = hud.grip.convert(NSPoint(x: hud.grip.bounds.midX, y: hud.grip.bounds.midY), to: nil)
+            let realDrag = hud.barGrip.dragWindow
+            hud.barGrip.dragWindow = { _, _ in }
+            let point = hud.barGrip.convert(NSPoint(x: hud.barGrip.bounds.midX, y: hud.barGrip.bounds.midY), to: nil)
             guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                 windowNumber: hud.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else {
-                hud.grip.dragWindow = realDrag
+                hud.barGrip.dragWindow = realDrag
                 return expect.isTrue(false, found: "no mouse-down event", expected: "one for the grip")
             }
             // Act: the button down on the grip, the bar moved 100 pt down with it held, the hand resting, then the release
             holdButton(true)
-            hud.grip.mouseDown(with: down)
+            hud.barGrip.mouseDown(with: down)
             hud.panel.setFrameOrigin(NSPoint(x: bar.minX, y: bar.minY - 100))
             spin(0.3)
             holdButton(false)
             let ended = reach { !exists(barLayoutPath) && !self.hud.barInDefaultLayout }
             hud.screenParametersChanged()
             let afterScreens = hud.panel.frame
-            hud.grip.dragWindow = realDrag
+            hud.barGrip.dragWindow = realDrag
             // Assert
             expect.equal([applied, wroteLayoutFile], [true, true], "the bar in the layout, and hud-layout written")
             expect.isTrue(ended, found: "hud-layout \(exists(barLayoutPath) ? "still there" : "gone"), barInDefaultLayout \(hud.barInDefaultLayout)",

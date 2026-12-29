@@ -36,12 +36,12 @@ extension ActingCheck {
     }
 
     /// The button right of the Answer buttons: the hand while a Prompt card is open, else the Explainer's.
-    private var besideAnswers: NSView { hud.askButton.isHidden ? hud.explainButton : hud.askButton }
+    private var besideAnswers: NSView { hud.askButton.isHidden ? hud.explainerButton : hud.askButton }
 
     /// A sentence about as wide as asked for in the bar's own font, and how wide it is.
     private func sentence(of width: CGFloat) -> (text: String, width: CGFloat) {
         func measured(_ text: String) -> CGFloat {
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: hud.label.font as Any]))
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: hud.sentenceLabel.font as Any]))
             return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         }
         var text = ""
@@ -86,16 +86,16 @@ extension ActingCheck {
                     // Act
                     publishAnswers(preparing: shown.preparing, unread: shown.unread, owner: "gap-\(index)-\(withHand)")
                     hand(withHand)
-                    hud.label.stringValue = long
+                    hud.sentenceLabel.stringValue = long
                     hud.updateWholeLine()
                     hud.box.layoutSubtreeIfNeeded()
                     // Assert
                     let what = "\(shown.preparing) preparing, \(shown.unread) unread, the hand \(withHand ? "on" : "off") the bar"
-                    expect.equal([hud.preparingButton.isHidden, hud.arrivalButton.isHidden, hud.wholeButton.isHidden, hud.askButton.isHidden],
+                    expect.equal([hud.answerPreparingButton.isHidden, hud.answerArrivedButton.isHidden, hud.wholeLineButton.isHidden, hud.askButton.isHidden],
                                  [shown.preparing == 0, shown.unread == 0, false, !withHand], "hidden buttons: \(what)")
-                    let last = [hud.arrivalButton, hud.preparingButton, hud.wholeButton].first { !$0.isHidden } ?? hud.wholeButton
+                    let last = [hud.answerArrivedButton, hud.answerPreparingButton, hud.wholeLineButton].first { !$0.isHidden } ?? hud.wholeLineButton
                     expect.near(Double(besideAnswers.frame.minX - last.convert(last.bounds, to: hud.box).maxX), 6, within: 0.01, "the gap: \(what)")
-                    for button in [hud.preparingButton, hud.arrivalButton] where !button.isHidden {
+                    for button in [hud.answerPreparingButton, hud.answerArrivedButton] where !button.isHidden {
                         let room = Double(button.bounds.width - button.attributedTitle.size().width) / 2
                         expect.isTrue(room >= 8, found: "\(room) pt beside \(button.title)", expected: "8 pt or more on each side: \(what)")
                     }
@@ -117,30 +117,30 @@ extension ActingCheck {
                 hud.setBarFrameSilently(NSRect(x: saved.minX, y: saved.minY, width: 1000, height: 35))
                 hud.layoutBarForHeight()
                 hand(withHand)
-                hud.label.mark = ""
-                hud.label.hole = nil
-                hud.label.stringValue = "短い文"
+                hud.sentenceLabel.mark = ""
+                hud.sentenceLabel.hole = nil
+                hud.sentenceLabel.stringValue = "短い文"
                 hud.updateWholeLine()
                 hud.box.layoutSubtreeIfNeeded()
                 // Assert: 12 pt to the button beside it, and nothing else between them
-                let whole = hud.label.frame.width
-                expect.equal(hud.wholeButton.isHidden, true, "⌄ beside a short sentence")
-                expect.near(Double(besideAnswers.frame.minX - hud.label.frame.maxX), 12, within: 0.01, "from the sentence to the next button, the hand \(withHand)")
+                let whole = hud.sentenceLabel.frame.width
+                expect.equal(hud.wholeLineButton.isHidden, true, "⌄ beside a short sentence")
+                expect.near(Double(besideAnswers.frame.minX - hud.sentenceLabel.frame.maxX), 12, within: 0.01, "from the sentence to the next button, the hand \(withHand)")
                 // Act: sentences from 40 pt shorter to 12 pt longer than that room, each after a short one and after a long one
                 for wanted in stride(from: CGFloat(-12), through: 40, by: 2) {
                     let words = sentence(of: whole - wanted), spare = whole - words.width
                     // Too near the edge to say which side the drawing rounds to
                     guard abs(spare) > 1 else { continue }
                     for before in ["短い文", String(repeating: "長い文", count: 80)] {
-                        hud.label.stringValue = before
+                        hud.sentenceLabel.stringValue = before
                         hud.updateWholeLine()
                         hud.box.layoutSubtreeIfNeeded()
-                        hud.label.stringValue = words.text
+                        hud.sentenceLabel.stringValue = words.text
                         var seen: [Bool] = []
                         for _ in 0..<6 {
                             hud.updateWholeLine()
                             hud.box.layoutSubtreeIfNeeded()
-                            seen.append(hud.wholeButton.isHidden)
+                            seen.append(hud.wholeLineButton.isHidden)
                         }
                         // Assert
                         expect.equal(seen, Array(repeating: spare >= 0, count: 6),
@@ -186,15 +186,15 @@ extension ActingCheck {
                 // Act: the words with ⌄ and without it
                 var words: [[String]] = [], left: [CGFloat] = []
                 for text in ["短い文", String(repeating: "長い文", count: 200)] {
-                    hud.label.stringValue = text
+                    hud.sentenceLabel.stringValue = text
                     hud.updateWholeLine()
                     hud.updateAnswerButtons()
                     hud.box.layoutSubtreeIfNeeded()
-                    words.append([hud.preparingButton.title, hud.arrivalButton.title])
+                    words.append([hud.answerPreparingButton.title, hud.answerArrivedButton.title])
                     left.append(hud.answerButtons.frame.minX)
                 }
                 // Assert
-                expect.equal(hud.wholeButton.isHidden, false, "⌄ beside the long sentence")
+                expect.equal(hud.wholeLineButton.isHidden, false, "⌄ beside the long sentence")
                 expect.isTrue(left.allSatisfy { $0 >= 956.5 }, found: "the Answer buttons from \(left), the hand \(withHand), every button \(withAll)", expected: "right of the notch's end, 956.5")
                 expect.equal(words[0], words[1], "the words without ⌄ and with it")
                 // With the hand alone the long words end so near the notch that the system's font decides

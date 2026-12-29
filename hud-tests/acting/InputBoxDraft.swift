@@ -12,7 +12,7 @@ extension ActingCheck {
     /// The Draft file's text, nil when there is none.
     private var draftOnFile: String? { try? String(contentsOfFile: mirrorDraftPath, encoding: .utf8) }
     /// The words of the hint the box shows.
-    private var boxHint: String { hud.inputBox.hintLabel.stringValue }
+    private var boxHint: String { hud.inputBox.keyHintsLabel.stringValue }
     /// How many lines the inbox holds.
     private var inboxLineCount: Int { ((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").split(separator: "\n").count }
 
@@ -263,7 +263,7 @@ extension ActingCheck {
         hud.inputBox.press(.enter(shift: false, option: false))
         let kept = [hud.inputBox.text, NSStringFromRange(hud.inputBox.textView.selectedRange()),
                     "first responder \(hud.mirror.firstResponder === hud.inputBox.textView)", draftOnFile ?? "(no file)", boxHint,
-                    "red \(hud.inputBox.hintLabel.textColor == InputBox.notSentColour)", "\(inboxLineCount - linesBeforeFailure) line"]
+                    "red \(hud.inputBox.keyHintsLabel.textColor == InputBox.notSentColour)", "\(inboxLineCount - linesBeforeFailure) line"]
         // Act: an edit, then the inbox writable again and Return
         hud.inputBox.textView.insertText("。", replacementRange: NSRange(location: 9, length: 0))
         settle()
@@ -304,7 +304,7 @@ extension ActingCheck {
         boxText("書けない下書き W153")
         settle()
         pass(0.6)
-        let failed = [boxHint, "orange \(hud.inputBox.hintLabel.textColor == InputBox.draftNotSavedColour)"]
+        let failed = [boxHint, "orange \(hud.inputBox.keyHintsLabel.textColor == InputBox.draftNotSavedColour)"]
         let said = spoken[spokenBefore...].filter { $0 == "下書きを保存できませんでした" }
         let log = (try? String(contentsOfFile: "\(scratch)/acting.log", encoding: .utf8)) ?? ""
         // Act: the folder is gone and the text changes
@@ -497,8 +497,8 @@ extension ActingCheck {
         spin(0.05)
         bridgeGaveUp(text: "/Users/me/Desktop/a.png Issue登録", lineEnd: firstEnd)
         settle()
-        let cameBack = [hud.inputBox.text, boxHint, "red \(hud.inputBox.hintLabel.textColor == InputBox.notSentColour)",
-                        hud.label.stringValue, progress()]
+        let cameBack = [hud.inputBox.text, boxHint, "red \(hud.inputBox.keyHintsLabel.textColor == InputBox.notSentColour)",
+                        hud.sentenceLabel.stringValue, progress()]
         // Act: Return sends it again, and this time the session takes it
         hud.inputBox.press(.enter(shift: false, option: false))
         let sentAgain = [hud.inputBox.text, "\(inboxLineCount - linesBeforeFirst) lines", "said \(hud.notDeliveredNotice != nil)"]
@@ -512,7 +512,7 @@ extension ActingCheck {
         settle()
         bridgeGaveUp(text: "二通目", lineEnd: secondEnd)
         settle()
-        let writtenSince = [hud.inputBox.text, boxHint, hud.label.stringValue]
+        let writtenSince = [hud.inputBox.text, boxHint, hud.sentenceLabel.stringValue]
         // Act: a Prompt is sent, then a card's button is pressed (its line written as the card writes it), and the
         // Bridge gives the Prompt up
         startOver()
@@ -525,14 +525,14 @@ extension ActingCheck {
         spin(0.05)
         bridgeGaveUp(text: "ボタンの前に送った文", lineEnd: beforeButtonEnd)
         settle()
-        let promptBeforeButton = [hud.inputBox.text, hud.label.stringValue, progress()]
+        let promptBeforeButton = [hud.inputBox.text, hud.sentenceLabel.stringValue, progress()]
         // Act: two Prompts are sent one after the other, the Bridge gives the first up, and hands the second over
         startOver()
         let firstOfTwoEnd = send("先に送った文")
         let secondOfTwoEnd = send("後に送った文")
         bridgeGaveUp(text: "先に送った文", lineEnd: firstOfTwoEnd)
         settle()
-        let firstOfTwo = [hud.inputBox.text, hud.label.stringValue, progress()]
+        let firstOfTwo = [hud.inputBox.text, hud.sentenceLabel.stringValue, progress()]
         spin(0.05)
         bridgeAcked(through: secondOfTwoEnd)
         let secondOfTwo = progress()
@@ -544,7 +544,7 @@ extension ActingCheck {
         try? JSONSerialization.data(withJSONObject: reaching).write(to: URL(fileURLWithPath: bridgeAckPath))
         bridgeGaveUp(text: "失敗した文の次の行が届いた", lineEnd: reachedEnd)
         settle()
-        let failureWithAReachingAck = [hud.inputBox.text, hud.label.stringValue, progress()]
+        let failureWithAReachingAck = [hud.inputBox.text, hud.sentenceLabel.stringValue, progress()]
         // Act: one text is sent twice: the first arrives, the Bridge gives the second up
         startOver()
         let sameFirstEnd = send("同じ文")
@@ -569,7 +569,7 @@ extension ActingCheck {
         let stoppedEnd = send("再開してください")
         bridgeGaveUp(text: "再開してください", lineEnd: stoppedEnd)
         settle()
-        let whileStopped = [hud.inputBox.text, hud.label.stringValue]
+        let whileStopped = [hud.inputBox.text, hud.sentenceLabel.stringValue]
         Session.stop(false)
         // Act: the Bridge gives a Prompt up, and Stop is pressed right after: the Stop is on its way, as the stop
         // button notes it
@@ -579,7 +579,7 @@ extension ActingCheck {
         settle()
         Session.stop(true)
         hud.notePending("停止", route: .stop, at: Date())
-        let stopRightAfter = hud.label.stringValue
+        let stopRightAfter = hud.sentenceLabel.stringValue
         Session.stop(false)
         startOver()
         window.isKey = false
@@ -1037,9 +1037,9 @@ extension ActingCheck {
         // Act: the grip asks for 8 lines of an empty box, then gives the height back to the text
         boxText("")
         settle()
-        box.grip.onDrag?(8)
+        box.heightGrip.onDrag?(8)
         let afterGrip = ["\(box.shownLines) lines", ((try? String(contentsOfFile: mirrorInputHeightPath, encoding: .utf8)) ?? "(no file)").trimmingCharacters(in: .whitespacesAndNewlines)]
-        box.grip.onReset?()
+        box.heightGrip.onReset?()
         let afterReset = ["\(box.shownLines) lines", exists(mirrorInputHeightPath) ? "file" : "(no file)"]
         // Act: a Mirror of 240 pt, with 10 lines of text
         boxText((1...10).map { "\($0)" }.joined(separator: "\n"))
@@ -1066,11 +1066,11 @@ extension ActingCheck {
             hud.mirrorRoot.layoutSubtreeIfNeeded()
             spin(0.15)
             hud.mirrorRoot.layoutSubtreeIfNeeded()
-            let hint = box.hintLabel.frame, button = box.sendButton.frame
-            let whole = box.hintLabel.intrinsicContentSize.width <= hint.width + 0.5
+            let hint = box.keyHintsLabel.frame, button = box.sendButton.frame
+            let whole = box.keyHintsLabel.intrinsicContentSize.width <= hint.width + 0.5
             let apart = hint.maxX <= button.minX
             let buttonWhole = box.surface.bounds.contains(button) && button.width >= 56 && button.height == 24
-            rows.append("\(width): \(box.hintLabel.stringValue) / hint whole \(whole), apart \(apart), button whole \(buttonWhole)")
+            rows.append("\(width): \(box.keyHintsLabel.stringValue) / hint whole \(whole), apart \(apart), button whole \(buttonWhole)")
         }
         // Assert
         w157.equal(shown, [3, 5, 12], "the lines the box shows with no text, 5 lines and 20 lines")
@@ -1399,7 +1399,7 @@ extension ActingCheck {
         //   seam=the slider's own increment and decrement, and the grip's drag handed a built event; the box counts
         //   the value-changed notices it posts;
         //   no_claim=VoiceOver itself; a real drag (the handler's callback, as in W157);
-        //   detail=a drag of the grip there leaves the choice alone (`HeightGrip`)
+        //   detail=a drag of the grip there leaves the choice alone (`InputBoxHeightGrip`)
         var w169 = Expectation()
         // Arrange: zoom 1, a choice of 8 lines, then a Mirror 240 pt high where the box shows one line
         settings.set("mirror.zoom", 1.0)
@@ -1412,25 +1412,25 @@ extension ActingCheck {
         spin(0.1)
         /// What the slider says: its value, its least and largest value, its words, and the lines the box shows.
         func slider() -> [String] {
-            ["\(box.grip.accessibilityValue() ?? "none")", "\(box.grip.accessibilityMinValue() ?? "none")", "\(box.grip.accessibilityMaxValue() ?? "none")",
-             box.grip.accessibilityValueDescription() ?? "", "\(box.shownLines) shown"]
+            ["\(box.heightGrip.accessibilityValue() ?? "none")", "\(box.heightGrip.accessibilityMinValue() ?? "none")", "\(box.heightGrip.accessibilityMaxValue() ?? "none")",
+             box.heightGrip.accessibilityValueDescription() ?? "", "\(box.shownLines) shown"]
         }
         // Act: read the slider, step up twice and down once, then drag the grip up by three lines
         let inLowMirror = slider()
         let saidBeforeSteps = box.gripValueAnnouncements
-        _ = box.grip.accessibilityPerformIncrement()
-        _ = box.grip.accessibilityPerformIncrement()
-        _ = box.grip.accessibilityPerformDecrement()
+        _ = box.heightGrip.accessibilityPerformIncrement()
+        _ = box.heightGrip.accessibilityPerformIncrement()
+        _ = box.heightGrip.accessibilityPerformDecrement()
         let afterSteps = slider()
         let saidBySteps = box.gripValueAnnouncements - saidBeforeSteps
-        if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: box.grip.convert(NSPoint(x: 20, y: 5), to: nil), modifierFlags: [],
+        if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: box.heightGrip.convert(NSPoint(x: 20, y: 5), to: nil), modifierFlags: [],
                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: hud.mirror.windowNumber, context: nil,
                                          eventNumber: 0, clickCount: 1, pressure: 1),
-           let dragged = NSEvent.mouseEvent(with: .leftMouseDragged, location: box.grip.convert(NSPoint(x: 20, y: 5 + 3 * box.lineHeight), to: nil), modifierFlags: [],
+           let dragged = NSEvent.mouseEvent(with: .leftMouseDragged, location: box.heightGrip.convert(NSPoint(x: 20, y: 5 + 3 * box.lineHeight), to: nil), modifierFlags: [],
                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: hud.mirror.windowNumber, context: nil,
                                             eventNumber: 0, clickCount: 1, pressure: 1) {
-            box.grip.mouseDown(with: down)
-            box.grip.mouseDragged(with: dragged)
+            box.heightGrip.mouseDown(with: down)
+            box.heightGrip.mouseDragged(with: dragged)
         }
         NSCursor.arrow.set()
         let afterDrag = slider()
@@ -1469,13 +1469,13 @@ extension ActingCheck {
         // Act: read the box at rest, then with the keyboard
         let atRest = [surface.layer?.borderWidth == 1, surface.layer?.borderColor == separator,
                       surface.layer?.backgroundColor == ground, surface.layer?.backgroundColor?.alpha == 1, surface.layer?.cornerRadius == 8]
-        let hintColour = box.hintLabel.textColor == NSColor.secondaryLabelColor
+        let hintColour = box.keyHintsLabel.textColor == NSColor.secondaryLabelColor
         boxKeyboard(true, window: window)
         spin(0.1)
         let withKeyboard = [surface.layer?.borderWidth == 2, surface.layer?.borderColor == accentColour]
         let voiceOver = [box.textView.accessibilityLabel() ?? "", box.textView.accessibilityHelp() ?? "", box.sendButton.accessibilityLabel() ?? "",
-                         box.grip.accessibilityLabel() ?? "", box.grip.accessibilityRole() == .slider ? "slider" : "no slider", "\(box.grip.accessibilityValue() ?? "none")"]
-        let hintWords = box.hintLabel.stringValue
+                         box.heightGrip.accessibilityLabel() ?? "", box.heightGrip.accessibilityRole() == .slider ? "slider" : "no slider", "\(box.heightGrip.accessibilityValue() ?? "none")"]
+        let hintWords = box.keyHintsLabel.stringValue
         /// The roles of the accessibility elements under an element, in the order VoiceOver walks them.
         func roles(under element: Any) -> [NSAccessibility.Role] {
             guard let node = element as? NSAccessibilityProtocol else { return [] }
@@ -1501,10 +1501,10 @@ extension ActingCheck {
         }
         let failureContrast = [contrast(InputBox.notSentColour), contrast(InputBox.draftNotSavedColour)].map { $0 >= 4.5 }
         // Act: the sizes at zoom 1.2, then at the smallest zoom
-        let sizesAtZoom12 = [box.textView.font?.pointSize, box.hintLabel.font?.pointSize]
+        let sizesAtZoom12 = [box.textView.font?.pointSize, box.keyHintsLabel.font?.pointSize]
         settings.set("mirror.zoom", 0.6)
         spin(0.1)
-        let sizesAtZoom06 = [box.textView.font?.pointSize, box.hintLabel.font?.pointSize]
+        let sizesAtZoom06 = [box.textView.font?.pointSize, box.keyHintsLabel.font?.pointSize]
         // Assert
         w158.equal(atRest, [true, true, true, true, true],
                    "at rest: a border of 1 pt, in the separator's colour, the text background's colour, opaque, corners of 8 pt")

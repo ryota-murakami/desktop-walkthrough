@@ -26,7 +26,7 @@ extension ActingCheck {
 
     /// What the HUD shows of a draft now: the `typing` file, the status line, and the Mirror button's dot.
     private func draftSeen() -> String {
-        "typing \(exists(typingPath)), line \(hud.label.stringValue), dot \(hud.mirrorButton.badgeColor == nil ? "none" : "orange")"
+        "typing \(exists(typingPath)), line \(hud.sentenceLabel.stringValue), dot \(hud.mirrorButton.badgeColor == nil ? "none" : "orange")"
     }
 
     /// The Input box takes or loses the keyboard: it becomes or stops being the Mirror's first responder, and the
@@ -139,12 +139,12 @@ extension ActingCheck {
         w100.isTrue(paged, found: "the page hidden", expected: "the Mirror's page shown")
         boxKeyboard(true, window: window)
         boxText("この処理が失敗する理由を")
-        w100.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.typingLine }, found: draftSeen(), expected: "typing and the typing line while the box has the keyboard")
+        w100.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == self.typingLine }, found: draftSeen(), expected: "typing and the typing line while the box has the keyboard")
         boxKeyboard(false, window: window)
-        w100.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the draft's notice once the box lost the keyboard")
+        w100.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the draft's notice once the box lost the keyboard")
         clock.now += 29
         spin(0.5)
-        w100.isTrue(exists(typingPath) && hud.label.stringValue == draftNotice && hud.mirrorButton.badgeColor == nil, found: draftSeen(),
+        w100.isTrue(exists(typingPath) && hud.sentenceLabel.stringValue == draftNotice && hud.mirrorButton.badgeColor == nil, found: draftSeen(),
                     expected: "typing, the notice and no dot 29 s later")
         clock.now += 2
         w100.isTrue(reach { !exists(typingPath) && self.hud.lastMode != "typing" && self.hud.mirrorButton.badgeColor == .systemOrange },
@@ -156,11 +156,11 @@ extension ActingCheck {
         //   fails_when=the 30 s cut a box in use, or the dot stays; no_claim=a real key window (P12 of the pointer check)
         var w101 = Expectation()
         boxKeyboard(true, window: window)
-        w101.isTrue(reach { exists(typingPath) && self.hud.mirrorButton.badgeColor == nil && self.hud.label.stringValue == self.typingLine },
+        w101.isTrue(reach { exists(typingPath) && self.hud.mirrorButton.badgeColor == nil && self.hud.sentenceLabel.stringValue == self.typingLine },
                     found: draftSeen(), expected: "typing, the typing line and no dot once the box has the keyboard again")
         clock.now += 40
         spin(0.5)
-        w101.isTrue(exists(typingPath) && hud.label.stringValue == typingLine, found: draftSeen(), expected: "typing 40 s later while the box has the keyboard")
+        w101.isTrue(exists(typingPath) && hud.sentenceLabel.stringValue == typingLine, found: draftSeen(), expected: "typing 40 s later while the box has the keyboard")
         boxKeyboard(false, window: window)
         boxText("")
         w101.isTrue(reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor == nil }, found: draftSeen(), expected: "no typing and no dot once the box is empty without the keyboard")
@@ -186,12 +186,12 @@ extension ActingCheck {
             boxKeyboard(false, window: window)
             hud.refresh()
             // Assert
-            expect.equal(hud.label.stringValue, LayoutNotice.turnedOff.line, "the layout notice covers the Draft")
+            expect.equal(hud.sentenceLabel.stringValue, LayoutNotice.turnedOff.line, "the layout notice covers the Draft")
             expect.equal(Array(spoken.dropFirst(start)), [draftNotice, typingLine], "only the two visible changes")
             clock.now += 5
             hud.refresh()
             hud.refresh()
-            expect.equal(hud.label.stringValue, draftNotice, "the Draft after the notice expires")
+            expect.equal(hud.sentenceLabel.stringValue, draftNotice, "the Draft after the notice expires")
             expect.equal(Array(spoken.dropFirst(start)), [draftNotice, typingLine, draftNotice], "one more Draft announcement")
             boxText("")
             hud.refresh()
@@ -211,7 +211,7 @@ extension ActingCheck {
         w103.equal(hud.mirror.firstResponder === hud.inputBox.textView, false, "the box is the Mirror's first responder after the HUD was hidden")
         w103.equal(hud.inputBox.text, "もう少し詳しく説明してください", "the box's text after the HUD was hidden")
         hud.toggleHidden()
-        w103.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(),
+        w103.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == self.draftNotice }, found: draftSeen(),
                     expected: "typing and the notice for the draft still in the box once the HUD is shown again")
         report.record("W103", "hiding the HUD gives the box's keyboard back and lowers typing; shown again, the draft still in the box holds with the notice", w103)
 
@@ -222,7 +222,7 @@ extension ActingCheck {
         FileManager.default.createFile(atPath: mirrorSuspendPath, contents: Data())
         w104.isTrue(reach { !exists(typingPath) }, found: draftSeen(), expected: "no typing while the Mirror is concealed for a click")
         try? FileManager.default.removeItem(atPath: mirrorSuspendPath)
-        w104.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the notice once the Mirror is back")
+        w104.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the notice once the Mirror is back")
         report.record("W104", "a Mirror concealed for a click holds nothing; back within 30 s, the draft holds again", w104)
 
         // W184. Value: protects=issue 107: a click whose suspension meets the focused Input box
@@ -338,7 +338,7 @@ extension ActingCheck {
         w105.equal(hud.inputBox.text, "", "the box's text right after the Prompt was sent")
         w105.equal(((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").split(separator: "\n").count - linesBefore, 1, "lines the Prompt added to the inbox")
         boxText("次の書きかけ")
-        w105.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the notice for a new draft without the keyboard")
+        w105.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == self.draftNotice }, found: draftSeen(), expected: "typing and the notice for a new draft without the keyboard")
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()
         report.record("W105", "a sent Prompt empties the box and lowers typing at once, and a new draft without the keyboard holds with the notice", w105)
@@ -349,14 +349,14 @@ extension ActingCheck {
         //   read it in the default branch only); no_claim=the 6 s the line shows (W92)
         var w115 = Expectation()
         boxKeyboard(true, window: window)
-        w115.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == self.typingLine }, found: draftSeen(), expected: "typing and the typing line")
+        w115.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == self.typingLine }, found: draftSeen(), expected: "typing and the typing line")
         for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
         try? "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"w115-1\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"このまま進めますか\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
         w115.isTrue(reach { self.hud.askID == "w115-1" && self.hud.askOK.isEnabled }, found: "card \(hud.askID)", expected: "the card w115-1 with its answers enabled")
         if !FileManager.default.fileExists(atPath: inboxPath) { FileManager.default.createFile(atPath: inboxPath, contents: nil) }
         try? FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: inboxPath)
         hud.askOK.performClick(nil)
-        w115.equal(hud.label.stringValue, "「続ける」を送れませんでした。もう一度押してください", "the bar's line after a press that was not sent, while typing")
+        w115.equal(hud.sentenceLabel.stringValue, "「続ける」を送れませんでした。もう一度押してください", "the bar's line after a press that was not sent, while typing")
         w115.equal(exists(typingPath), true, "typing while that line shows")
         try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: inboxPath)
         for path in [askPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }

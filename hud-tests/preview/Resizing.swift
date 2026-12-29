@@ -152,7 +152,7 @@ extension PreviewCheck {
             let zoomed = panel?.panel.frame
             settings.set("explain.zoom", 1)
             try? "acme/shop@\(Fixture.commit):src/board/Board.tsx\t\(codeFilesDir)/0001.txt\n".write(toFile: table, atomically: true, encoding: .utf8)
-            let gotItsButton = reach(within: 3) { panel?.editorRow.arrangedSubviews.count == 1 }
+            let gotItsButton = reach(within: 3) { panel?.editorButtons.arrangedSubviews.count == 1 }
             let withButton = panel?.panel.frame
             // Act: as low as it goes with the button, then the text at 150 %
             if let panel { drag([.bottom], of: panel, y: 2000) }

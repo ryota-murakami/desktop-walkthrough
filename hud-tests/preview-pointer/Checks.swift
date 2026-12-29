@@ -130,7 +130,7 @@ final class PointerPreviewCheck {
     private func holdBackLinksAndEditors() {
         previews.open = { [unowned self] in self.headerOpened.append($0.absoluteString) }
         explainer.open = { [unowned self] in self.pageOpened.append($0.absoluteString) }
-        hud.notePopup.openLink = { [unowned self] in self.noteOpened.append($0.absoluteString) }
+        hud.notePanel.openLink = { [unowned self] in self.noteOpened.append($0.absoluteString) }
         previews.startEditor = { [unowned self] editor, file, line in
             self.launched.append(EditorLaunch(editor: editor.name, file: file, line: line))
             return true
@@ -186,11 +186,11 @@ final class PointerPreviewCheck {
     ///
     /// @returns AppKit screen point, or nil if the Note's page has drawn no link yet.
     private func noteLinkCenter() -> NSPoint? {
-        guard let web = views(WKWebView.self, in: hud.notePopup.panel.contentView).first(where: { !$0.isHidden }),
+        guard let web = views(WKWebView.self, in: hud.notePanel.panel.contentView).first(where: { !$0.isHidden }),
               let window = web.window else { return nil }
         var answer: Any?
         var answered = false
-        hud.notePopup.evaluate("""
+        hud.notePanel.evaluate("""
         (() => {
           const link = document.querySelector('#content a[href]');
           const box = link && link.getClientRects()[0];
@@ -216,13 +216,13 @@ final class PointerPreviewCheck {
             .write(toFile: notePagePath, atomically: true, encoding: .utf8)
         try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": 1, \"anchor\": [120, 160, 300, 40]}"
             .write(toFile: notePath, atomically: true, encoding: .utf8)
-        return reach(within: 10) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id }
+        return reach(within: 10) { self.hud.notePanel.panel.isVisible && self.hud.notePanel.openID == id }
     }
 
     /// Take the Note away, as `dw note --clear` removes its file.
     private func clearNote() {
         try? FileManager.default.removeItem(atPath: notePath)
-        reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+        reach(within: 5) { !self.hud.notePanel.panel.isVisible }
     }
 
     /// Screen point on a given row of a preview panel's code page.
@@ -254,7 +254,7 @@ final class PointerPreviewCheck {
             NSPoint(x: visible.minX + 24, y: visible.maxY - 24),
             NSPoint(x: visible.midX, y: visible.minY + 24),
         ]
-        let surfaces = [hud.panel.frame, explainer.panel.frame] + (hud.notePopup.panel.isVisible ? [hud.notePopup.panel.frame] : [])
+        let surfaces = [hud.panel.frame, explainer.panel.frame] + (hud.notePanel.panel.isVisible ? [hud.notePanel.panel.frame] : [])
             + previews.panels.filter { $0.content != nil }.map(\.panel.frame)
         return candidates.first { point in !surfaces.contains { $0.insetBy(dx: -8, dy: -8).contains(point) } }
             ?? NSPoint(x: visible.minX + 12, y: visible.minY + 12)
@@ -569,7 +569,7 @@ final class PointerPreviewCheck {
         //   off in that check), so nothing else holds the order in which a real click's mouse-down and click arrive;
         //   seam=the real pointer (CGEvent at the HID event tap, over the inert backdrop) rests on the link until the HUD
         //   holds it and shows its preview, then clicks (RealPointer.click); CodePreviews.runningApps lists PhpStorm
-        //   alone, and CodePreviews.startEditor, Explainer.open, NotePopup.openLink and CodePreviews.open only record
+        //   alone, and CodePreviews.startEditor, Explainer.open, NotePanel.openLink and CodePreviews.open only record
         //   what they were given (holdBackLinksAndEditors); local.tsv names a copy of the kept Board.tsx with three rows
         //   added at its top;
         //   no_claim=that an editor starts or that PhpStorm is installed (the launcher only records), and the clicks that
@@ -798,7 +798,7 @@ final class PointerPreviewCheck {
             // Act: the Note comes, and the click as soon as it draws its link
             let second = showNote("p22-second", markdown: markdown)
             reach(within: 5) { self.noteLinkCenter() != nil }
-            let note = clickAtRest(in: hud.notePopup.panel)
+            let note = clickAtRest(in: hud.notePanel.panel)
 
             // Assert
             expect.equal([away, back, first, second, onPage != nil, inNote != nil], [true, true, true, true, true, true], "both pages and both Notes showed and drew their link")

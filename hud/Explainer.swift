@@ -387,7 +387,7 @@ final class PageSelection {
 
 extension HUD {
     /// The surfaces Command-C can copy from. The code previews and the note first: they float over the explainer.
-    private var pageSelections: [PageSelection] { codePreviews.selections + [notePopup.selection, explainer.selection] }
+    private var pageSelections: [PageSelection] { codePreviews.selections + [notePanel.selection, explainer.selection] }
 
     /// Wire Command-C to the reading surfaces and watch where the reader clicks. Called once at launch.
     func startCopyShortcut() {
@@ -432,7 +432,7 @@ extension HUD {
 /// Why it exists: the page draws its own marks, but how far the reader is belongs where the page's
 /// number and title are, in sight while the page scrolls. Owned by {@link Explainer}, which sets
 /// it from what the page reports.
-final class ReadChip: NSView {
+final class ReadCount: NSView {
     private let label = NSTextField(labelWithString: "")
     private var width: NSLayoutConstraint?
     private var lastRead = 0
@@ -570,9 +570,9 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// The sheet the reader has before them.
     private var top: PageSheet { stacked.last ?? base }
     private var webView: ReadingWebView { top.webView }
-    private lazy var listButton = IconButton(symbol: "list.bullet", label: "解説の一覧", pointSize: 12, target: self, action: #selector(listTapped))
-    private lazy var prevButton = IconButton(symbol: "chevron.left", label: "前の解説", pointSize: 12, target: self, action: #selector(prevTapped))
-    private lazy var nextButton = IconButton(symbol: "chevron.right", label: "次の解説", pointSize: 12, target: self, action: #selector(nextTapped))
+    private lazy var pageListButton = IconButton(symbol: "list.bullet", label: "解説の一覧", pointSize: 12, target: self, action: #selector(listTapped))
+    private lazy var previousPageButton = IconButton(symbol: "chevron.left", label: "前の解説", pointSize: 12, target: self, action: #selector(prevTapped))
+    private lazy var nextPageButton = IconButton(symbol: "chevron.right", label: "次の解説", pointSize: 12, target: self, action: #selector(nextTapped))
     private lazy var zoomOut = IconButton(symbol: "minus", label: "文字を小さく", pointSize: 12, target: self, action: #selector(zoomOutTapped))
     private lazy var zoomIn = IconButton(symbol: "plus", label: "文字を大きく", pointSize: 12, target: self, action: #selector(zoomInTapped))
     private lazy var closeButton = IconButton(symbol: "xmark", label: NavigationRule.closeExplainer, pointSize: 12, target: self, action: #selector(closeTapped))
@@ -616,7 +616,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// by {@link HUD.startExplaining}.
     var onExplain: ((ExplainSelection, Int) -> ExplainRequest?)?
     /// How much of the page is marked as read (see Reading.swift): the count in the header, the line under it.
-    private let readChip = ReadChip()
+    private let readCount = ReadCount()
     private let progressLine = ProgressLine()
     /// Opens an external link in another app; replaceable in checks so no browser opens.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
@@ -706,7 +706,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         // Invisible borders on every side and corner: drag any of them to resize
         for h in handles { h.onResize = { [weak self] r in self?.resize(to: r) } }
 
-        for v in [grip, base, shade, backButton, explainWait, readChip, progressLine, listButton, prevButton, nextButton, zoomOut, zoomLabel, zoomIn, closeButton] as [NSView] {
+        for v in [grip, base, shade, backButton, explainWait, readCount, progressLine, pageListButton, previousPageButton, nextPageButton, zoomOut, zoomLabel, zoomIn, closeButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
@@ -718,9 +718,9 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         NSLayoutConstraint.activate([
             grip.topAnchor.constraint(equalTo: root.topAnchor),
             grip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            grip.trailingAnchor.constraint(equalTo: readChip.leadingAnchor, constant: -6),
-            readChip.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
-            readChip.trailingAnchor.constraint(equalTo: listButton.leadingAnchor, constant: -6),
+            grip.trailingAnchor.constraint(equalTo: readCount.leadingAnchor, constant: -6),
+            readCount.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
+            readCount.trailingAnchor.constraint(equalTo: pageListButton.leadingAnchor, constant: -6),
             // In the two points between the header and the page
             progressLine.topAnchor.constraint(equalTo: grip.bottomAnchor),
             progressLine.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 1),
@@ -744,12 +744,12 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             zoomLabel.widthAnchor.constraint(equalToConstant: 42),
             zoomOut.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
             zoomOut.trailingAnchor.constraint(equalTo: zoomLabel.leadingAnchor, constant: -2),
-            nextButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
-            nextButton.trailingAnchor.constraint(equalTo: zoomOut.leadingAnchor, constant: -12),
-            prevButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
-            prevButton.trailingAnchor.constraint(equalTo: nextButton.leadingAnchor, constant: -2),
-            listButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
-            listButton.trailingAnchor.constraint(equalTo: prevButton.leadingAnchor, constant: -6),
+            nextPageButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
+            nextPageButton.trailingAnchor.constraint(equalTo: zoomOut.leadingAnchor, constant: -12),
+            previousPageButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
+            previousPageButton.trailingAnchor.constraint(equalTo: nextPageButton.leadingAnchor, constant: -2),
+            pageListButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
+            pageListButton.trailingAnchor.constraint(equalTo: previousPageButton.leadingAnchor, constant: -6),
 
             // Clear of the 6-point edge handles: the web view sets its own cursor and would fight theirs
             base.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2),
@@ -768,13 +768,13 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             explainWait.widthAnchor.constraint(lessThanOrEqualTo: base.widthAnchor, constant: -40),
         ])
         // 28 points square: the system's size for a control on the Mac; exact frame keeps every hover square uniform
-        for button in [listButton, prevButton, nextButton, zoomOut, zoomIn, closeButton] {
+        for button in [pageListButton, previousPageButton, nextPageButton, zoomOut, zoomIn, closeButton] {
             button.hasExactFrame = true
             button.widthAnchor.constraint(equalToConstant: 28).isActive = true
             button.heightAnchor.constraint(equalToConstant: 28).isActive = true
         }
         // Under the header's buttons: a corner handle over the close button would resize on a click meant to close
-        pinEdgeHandles(handles, to: root, below: listButton)
+        pinEdgeHandles(handles, to: root, below: pageListButton)
         panel.contentView = root
         // Pages that were there before this launch (a new build, the agent restarted) are not news:
         // the newest one is loaded again, and the panel stays open or closed as the user left it
@@ -1062,9 +1062,9 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         pageLabel.stringValue = position.map { "\($0 + 1)/\(pages.count)" } ?? ""
         titleLabel.stringValue = page.map { $0.step.isEmpty ? $0.title : "【\($0.step)】\($0.title)" } ?? ""
         // Past the stacked pages, from the page they lie over
-        prevButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: -1, in: pages) != nil
-        nextButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: 1, in: pages) != nil
-        listButton.isEnabled = !pages.isEmpty
+        previousPageButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: -1, in: pages) != nil
+        nextPageButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: 1, in: pages) != nil
+        pageListButton.isEnabled = !pages.isEmpty
         backButton.isHidden = stacked.isEmpty
         if !stacked.isEmpty {
             let under = stacked.dropLast().last?.page ?? basePage
@@ -1215,7 +1215,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             item.state = page.n == shown ? .on : .off
             menu.addItem(item)
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: listButton.bounds.height + 4), in: listButton)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: pageListButton.bounds.height + 4), in: pageListButton)
     }
 
     @objc private func pagePicked(_ item: NSMenuItem) {
@@ -1511,15 +1511,15 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     /// Show how much of the page is read: the count in the header and the line under it. `total` 0 hides both.
     func setProgress(read: Int, total: Int, animated: Bool) {
-        readChip.set(read: read, total: total, animated: animated)
+        readCount.set(read: read, total: total, animated: animated)
         progressLine.isHidden = total <= 0
         progressLine.set(total > 0 ? CGFloat(read) / CGFloat(total) : 0, animated: animated)
     }
 
     /// Where the count in the header is on screen, or nil while it is not shown.
     func chipCentre() -> NSPoint? {
-        guard !readChip.isHidden, let window = readChip.window else { return nil }
-        let frame = window.convertToScreen(readChip.convert(readChip.bounds, to: nil))
+        guard !readCount.isHidden, let window = readCount.window else { return nil }
+        let frame = window.convertToScreen(readCount.convert(readCount.bounds, to: nil))
         return NSPoint(x: frame.midX, y: frame.midY)
     }
 

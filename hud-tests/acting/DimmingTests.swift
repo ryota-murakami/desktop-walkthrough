@@ -73,8 +73,8 @@ extension ActingCheck {
             expect.equal(dimming.panel?.frame, screen.frame, "the whole display")
             expect.equal(dimming.panel?.ignoresMouseEvents, true, "clicks go through")
             let level = dimming.panel?.level.rawValue ?? 0
-            expect.isTrue(level < hud.askPanel.level.rawValue && level < hud.panel.level.rawValue && level > hud.notePopup.panel.level.rawValue,
-                          found: "level \(level)", expected: "over the Note (\(hud.notePopup.panel.level.rawValue)), under the card and the bar")
+            expect.isTrue(level < hud.askPanel.level.rawValue && level < hud.panel.level.rawValue && level > hud.notePanel.panel.level.rawValue,
+                          found: "level \(level)", expected: "over the Note (\(hud.notePanel.panel.level.rawValue)), under the card and the bar")
         }
 
         // Value: protects=an explanation without a place darkens nothing;
@@ -98,10 +98,10 @@ extension ActingCheck {
             dimming.hear(.leftMouseDown, at: beside)
             dimming.hear(.leftMouseUp, at: beside)
             keepNote("dim-n", seq: 41, title: "この行の説明", height: 100, anchor: written(lines))
-            let open = reach { self.hud.refresh(); return self.hud.notePopup.isOpenAndPlaced }
+            let open = reach { self.hud.refresh(); return self.hud.notePanel.isOpenAndPlaced }
             // Act and assert
             expect.equal([open, dimmingShows()], [true, true], "the Note open, Dimming")
-            let note = hud.notePopup.panel.frame
+            let note = hud.notePanel.panel.frame
             expect.equal([isDark(middle), isDark(NSPoint(x: note.midX, y: note.midY))], [false, false], "dark: the lines, the Note")
             dimCard("dim-3", target: other)
             _ = dimmingShows()
@@ -121,7 +121,7 @@ extension ActingCheck {
             hud.refresh()
             // Assert
             expect.equal([shown, dimming.goal == 1, dimming.opacity == 1], [true, true, true], "before, wanted now, at full strength now")
-            _ = reach { self.hud.refresh(); return self.hud.notePopup.isOpenAndPlaced }
+            _ = reach { self.hud.refresh(); return self.hud.notePanel.isOpenAndPlaced }
         }
 
         // Value: protects=the screen does not stay dark for a Note nobody sees, nothing of another window is lit, the HUD's
@@ -138,7 +138,7 @@ extension ActingCheck {
             expect.equal([isDark(middle), isDark(NSPoint(x: lines.maxX - 30, y: lines.midY))], [false, true], "dark: the target, the part under the palette")
             dimming.windows = { [editor] }
             _ = dimmingShows()
-            let panel = hud.notePopup.panel, frame = panel.frame
+            let panel = hud.notePanel.panel, frame = panel.frame
             panel.setFrameOrigin(NSPoint(x: frame.minX + 30, y: frame.minY - 200))
             hud.followSurfacesWithDimming()
             expect.equal(isDark(NSPoint(x: panel.frame.midX, y: panel.frame.minY + 10)), false, "the Note where it was dragged, before the next refresh")
@@ -174,7 +174,7 @@ extension ActingCheck {
             try? FileManager.default.removeItem(atPath: askPath)
             clearNotes()
             keepNote("dim-after", seq: 45, title: "この行の説明", height: 100, anchor: written(lines))
-            _ = reach { self.hud.refresh(); return self.hud.notePopup.isOpenAndPlaced }
+            _ = reach { self.hud.refresh(); return self.hud.notePanel.isOpenAndPlaced }
         }
 
         // Value: protects=the lit place follows the window, and never lies over something else;
@@ -221,7 +221,7 @@ extension ActingCheck {
         report.test("W308", "Dimming goes while the agent acts, during Stop, with the HUD hidden and with the setting off") { expect in
             // Arrange
             keepNote("dim-n3", seq: 43, title: "この行の説明", height: 100, anchor: written(lines))
-            _ = reach { self.hud.refresh(); return self.hud.notePopup.isOpenAndPlaced }
+            _ = reach { self.hud.refresh(); return self.hud.notePanel.isOpenAndPlaced }
             try? FileManager.default.removeItem(atPath: askPath)
             var found: [String] = []
             func look(_ name: String, _ on: () -> Void, _ off: () -> Void) {

@@ -174,7 +174,7 @@ extension PreviewCheck {
             // Act: the press on the stand-in's button, with a launcher that succeeds (another supported editor that
             // runs has a button of its own, which is left alone)
             let panel = hover(Fixture.board)
-            let buttons = panel?.editorRow.arrangedSubviews.compactMap { $0 as? NSButton } ?? []
+            let buttons = panel?.editorButtons.arrangedSubviews.compactMap { $0 as? NSButton } ?? []
             let devin = buttons.first { $0.toolTip == "Devin Desktop で開く" }
             devin?.performClick(nil)
             let launched = reach(within: 5) { FileManager.default.fileExists(atPath: arguments) }
@@ -186,7 +186,7 @@ extension PreviewCheck {
             let failed = reach(within: 5) { FileManager.default.fileExists(atPath: arguments) }
             let said = reach(within: 5) {
                 self.hud.refresh()
-                return self.hud.label.stringValue.contains("Devin Desktop で開けませんでした")
+                return self.hud.sentenceLabel.stringValue.contains("Devin Desktop で開けませんでした")
             }
 
             // Assert

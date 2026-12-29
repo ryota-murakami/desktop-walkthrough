@@ -107,7 +107,7 @@ final class MirrorPointerCheck {
     }
 
     /// The hint row under the box's text, as it reads.
-    func hintRow() -> String { hud.inputBox.hintLabel.stringValue }
+    func hintRow() -> String { hud.inputBox.keyHintsLabel.stringValue }
 
     /// Put a draft in the box in place of what it holds, without a key (as a dictation tool does), the caret at
     /// `caret`, with or without the box as the Mirror's first responder.
@@ -803,12 +803,12 @@ final class MirrorPointerCheck {
         leaveDraft(caret: draftText.count, focused: true)
         other.bringToFront()
         hands.click(at: point(atCharacter: 8))
-        p12.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == "入力中：Enter で送信。画面操作は待機中です" },
-                   found: "typing \(exists(typingPath)), line \(hud.label.stringValue)", expected: "typing and the typing line while the box has the keyboard")
+        p12.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == "入力中：Enter で送信。画面操作は待機中です" },
+                   found: "typing \(exists(typingPath)), line \(hud.sentenceLabel.stringValue)", expected: "typing and the typing line while the box has the keyboard")
         other.bringToFront()
         let notice = "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"
-        p12.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == notice },
-                   found: "typing \(exists(typingPath)), line \(hud.label.stringValue)", expected: "typing and the draft's notice once TextEdit is in front")
+        p12.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == notice },
+                   found: "typing \(exists(typingPath)), line \(hud.sentenceLabel.stringValue)", expected: "typing and the draft's notice once TextEdit is in front")
         if wantsCaptures { capture(hud.panel, as: "bar-draft-notice", in: scratch) }
         clockAhead += 31
         p12.isTrue(reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor != nil },
@@ -835,7 +835,7 @@ final class MirrorPointerCheck {
         let applied = hud.applyLayout(animated: false)
         p13.isTrue(reach { exists(barLayoutPath) && self.hud.isInDefaultLayout }, found: "applied \(applied), hud-layout \(exists(barLayoutPath)), bar \(hud.panel.frame)",
                    expected: "the bar in Default Layout with hud-layout")
-        let grip = hud.panel.convertToScreen(hud.grip.convert(hud.grip.bounds, to: nil))
+        let grip = hud.panel.convertToScreen(hud.barGrip.convert(hud.barGrip.bounds, to: nil))
         let from = NSPoint(x: grip.midX, y: grip.midY)
         hands.drag(from: from, to: NSPoint(x: from.x + 120, y: from.y - 200), rest: 0.5)
         // The grip asks for the button every 50 ms, so the drag's end comes a moment after the release

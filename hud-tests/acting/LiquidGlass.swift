@@ -39,7 +39,7 @@ extension ActingCheck {
             hud.refresh()
             hud.box.layoutSubtreeIfNeeded()
             let stopFrame = hud.stopButton.convert(hud.stopButton.bounds, to: nil)
-            let labelFrame = hud.label.convert(hud.label.bounds, to: nil)
+            let labelFrame = hud.sentenceLabel.convert(hud.sentenceLabel.bounds, to: nil)
             // Act: Liquid Glass on
             settings.set("bar.liquidGlass", 1)
             guard !reduceTransparency else {
@@ -55,7 +55,7 @@ extension ActingCheck {
             hud.box.layoutSubtreeIfNeeded()
             let inGlass = (hud.barGlass?.contentView === hud.box, hud.barGlass?.superview === hud.barContent, hud.barMaterial.superview == nil)
             let movedStop = hud.stopButton.convert(hud.stopButton.bounds, to: nil)
-            let movedLabel = hud.label.convert(hud.label.bounds, to: nil)
+            let movedLabel = hud.sentenceLabel.convert(hud.sentenceLabel.bounds, to: nil)
             let runningTint = sameColour(hud.barGlass?.tintColor, hud.barGlassTintColor(stopped: false))
             // Act: Stop on, and off again
             Session.stop(true)

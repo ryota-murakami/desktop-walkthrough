@@ -59,9 +59,9 @@ private func showFirstNote(in folder: String, hud: HUD) -> Bool {
     guard (try? command.run()) != nil else { return false }
     guard reach(within: 10, { !command.isRunning }) else { command.terminate(); return false }
     let message = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    let frame = hud.notePopup.panel.frame
+    let frame = hud.notePanel.panel.frame
     let expected = "x=\(Int(floor(frame.minX))) y=\(Int(floor(frame.minY))) \(Int(frame.width))x\(Int(frame.height))"
-    return command.terminationStatus == 0 && hud.notePopup.panel.isVisible && message.contains("note: shown (First) at \(expected)")
+    return command.terminationStatus == 0 && hud.notePanel.panel.isVisible && message.contains("note: shown (First) at \(expected)")
 }
 
 /// Run as the second form of the program: one first launch of the real HUD on the folder the acting
@@ -96,7 +96,7 @@ func runFirstLaunch(folder: String) -> Never {
             let loaded = reach(within: 8) {
                 (try? String(contentsOfFile: "\(folder)/hud.log", encoding: .utf8))?.contains("note page loaded") == true
             }
-            guard loaded, !hud.notePopup.panel.isVisible, !exists(noteShownPath) else { exit(1) }
+            guard loaded, !hud.notePanel.panel.isVisible, !exists(noteShownPath) else { exit(1) }
         }
         // The first refreshes: the status line, and what the launch said
         spin(0.6)
@@ -135,13 +135,13 @@ func runFirstLaunch(folder: String) -> Never {
             "mirror": numbers(hud.mirror.frame),
             "screen": numbers(screen?.frame),
             "visible": numbers(screen?.visibleFrame),
-            "statusLine": hud.label.stringValue,
+            "statusLine": hud.sentenceLabel.stringValue,
             "spoken": spoken,
             "pid": Int(ProcessInfo.processInfo.processIdentifier),
             "explainerShownAtLaunch": explainerShownAtLaunch,
             "explainerShown": hud.explainer.panel.isVisible,
             "inputText": hud.inputBox.text,
-            "inputHint": hud.inputBox.hintLabel.stringValue,
+            "inputHint": hud.inputBox.keyHintsLabel.stringValue,
             "inputLines": hud.inputBox.shownLines,
             "typing": exists(typingPath),
             "mirrorDot": hud.mirrorButton.badgeColor != nil,

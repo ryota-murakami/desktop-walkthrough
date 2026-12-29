@@ -235,7 +235,7 @@ final class Answers {
             let page = hud.explainer.shown
             shown.append((key, "ページ \(page) を開く", stamp))
         }
-        for note in hud.notePopup.rows where note.kept {
+        for note in hud.notePanel.rows where note.kept {
             if let stamp = mtime("\(noteKeptDir)/\(note.id).json") {
                 shown.append(("note:" + note.id, "メモ「\(note.title.prefix(12))」を開く", stamp))
             }
@@ -528,7 +528,7 @@ final class Answers {
                 hud.explainer.show(n)
                 hud.explainer.bringToFront()
             } else if key.hasPrefix("note:") {
-                hud.notePopup.open(String(key.dropFirst(5)))
+                hud.notePanel.open(String(key.dropFirst(5)))
             }
             receipts.read.insert(id)
         default: return
@@ -549,13 +549,13 @@ extension HUD {
         if explainer.isInSight, explainer.shown > 0 {
             fields["page"] = "ページ \(explainer.shown)「\(explainer.title(of:explainer.shown).prefix(20))」"
         }
-        if notePopup.isOpenAndPlaced { fields["note"] = "メモ「\(notePopup.title.prefix(20))」" }
+        if notePanel.isOpenAndPlaced { fields["note"] = "メモ「\(notePanel.title.prefix(20))」" }
         return fields
     }
 
     /// A press shows one Answer on this Space. Unlike a summon it leaves focus where it is.
     @objc func showAnswer(_ sender: NSButton) {
-        let showsProgress = sender === preparingButton || (sender === askAnswerLine && answers.progressIsNewer)
+        let showsProgress = sender === answerPreparingButton || (sender === askAnswerLine && answers.progressIsNewer)
         let target = showsProgress ? answers.preparing.first : answers.unread.first ?? answers.preparing.first
         if let target { revealAnswer(target) }
     }
@@ -604,8 +604,8 @@ extension HUD {
     /// Two small controls keep unread Answers reachable after a new Status bar sentence.
     func updateAnswerButtons() {
         let buttons = [
-            (button: preparingButton, title: "質問の回答を準備中", short: "準備中", count: answers.preparing.count),
-            (button: arrivalButton, title: "回答が届きました", short: "回答", count: answers.unread.count),
+            (button: answerPreparingButton, title: "質問の回答を準備中", short: "準備中", count: answers.preparing.count),
+            (button: answerArrivedButton, title: "回答が届きました", short: "回答", count: answers.unread.count),
         ]
         /// The words with their number, which one alone does not need.
         func words(_ text: String, _ count: Int) -> String { text + (count > 1 ? " \(count)" : "") }
@@ -614,9 +614,9 @@ extension HUD {
         if !long.isEmpty {
             // The hand may have come or gone in this refresh
             box.layoutSubtreeIfNeeded()
-            let beside = screenRect(of: askButton.isHidden ? explainButton : askButton)
+            let beside = screenRect(of: askButton.isHidden ? explainerButton : askButton)
             wide = AnswerWordsRule.areLong(bar: panel.frame, trailing: Double(beside.minX - answerButtons.spacing),
-                                           width: Double(long.reduce(Self.wholeButtonWidth, +)), notches: sentenceNotches())
+                                           width: Double(long.reduce(Self.wholeLineButtonWidth, +)), notches: sentenceNotches())
         }
         for (button, title, short, count) in buttons {
             let text = words(wide ? title : short, count)

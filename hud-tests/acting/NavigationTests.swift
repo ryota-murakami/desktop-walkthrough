@@ -62,7 +62,7 @@ extension ActingCheck {
             let receipt = "\(bridgeDir)/answered.json", owner = "\(bridgeDir)/status-card", idle = "\(bridgeDir)/idle-since"
             func checkLine(_ line: String) {
                 hud.refresh()
-                expect.equal(hud.label.stringValue, line, "Status bar")
+                expect.equal(hud.sentenceLabel.stringValue, line, "Status bar")
             }
             // Act and Assert
             publish(statusPath, "古い説明")
@@ -73,7 +73,7 @@ extension ActingCheck {
             hud.stateBadge.toolTip = "セッションの状態：待機中（⌃⌥⌘S でいつでも止められます）"
             hud.applySetting("stop.hotkey")
             expect.equal(hud.stateBadge.toolTip?.contains("⌃⌥⌘S"), false, "idle hint updates without a new status")
-            expect.equal(hud.label.mark, "（4 分前）", "age without a section flow")
+            expect.equal(hud.sentenceLabel.mark, "（4 分前）", "age without a section flow")
             publish(flowPath, "注文の検索 → 保存")
             checkLine("注文の検索 → 保存")
             unlink(flowPath)
@@ -101,8 +101,8 @@ extension ActingCheck {
             checkLine("💬 チャットで質問しています。ターミナルで答えてください")
             publish(statusPath, String(repeating: "注文", count: 80))
             hud.refresh()
-            expect.equal(hud.wholeButton.isHidden, false, "long narration")
-            expect.equal(hud.wholeButton.accessibilityLabel(), "全文を表示", "Whole line")
+            expect.equal(hud.wholeLineButton.isHidden, false, "long narration")
+            expect.equal(hud.wholeLineButton.accessibilityLabel(), "全文を表示", "Whole line")
             publish(statusPath, "注文履歴")
             hud.showLayoutNotice(.applied)
             checkLine("Default Layout を適用しました（設定 → Layout）")
@@ -135,7 +135,7 @@ extension ActingCheck {
             checkLine("「次へ」がまだ届いていません（セッションが別の処理中かもしれません。チャットも確認してください）")
             hud.noteNotSent("注文履歴の続きを確認します")
             checkLine("「注文履歴の続きを確認しま…」を送れませんでした。もう一度押してください")
-            expect.equal(hud.label.sentenceWasCut, false, "the retry instruction fits")
+            expect.equal(hud.sentenceLabel.sentenceWasCut, false, "the retry instruction fits")
             hud.pendingInput = nil
             Session.busy(true)
             Session.act()
@@ -241,7 +241,7 @@ extension ActingCheck {
         report.test("W227", "the Note names its folded row, current step and remaining text") { expect in
             // Arrange
             settings.set("reading.marks", 1)
-            let panel = hud.notePopup.panel
+            let panel = hud.notePanel.panel
             let template = (try? String(contentsOfFile: "explainer/note.html", encoding: .utf8)) ?? ""
             let text = (1...42).map { "注文 \($0) の明細" }.joined(separator: "\n\n")
             let rows: [[String: Any]] = (1...10).map { i in
@@ -256,8 +256,8 @@ extension ActingCheck {
             keepNote("order", seq: 2, title: "注文の詳細", page: template.replacingOccurrences(of: "<!--DW_DATA-->", with: payload))
             hud.refresh()
             // Act and Assert
-            expect.equal(reach(within: pageLimit) { self.hud.notePopup.openID == "order" && panel.isVisible }, true, "current Note")
-            let folded = hud.notePopup.headers["list"]
+            expect.equal(reach(within: pageLimit) { self.hud.notePanel.openID == "order" && panel.isVisible }, true, "current Note")
+            let folded = hud.notePanel.headers["list"]
             expect.equal(folded?.accessibilityLabel()?.contains("注文一覧"), true, "title")
             expect.equal(folded?.accessibilityHelp(), "メモを開く", "folded row")
             expect.equal(folded?.toolTip, "メモを開く", "tooltip")
@@ -297,7 +297,7 @@ extension ActingCheck {
             hud.refresh()
             expect.equal(hud.askLabel.stringValue, question, "question")
             expect.equal([hud.askOK.label, hud.askNo.label], ["続ける", "戻る"], "two answers")
-            expect.equal(hud.label.stringValue, line, "bar and card agree")
+            expect.equal(hud.sentenceLabel.stringValue, line, "bar and card agree")
             unlink(askWaiterPath)
             hud.refresh()
             expect.equal(hud.askOK.isEnabled, true, "gone waiter")
@@ -306,7 +306,7 @@ extension ActingCheck {
             publishCard(id: "step", text: "注文を選んでください", ok: "完了", no: "戻る", line: step)
             hud.refresh()
             expect.equal(hud.askOK.label, "完了", "the user's step")
-            expect.equal(hud.label.stringValue, step, "step and next move")
+            expect.equal(hud.sentenceLabel.stringValue, step, "step and next move")
             publish(askPath, #"{"id":"reading","read":true,"text":"注文の説明を読んでください","ok":"次へ","no":"","buttons":["読んでいます"]}"#)
             hud.refresh()
             let extras = hud.askExtras.arrangedSubviews.compactMap { ($0 as? CapsuleButton)?.label }
@@ -350,7 +350,7 @@ extension ActingCheck {
             hud.refresh()
             // Act and Assert
             expect.equal(reach(within: pageLimit) { web.isReady }, true, "Mirror ready")
-            expect.equal(hud.busyLabel.stringValue, "● 作業中", "working")
+            expect.equal(hud.mirrorStateLabel.stringValue, "● 作業中", "working")
             expect.equal(reach(within: pageLimit) { self.page(window, "document.body.innerText").contains("注文 60") }, true, "latest row")
             _ = page(window, "\(scroll).scrollTop=0")
             spin(0.2)
@@ -411,10 +411,10 @@ extension ActingCheck {
             _ = hud.submitPrompt("接続していますか？")
             Session.busy(false)
             hud.refresh()
-            expect.equal(hud.busyLabel.stringValue, "○ 待機中（メッセージ待ち）", "waiting")
+            expect.equal(hud.mirrorStateLabel.stringValue, "○ 待機中（メッセージ待ち）", "waiting")
             Session.noBridge()
             hud.refresh()
-            expect.equal(hud.busyLabel.stringValue, "（Mod未接続）", "no connection")
+            expect.equal(hud.mirrorStateLabel.stringValue, "（Mod未接続）", "no connection")
             hud.answers.refresh(hud, now: Date(timeIntervalSinceNow: 121))
             status("lost", "接続が切れました。チャットを確認してください")
             settings.set("mirror.visible", 0)
@@ -483,9 +483,9 @@ extension ActingCheck {
             // Act
             publish(keyCastPath, "cmd+s\n")
             // Assert
-            expect.equal(reach { self.labels(self.hud.keyCast.panel).contains("⌘S") }, true, "key display")
+            expect.equal(reach { self.labels(self.hud.keyDisplay.panel).contains("⌘S") }, true, "key display")
             // That it leaves, not how soon: a busy runner took longer than 4 s (CI, 2026-12-24)
-            expect.equal(reach(within: 20) { !self.hud.keyCast.panel.isVisible }, true, "fades")
+            expect.equal(reach(within: 20) { !self.hud.keyDisplay.panel.isVisible }, true, "fades")
             settings.set("keycast.show", 0)
         }
     }

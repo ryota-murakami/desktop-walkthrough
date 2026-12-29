@@ -217,7 +217,7 @@ func noteShownTests(_ report: TestReport) {
     //   fails_when=a report counts as written before its write succeeded, so after one failed write the file keeps the
     //   old fit and the next tick writes nothing;
     //   seam=NoteShownLog with a writer that fails once, standing in for the file; the tick asks pending(of:) as
-    //   NotePopup.refresh does;
+    //   NotePanel.refresh does;
     //   no_claim=the panel's measure of the fit (W241) and the file system's reasons for a failed write
     report.test("U484", "a Note whose second report cannot be written reports again at the next tick") { expect in
         // Arrange: the file and a writer that fails once when asked to
@@ -257,7 +257,7 @@ func noteShownTests(_ report: TestReport) {
     //   nothing to write again;
     //   fails_when=the failed report stays pending though the panel moved on, so the next tick writes a frame or a fit
     //   the panel no longer has (dw note prints that frame);
-    //   seam=NoteShownLog with a writer that fails once; the tick asks pending(of:) as NotePopup.refresh does;
+    //   seam=NoteShownLog with a writer that fails once; the tick asks pending(of:) as NotePanel.refresh does;
     //   no_claim=the panel's measure of the fit (W241)
     report.test("U486", "a Note whose failed report is outdated by the panel going back writes nothing more") { expect in
         // Arrange: the file holds the first report
@@ -298,7 +298,7 @@ func noteShownTests(_ report: TestReport) {
     //   fails_when=the rule still counts the report as in the file it was written to, so after the file went and the
     //   rewrite failed nothing is pending and dw pause finds no fit;
     //   why_new=U484 and U486 keep the file in place: none has a file that went;
-    //   seam=NoteShownLog with a writer that fails once; the tick asks pending(of:) as NotePopup.refresh does;
+    //   seam=NoteShownLog with a writer that fails once; the tick asks pending(of:) as NotePanel.refresh does;
     //   no_claim=what removes a shown file while its Note stays (dw removes one with its Note)
     report.test("U487", "a Note whose shown file went and whose rewrite fails reports again at the next tick") { expect in
         // Arrange: the report is in its file, and then the file goes

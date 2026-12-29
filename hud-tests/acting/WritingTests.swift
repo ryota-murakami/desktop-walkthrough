@@ -119,10 +119,10 @@ extension ActingCheck {
                 try? self.filled("explainer/note.html", ["id": id, "markdown": text]).write(toFile: notePagePath, atomically: true, encoding: .utf8)
                 try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 460, \"seq\": \(seq), \"anchor\": [200, 200, 300, 40]}"
                     .write(toFile: notePath, atomically: true, encoding: .utf8)
-                reach(within: self.pageLimit) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id && exists(noteShownPath) }
+                reach(within: self.pageLimit) { self.hud.notePanel.panel.isVisible && self.hud.notePanel.openID == id && exists(noteShownPath) }
                 var answer: String?
                 reach(within: self.pageLimit) {
-                    self.hud.notePopup.evaluate("location.search + '|' + document.getElementById('content').textContent.trim()") { answer = $0 as? String }
+                    self.hud.notePanel.evaluate("location.search + '|' + document.getElementById('content').textContent.trim()") { answer = $0 as? String }
                     return answer?.contains(text) == true
                 }
                 // The height in the middle of the writing: the panel has come to rest from the Note before
@@ -131,18 +131,18 @@ extension ActingCheck {
                 var places: [Int] = []
                 reach(within: self.pageLimit) {
                     var place: Int?
-                    self.hud.notePopup.evaluate("""
+                    self.hud.notePanel.evaluate("""
                     (() => { const highlight = CSS.highlights.get('dw-unwritten'); if (!highlight) return -1; const range = document.createRange(), ahead = [...highlight][0];
                       range.setStart(document.getElementById('content'), 0); range.setEnd(ahead.startContainer, ahead.startOffset); return range.toString().trim().length; })()
                     """) { place = ($0 as? NSNumber)?.intValue ?? 0 }
                     reach(within: 2) { place != nil }
                     if let place, place > 0 { places.append(place) }
-                    if (place ?? 0) > 260 { during = self.hud.notePopup.panel.frame.height }
+                    if (place ?? 0) > 260 { during = self.hud.notePanel.panel.frame.height }
                     return place == -1
                 }
                 spin(0.5)
                 let parts = (answer ?? "|").components(separatedBy: "|")
-                return (parts[0], parts.last ?? "", [during, self.hud.notePopup.panel.frame.height], places)
+                return (parts[0], parts.last ?? "", [during, self.hud.notePanel.panel.frame.height], places)
             }
             // Act
             let first = note("w1", 30, "最初のメモです")
