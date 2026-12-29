@@ -149,8 +149,6 @@
     box.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:${radius}px`;
     const dim = node('dim');
     const strip = node('strip');
-    // The names of what plays, for the HUD's UI term label (hud/UITermLabel.swift)
-    strip.dataset.uiTerm = 'Clear banner';
     strip.append(node('k', kicker), node('t', title));
     const line = node('s');
     for (const stat of stats) { const cell = document.createElement('span'); cell.textContent = stat; line.appendChild(cell); }
@@ -184,7 +182,6 @@
   }
   async function showToast({ cx, top, kicker = '実績を解除しました', title = '', desc = '', points = '' } = {}) {
     const el = node('toast');
-    el.dataset.uiTerm = 'Achievement';
     el.style.left = `${cx}px`;
     el.style.top = `${top}px`;
     const body = node('body');
@@ -208,6 +205,8 @@
 
   // `sent` is how many effects the HUD has asked for: it comes back with "nothing left", so the HUD
   // keeps the window when another effect is already on its way
+  // The names of what plays, in GLOSSARY.md, for the HUD's UI term label (hud/UITermLabel.swift)
+  window.dwUITerms = { 'Clear banner': '.banner .strip', 'Achievement': '.toast' };
   window.fx = { banner, toast, burst, ring, sent: 0 };
   post({ type: 'fx-ready' });
 })();

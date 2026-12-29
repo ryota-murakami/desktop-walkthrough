@@ -29,15 +29,19 @@ const RIGHT = {
     'next.helpText = "次へ"',
   ],
   'explainer/page.html': [
-    "<script>mark.dataset.uiTerm = 'Prompt row';</script>",
-    '<div data-ui-term="Tool row"></div>',
+    '<script>',
+    'window.dwUITerms = {',
+    "  'Prompt row': '.prompt',",
+    `  'Tool row': 'a[href*="/x/"], .tool',`,
+    '}',
+    '</script>',
   ],
   'packages/mirror/src/UITerm.tsx': ['<div data-ui-term={name}>'],
   'packages/mirror/src/Row.tsx': ['<UITerm name="Tool row"><b /></UITerm>'],
 }
 
 // Value: protects=issue 356: the label shows no name that GLOSSARY.md does not have, wherever it is written;
-//   fails_when=a name of a view, of an attribute, of a script or of the Mirror's component is not looked up, or a name in
+//   fails_when=a name of a view, of a page's table or of the Mirror's component is not looked up, or a name in
 //   the glossary's text or in a heading of two is not found; seam=none, a tree of files; no_claim=that a name fits its part
 test('a name of a part that GLOSSARY.md does not have is named with its place, in the HUD and in its pages', () => {
   // Arrange
@@ -50,8 +54,10 @@ test('a name of a part that GLOSSARY.md does not have is named with its place, i
       '}',
     ],
     'explainer/page.html': [
-      "<script>mark.dataset.uiTerm = 'Tick';</script>",
-      '<div data-ui-term="Tool line"></div>',
+      "window.dwUITerms = { 'Tick': '.mark' }",
+      'window.dwUITermsThrough = {',
+      "  'Tool line': '#line',",
+      '}',
     ],
     'packages/mirror/src/Row.tsx': ['<UITerm name="Chip"><b /></UITerm>'],
   })
@@ -62,7 +68,7 @@ test('a name of a part that GLOSSARY.md does not have is named with its place, i
   expect(uiTermsFromTheGlossary(wrong)).toEqual([
     `hud/UITermRules.swift: "Forward button" ${say}`,
     `explainer/page.html:1: "Tick" ${say}`,
-    `explainer/page.html:2: "Tool line" ${say}`,
+    `explainer/page.html:3: "Tool line" ${say}`,
     `packages/mirror/src/Row.tsx:1: "Chip" ${say}`,
   ])
 })

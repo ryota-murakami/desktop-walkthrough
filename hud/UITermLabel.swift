@@ -30,19 +30,27 @@ final class UITermFinder {
     }
 
     /// Asked of a page: the nearest name around the place, else that of a drawing that lets the pointer through (the Reading
-    /// frame, by its line; the Reading rail), and the nearest `title`.
+    /// frame, by its line; the Reading rail), and the nearest `title`. A page of explainer/ has its names in a table by
+    /// selector (`dwUITerms`), the Mirror on its elements (`data-ui-term`).
     private static let question = """
-    const at = document.elementFromPoint(x, y);
+    const names = Object.entries(window.dwUITerms || {}), through = Object.entries(window.dwUITermsThrough || {});
     const near = (r, d) => x >= r.left - d && x <= r.right + d && y >= r.top - d && y <= r.bottom + d;
     const inner = (r, d) => x > r.left + d && x < r.right - d && y > r.top + d && y < r.bottom - d;
-    const drawn = [...document.querySelectorAll('[data-ui-term-through]')].find(e => {
-      const style = getComputedStyle(e), r = e.getBoundingClientRect();
+    const drawn = through.find(([, selector]) => {
+      const element = document.querySelector(selector);
+      if (!element) return false;
+      const style = getComputedStyle(element), r = element.getBoundingClientRect();
       if (style.visibility !== 'visible' || style.display === 'none' || +style.opacity === 0) return false;
-      return near(r, 3) && (e.dataset.uiTermThrough !== 'edge' || !inner(r, 5));
+      // Of one with a border only the border is drawn
+      return near(r, 3) && !(parseFloat(style.borderTopWidth) > 0 && inner(r, 5));
     });
-    const named = at && at.closest('button') ? at.closest('[data-ui-term]') : drawn || (at && at.closest('[data-ui-term]'));
+    const at = document.elementFromPoint(x, y);
+    let named = '';
+    for (let element = at; element && !named; element = element.parentElement) {
+      named = element.dataset?.uiTerm || (names.find(([, selector]) => element.matches(selector)) || [''])[0];
+    }
     const titled = at && at.closest('[title]');
-    return [named ? named.dataset.uiTerm : '', titled ? titled.title : ''];
+    return [drawn && !(at && at.closest('button')) ? drawn[0] : named, titled ? titled.title : ''];
     """
 
     /// Look at a place.

@@ -1,4 +1,4 @@
-import { filesOf, filesUnder, isTest, textOf } from '../lib/files.ts'
+import { filesOf, filesUnder, isTest, lineAt, textOf } from '../lib/files.ts'
 import { codeLines } from './source.ts'
 
 const RULES = 'hud/UITermRules.swift'
@@ -7,10 +7,12 @@ const HELP_TEXT = 'hud/UITerm.swift'
 /** The component that takes a name as its property. */
 const COMPONENT = 'packages/mirror/src/UITerm.tsx'
 
-/** A name a page gives one of its parts: the attribute, the property of a script, or the component of the Mirror. */
-const IN_A_PAGE = /data-ui-term="([^"]*)"|\.uiTerm = '([^']*)'|<UITerm name="([^"]*)"/g
+/** A name the Mirror gives one of its parts: the attribute, or the component. */
+const IN_THE_MIRROR = /data-ui-term="([^"]*)"|<UITerm name="([^"]*)"/g
 /** The same with something else than a name written out, which this check could not read. */
-const NOT_WRITTEN_OUT = /data-ui-term=\{|\.uiTerm = (?!')|<UITerm name=\{/
+const NOT_WRITTEN_OUT = /data-ui-term=\{|<UITerm name=\{/
+/** The table of a page of explainer/: each name with the selector of its part. */
+const TABLE = /window\.dwUITerms(?:Through)? = \{([^}]*)\}/g
 
 /**
  * Finds a name of a part of the HUD that GLOSSARY.md does not have, a name no view carries, and a tooltip written past the
@@ -32,8 +34,8 @@ export function uiTermsFromTheGlossary(root: string): string[] {
   ].map(([, id, name]) => ({ id: id!, name: name! }))
   if (names.length === 0) throw new Error(`${RULES}: no name of a part is read there`)
 
-  const pages = [
-    ...filesOf(root, 'explainer', '.html'),
+  const pages = filesOf(root, 'explainer', '.html').map((file) => ({ file, text: textOf(root, file) }))
+  const mirror = [
     ...filesUnder(
       root,
       'packages/mirror/src',
@@ -57,10 +59,20 @@ export function uiTermsFromTheGlossary(root: string): string[] {
         ? []
         : [`${RULES}: no view of hud/ has the name "${name}" (.${id})`]),
     ]),
-    ...pages.flatMap(({ file, code }) =>
+    ...pages.flatMap(({ file, text }) =>
+      [...text.matchAll(TABLE)].flatMap((table) =>
+        [...table[1]!.matchAll(/'([^'\n]+)': '/g)].flatMap((entry) =>
+          unknown(
+            `${file}:${lineAt(text, table.index + table[0].indexOf(table[1]!) + entry.index)}`,
+            entry[1]!,
+          ),
+        ),
+      ),
+    ),
+    ...mirror.flatMap(({ file, code }) =>
       code.flatMap((line, at) => [
-        ...[...line.matchAll(IN_A_PAGE)].flatMap(([, attribute, property, component]) =>
-          unknown(`${file}:${at + 1}`, attribute ?? property ?? component ?? ''),
+        ...[...line.matchAll(IN_THE_MIRROR)].flatMap(([, attribute, component]) =>
+          unknown(`${file}:${at + 1}`, attribute ?? component ?? ''),
         ),
         ...(NOT_WRITTEN_OUT.test(line)
           ? [`${file}:${at + 1}: write the name of the part out, so that this check reads it`]
