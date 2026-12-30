@@ -375,7 +375,11 @@ extension ActingCheck {
                     reach { self.label.shown == nil }
                     effects("holds = true")
                     self.hud.effects.play(name, payload, on: screen)
-                    reach(within: 15) { self.label.shown != nil }
+                    // A page that is still being loaded may never answer: a few points on, the label asks again
+                    for step in 0..<5 where self.label.shown == nil {
+                        self.label.pointer = { NSPoint(x: place.x + CGFloat(step * 8), y: place.y) }
+                        reach(within: 3) { self.label.shown != nil }
+                    }
                     let said = self.label.shown?.words
                     // It leaves by itself, and the label with it
                     effects("letGo()")
