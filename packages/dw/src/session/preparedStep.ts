@@ -9,15 +9,15 @@ import { hudAlive, inboxSize, stopOn } from './state.ts'
 
 /** The wait that a prepared step belongs to, as the waiter handed it over in the environment. */
 export interface PreparedWait {
-  /** `<pid of the waiter> <card id>`, the line of ask-waiter */
+  /** `<pid of the waiter> <Dialog id>`, the line of ask-waiter */
   owner: string
-  /** The walkthrough's generation as the card was armed */
+  /** The walkthrough's generation as the Dialog was armed */
   generation: string
-  /** The size of the Mirror's inbox as the card was armed */
+  /** The size of the Mirror's inbox as the Dialog was armed */
   inbox: number
 }
 
-/** The status of a wait whose card, walkthrough or session was replaced, and of its step. */
+/** The status of a wait whose Dialog, walkthrough or session was replaced, and of its step. */
 export const SUPERSEDED = 77
 
 /** Why a prepared step gives way. */
@@ -26,13 +26,13 @@ export type GivesWay = 75 | 76 | 130 | typeof SUPERSEDED
 /**
  * Whether the waiter may still run its prepared step: 0, or the status that says why not.
  *
- * 77: another card, walkthrough or session has taken over, or the waiter is gone. 130: Stop. 75: the user types. 76: a
- * new message. A press takes ask.json away, and the waiter's line survives it, but not a card that replaced this one.
+ * 77: another Dialog, walkthrough or session has taken over, or the waiter is gone. 130: Stop. 75: the user types. 76: a
+ * new message. A press takes ask.json away, and the waiter's line survives it, but not a Dialog that replaced this one.
  * The owner is read at every look too: another session's dw go writes its generation a moment before its name (issue
  * 185). The waiter has to be alive: one that KILL ended leaves its line (issue 197). Called by `preparedStepGate` in the
  * step, and by the waiter at each look.
  *
- * @param waiting - The card is still open: a draft in the HUD then ends nothing until the press.
+ * @param waiting - The Dialog is still open: a draft in the HUD then ends nothing until the press.
  */
 export function preparedStepStatus(dw: Dw, wait: PreparedWait, waiting = false): 0 | GivesWay {
   const { bridge, home } = dw.paths
@@ -43,7 +43,7 @@ export function preparedStepStatus(dw: Dw, wait: PreparedWait, waiting = false):
     owner !== wait.owner ||
     ownerOfAnother(dw) !== undefined ||
     !isAlive(waiter) ||
-    holdsAnotherCard(dw, card)
+    holdsAnotherDialog(dw, card)
   ) {
     return SUPERSEDED
   }
@@ -66,8 +66,8 @@ export function preparedStepGate(dw: Dw): void {
   if (status !== 0) throw new Exit(status)
 }
 
-/** Whether ask.json holds another card than this one. One read decides: a press takes the file away by rename. */
-function holdsAnotherCard(dw: Dw, card: string): boolean {
+/** Whether ask.json holds another Dialog than this one. One read decides: a press takes the file away by rename. */
+function holdsAnotherDialog(dw: Dw, card: string): boolean {
   const ask = readText(path.join(dw.paths.home, 'ask.json')) ?? ''
   return ask.trim() !== '' && !ask.includes(`"id": "${card}"`) && !ask.includes(`"id":"${card}"`)
 }

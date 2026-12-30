@@ -1,5 +1,5 @@
 // A spoken Side question (W410 to W419, W450, W451, W478, W484 to W486 and W488, issue 323): from the words to the lines the Bridge reads, and from its answer to the
-// screen, a card or nothing. The Bridge's part is tested in hooks/side.test.ts, the words themselves in VoiceTests.swift.
+// screen, a Dialog or nothing. The Bridge's part is tested in hooks/side.test.ts, the words themselves in VoiceTests.swift.
 import AppKit
 @testable import StatusHUD
 
@@ -21,9 +21,9 @@ extension ActingCheck {
     }
 
     /// What it writes about a spoken question that is none, or not known to be one (`side-spoken.json`).
-    private func bridgeSays(_ state: String, of id: String, card: String? = nil) {
+    private func bridgeSays(_ state: String, of id: String, dialog: String? = nil) {
         var verdict: [String: Any] = ["id": id, "state": state]
-        verdict["card"] = card
+        verdict["card"] = dialog
         write(["v": 1, "verdicts": [["id": "an earlier one", "state": "none"], verdict]], to: sideSpokenPath)
     }
 
@@ -43,7 +43,7 @@ extension ActingCheck {
         Session.stop(false)
         Session.endAct()
         Session.busy(false)
-        for path in [askPath, askWaiterPath, sideQuestionsPath, sideAnswerPath, sideSpokenPath] { try? FileManager.default.removeItem(atPath: path) }
+        for path in [dialogPath, dialogWaiterPath, sideQuestionsPath, sideAnswerPath, sideSpokenPath] { try? FileManager.default.removeItem(atPath: path) }
         hud.refresh()
         let world = hud.annotations.world, readWindow = hud.side.readWindow
         hud.annotations.world.mouse = { CGPoint(x: 420, y: 360) }
@@ -55,7 +55,7 @@ extension ActingCheck {
             hud.side.readWindow = readWindow
             reader()
             hud.side.sent = nil
-            for path in [askPath, askWaiterPath] { try? FileManager.default.removeItem(atPath: path) }
+            for path in [dialogPath, dialogWaiterPath] { try? FileManager.default.removeItem(atPath: path) }
             hud.refresh()
         }
         /// Speak with an ear for each of these texts, and give the microphone.
@@ -219,65 +219,65 @@ extension ActingCheck {
             expect.equal(hud.listening.notice?.text, "停止中です。再開はミラーの入力欄から", "what the bar says")
         }
 
-        /// A reading card with a `dw` that waits for it, or with none.
-        func readingCard(_ id: String, ok: String = "次へ", waits: Bool = true, isRead: Bool = true) {
-            try? #"{"id":"\#(id)","read":\#(isRead),"text":"読んでください","ok":"\#(ok)","no":"","buttons":["読んでいます"]}"#.write(toFile: askPath, atomically: true, encoding: .utf8)
-            if waits { try? "\(getpid()) \(id)".write(toFile: askWaiterPath, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(atPath: askWaiterPath) }
-            try? FileManager.default.removeItem(atPath: askAnswerPath(for: id))
+        /// A Next dialog with a `dw` that waits for it, or with none.
+        func nextDialog(_ id: String, ok: String = "次へ", waits: Bool = true, isRead: Bool = true) {
+            try? #"{"id":"\#(id)","read":\#(isRead),"text":"読んでください","ok":"\#(ok)","no":"","buttons":["読んでいます"]}"#.write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            if waits { try? "\(getpid()) \(id)".write(toFile: dialogWaiterPath, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(atPath: dialogWaiterPath) }
+            try? FileManager.default.removeItem(atPath: dialogAnswerPath(for: id))
             hud.refresh()
-            reach { self.hud.askID == id }
+            reach { self.hud.dialog.id == id }
         }
 
-        // Value: protects=issue 323: a voice presses 次へ on the card that was open as it spoke, and nothing else: not a card that
+        // Value: protects=issue 323: a voice presses 次へ on the Dialog that was open as it spoke, and nothing else: not a Dialog that
         //   came since, not another button, not during Stop, and never as a message; fails_when=a word in the room answers a
-        //   question or skips a page the user has not seen; seam=the card's files, the Bridge's file; no_claim=the
+        //   question or skips a page the user has not seen; seam=the Dialog's files, the Bridge's file; no_claim=the
         //   prepared step behind it (the dw tests)
-        report.test("W415", "次 by voice presses that very reading card, and no other card, label or stopped one") { expect in
+        report.test("W415", "次 by voice presses that very Next dialog, and no other Dialog, label or stopped one") { expect in
             defer { stopListening(); Session.stop(false) }
-            // The card that was open
-            readingCard("read-1")
+            // The Dialog that was open
+            nextDialog("read-1")
             var sound = speaking("次。")
             var id = ask("次。", on: sound)
-            expect.equal(lines.first?["card"] as? String, "read-1", "the question names the card")
+            expect.equal(lines.first?["card"] as? String, "read-1", "the question names the Dialog")
             let inbox = inboxSize
-            bridgeSays("next", of: id, card: "read-1")
-            expect.equal(try? String(contentsOfFile: askAnswerPath(for: "read-1"), encoding: .utf8).contains("ok"), true, "its answer")
+            bridgeSays("next", of: id, dialog: "read-1")
+            expect.equal(try? String(contentsOfFile: dialogAnswerPath(for: "read-1"), encoding: .utf8).contains("ok"), true, "its answer")
             stopListening()
-            // Another card came, the card is no longer waited for, its button has another name, it is no reading card, Stop is on
-            for (what, card, ok, waits, isRead, stopped) in [("another card", "read-3", "次へ", true, true, false), ("nobody waits", "read-2", "次へ", false, true, false),
-                                                             ("another label", "read-2", "完了しました", true, true, false), ("a question's card", "ask-2", "次へ", true, false, false),
+            // Another Dialog came, the Dialog is no longer waited for, its button has another name, it is no Next dialog, Stop is on
+            for (what, dialog, ok, waits, isRead, stopped) in [("another Dialog", "read-3", "次へ", true, true, false), ("nobody waits", "read-2", "次へ", false, true, false),
+                                                             ("another label", "read-2", "完了しました", true, true, false), ("a question's Dialog", "ask-2", "次へ", true, false, false),
                                                              ("Stop", "read-2", "次へ", true, true, true)] {
-                try? FileManager.default.removeItem(atPath: askPath)
+                try? FileManager.default.removeItem(atPath: dialogPath)
                 hud.refresh()
-                let spokenBeside = isRead ? "read-2" : card
-                readingCard(spokenBeside)
+                let spokenBeside = isRead ? "read-2" : dialog
+                nextDialog(spokenBeside)
                 sound = speaking("次。")
                 id = ask("次。", on: sound)
-                readingCard(card, ok: ok, waits: waits, isRead: isRead)
+                nextDialog(dialog, ok: ok, waits: waits, isRead: isRead)
                 Session.stop(stopped)
                 hud.listening.notice = nil
-                bridgeSays("next", of: id, card: spokenBeside)
-                expect.equal(exists(askAnswerPath(for: card)), false, "\(what): no answer")
+                bridgeSays("next", of: id, dialog: spokenBeside)
+                expect.equal(exists(dialogAnswerPath(for: dialog)), false, "\(what): no answer")
                 expect.equal(hud.listening.notice?.text, "次へを押せませんでした", "\(what): the bar")
                 Session.stop(false)
                 stopListening()
             }
             expect.equal(inboxSize, inbox, "nothing went into the inbox")
-            // The card came while the word was being written down
-            readingCard("read-6")
+            // The Dialog came while the word was being written down
+            nextDialog("read-6")
             sound = speaking("次。")
             sound.play(ms: 600, level: -25)
-            readingCard("read-7")
+            nextDialog("read-7")
             sound.play(ms: 300, level: -62)
             expect.equal(reach { !self.lines.isEmpty }, true, "asked")
-            expect.equal(lines.first?["card"] == nil, true, "the word was said beside another card, so it names none")
+            expect.equal(lines.first?["card"] == nil, true, "the word was said beside another Dialog, so it names none")
         }
 
-        // Value: protects=issue 323: a word that is written down late belongs to the card and the place where it was said;
-        //   fails_when=the user turned to the next card and spoke again meanwhile, and 次 presses that card unseen, or its words
+        // Value: protects=issue 323: a word that is written down late belongs to the Dialog and the place where it was said;
+        //   fails_when=the user turned to the next Dialog and spoke again meanwhile, and 次 presses that Dialog unseen, or its words
         //   stand where the pointer is now, or what another window shows goes out with them; seam=an ear whose words are late, and
         //   windows made up; no_claim=how late Apple's words come
-        report.test("W478", "words that come late name neither the next card nor the next place, and carry the window they were said over") { expect in
+        report.test("W478", "words that come late name neither the next Dialog nor the next place, and carry the window they were said over") { expect in
             let snapshot = hud.side.snapshot, before = (snapshot.read, snapshot.stamp), lock = NSLock()
             var shown = "first.ts", isUnderWay = false
             func stamp() -> WindowStamp { WindowStamp(number: 7, title: lock.withLock { shown }, frame: CGRect(x: 100, y: 60, width: 1200, height: 800)) }
@@ -289,7 +289,7 @@ extension ActingCheck {
                 return ElementList(window: window, app: "com.example.editor", stamp: now, elements: [ListedElement(role: "button", name: "in \(now.title)", frame: CGRect(x: 200, y: 200, width: 60, height: 20))], behind: [], isCut: false)
             }
             defer { (snapshot.read, snapshot.stamp) = before }
-            readingCard("read-8")
+            nextDialog("read-8")
             try? FileManager.default.removeItem(atPath: sideQuestionsPath)
             hud.side.sent = nil
             let sound = HandSound(), slow = HandEar("次。")
@@ -299,7 +299,7 @@ extension ActingCheck {
             defer { hud.annotations.world.mouse = { CGPoint(x: 420, y: 360) }; stopListening() }
             expect.equal(reach { sound.isOpen }, true, "it listens")
             spin(0.05)
-            // Act: said beside one card, and the next question beside another one, a second of quiet later. The first read still
+            // Act: said beside one Dialog, and the next question beside another one, a second of quiet later. The first read still
             // finds the tab from before
             lock.withLock { isUnderWay = true }
             sound.say()
@@ -308,7 +308,7 @@ extension ActingCheck {
             lock.withLock { shown = "second.ts" }
             spin(0.8)
             sound.play(ms: 760, level: -62)
-            readingCard("read-9")
+            nextDialog("read-9")
             hud.annotations.world.mouse = { CGPoint(x: 900, y: 500) }
             // The next ear is ready long before the next question
             spin(0.05)
@@ -321,7 +321,7 @@ extension ActingCheck {
             expect.equal(early, [], "nothing before the first words are there")
             expect.equal(said, ["ask 次。", "commit", "ask これは何。"], "each by itself, in their order")
             let asked = lines.filter { $0["kind"] as? String == "ask" }.map { $0["card"] as? String ?? "none" }
-            expect.equal(asked, ["none", "read-9"], "the cards they name")
+            expect.equal(asked, ["none", "read-9"], "the Dialogs they name")
             let windows = lines.filter { $0["kind"] as? String == "ask" }.map { line in ["before.ts", "first.ts", "second.ts"].filter { (line["elements"] as? String)?.contains("in \($0)") == true }.joined(separator: "+") }
             expect.equal(windows, ["first.ts", "second.ts"], "the windows whose lists go along")
             expect.equal(lines.filter { $0["kind"] as? String == "ask" }.map { $0["window"] != nil }, [false, true], "whose picture the Bridge may take: the first window shows another tab now")
@@ -455,18 +455,18 @@ extension ActingCheck {
         //   message; fails_when=a word in the room is told to the agent as the user's answer; seam=a waiter that ends before
         //   it looks; no_claim=how long a real dw takes
         report.test("W416", "when dw ends before it takes the press, the press is taken back and sends nothing") { expect in
-            readingCard("read-5")
+            nextDialog("read-5")
             let sound = speaking("次。")
             defer { stopListening() }
             let id = ask("次。", on: sound), inbox = inboxSize
-            bridgeSays("next", of: id, card: "read-5")
-            expect.equal(exists(askAnswerPath(for: "read-5")), true, "the answer is written")
+            bridgeSays("next", of: id, dialog: "read-5")
+            expect.equal(exists(dialogAnswerPath(for: "read-5")), true, "the answer is written")
             hud.listening.notice = nil
-            try? FileManager.default.removeItem(atPath: askWaiterPath)
-            expect.equal(reach { !exists(askAnswerPath(for: "read-5")) }, true, "and taken back")
+            try? FileManager.default.removeItem(atPath: dialogWaiterPath)
+            expect.equal(reach { !exists(dialogAnswerPath(for: "read-5")) }, true, "and taken back")
             expect.equal(reach { self.hud.listening.notice?.text == "次へを押せませんでした" }, true, "the bar says so")
             expect.equal(hud.pendingInput == nil, true, "and waits for nobody to take the press")
-            expect.equal([inboxSize == inbox, exists(askAnswerPath(for: "read-5") + ".pending")], [true, false], "nothing in the inbox, nothing left")
+            expect.equal([inboxSize == inbox, exists(dialogAnswerPath(for: "read-5") + ".pending")], [true, false], "nothing in the inbox, nothing left")
         }
 
         // Value: protects=issue 323: Stop takes back a question that is not let go yet, as it takes an answer away;
@@ -513,26 +513,31 @@ extension ActingCheck {
             let chord = hud.side.chord, keys = NSEvent.ModifierFlags(rawValue: UInt(ModifierKeys.rightOption | ModifierKeys.rightCommand))
             chord.setKeys(ModifierKeys.held(keys))
             defer { hud.applyAskKey() }
-            func press(for seconds: Double, _ held: () -> Void = {}) {
+            func hold(_ held: () -> Void) {
                 chord.modifiersChanged(keys, at: ProcessInfo.processInfo.systemUptime)
-                spin(seconds)
+                spin(0.4)
                 held()
                 chord.modifiersChanged([], at: ProcessInfo.processInfo.systemUptime)
                 spin(0.05)
             }
             expect.equal(sound.isOpen, false, "closed before the keys")
-            press(for: 0.4) {
+            hold {
                 expect.equal(reach { sound.isOpen }, true, "open while they are held")
                 sound.play(ms: 300, level: -62)
                 sound.play(ms: 600, level: -25)
             }
             expect.equal(reach { self.said == ["ask これは何。", "commit"] }, true, "asked as they are let go (\(said))")
             expect.equal([sound.isOpen, hud.side.field.isOpen], [false, false], "closed again, and no field")
-            press(for: 0.1)
+            // Short by the times of its events, with no wait between them: GitHub's runner stands still for a second at times,
+            // and a wait of 0.1 s became a hold (issue 364)
+            let down = ProcessInfo.processInfo.systemUptime
+            chord.modifiersChanged(keys, at: down)
+            chord.modifiersChanged([], at: down + 0.1)
+            reach { hud.side.field.isOpen }
             expect.equal([sound.isOpen, hud.side.field.isOpen], [false, true], "a short press opens the field and no microphone")
             hud.side.field.close(keepsText: false)
             // Off while the keys are held, let go, and on again
-            press(for: 0.4) {
+            hold {
                 expect.equal(reach { sound.isOpen }, true, "held once more")
                 settings.set(VoiceRule.setting, 0)
                 expect.equal(reach { !sound.isOpen }, true, "off closes it")

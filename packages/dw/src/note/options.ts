@@ -123,7 +123,7 @@ export function noteAsk(dw: Dw, args: readonly string[]): NoteAsk {
  *
  * Why it exists: `--code=a.ts:3` once took the place of the file named before it, and the Note showed the option (issue 300).
  * A text that only begins as an option does (`--color=always keeps the colours`) is a text. Called for each word that is none of
- * dw note's options, also for a prepared Note before its card opens.
+ * dw note's options, also for a prepared Note before its Dialog opens.
  */
 export function unknownOption(word: string): string | undefined {
   const [, name = '', value] = /^(--[a-z][a-z-]*)(=.*)?$/s.exec(word) ?? []
@@ -136,7 +136,7 @@ export function unknownOption(word: string): string | undefined {
 
 const isValued = (word: string): word is Valued => Object.hasOwn(VALUED, word)
 
-/** A step's name and place show in a row, on the reading card and in a list on a Pause's page. */
+/** A step's name and place show in a row, on the Next dialog and in a list on a Pause's page. */
 const oneLine = (text: string): string => text.replace(/[\r\n\t]/g, ' ')
 
 /** A step's name is its Note's title unless one is given. */
@@ -162,7 +162,7 @@ export type NoteOptions = Pick<
 /**
  * What dw note refuses among its options before it reads anything; undefined when they can go together.
  *
- * One rule for dw note, and for the check of a prepared Note before its card opens (issue 172).
+ * One rule for dw note, and for the check of a prepared Note before its Dialog opens (issue 172).
  */
 export function noteOptionsRefusal(options: NoteOptions): string | undefined {
   const { step, keep, first, replace, place, planned, stepKey, stepExpect, anchor, width, code } = options
@@ -192,7 +192,7 @@ export function noteOptionsRefusal(options: NoteOptions): string | undefined {
 /**
  * Whether this dw note marks lines in an IDE, which takes the keyboard and needs a demonstration.
  *
- * It reads the words as `noteAsk` does: a title that says `--code` is a title. Called by the dispatcher and by a card that
+ * It reads the words as `noteAsk` does: a title that says `--code` is a title. Called by the dispatcher and by a Dialog that
  * is asked to run a prepared Note.
  *
  * @param args - What stands after `note`.

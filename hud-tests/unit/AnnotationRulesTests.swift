@@ -93,11 +93,11 @@ func annotationRuleTests(_ report: TestReport) {
     // Value: protects=the two blocks of the recording that were wider than their strip and hid the name they explained;
     //   fails_when=the wide form is laid over the target or the narrow one is not tried; seam=none
     report.test("U616", "words too wide for the free strip take their narrower form") { expect in
-        let card = CGRect(x: 628, y: 400, width: 800, height: 60)
+        let dialog = CGRect(x: 628, y: 400, width: 800, height: 60)
         let taken = [CGRect(x: 0, y: 60, width: 340, height: 1050), CGRect(x: 340, y: 60, width: 1388, height: 330), CGRect(x: 340, y: 470, width: 1388, height: 640), CGRect(x: 1440, y: 390, width: 288, height: 80)]
-        let place = AnnotationRule.place(sizes: [CGSize(width: 363, height: 71), CGSize(width: 260, height: 71)], target: card, area: area, taken: taken)
+        let place = AnnotationRule.place(sizes: [CGSize(width: 363, height: 71), CGSize(width: 260, height: 71)], target: dialog, area: area, taken: taken)
         expect.equal(place?.size, 1, "the narrower form")
-        expect.equal(place.map { $0.frame.maxX <= card.minX - 6 && $0.frame.minX >= 340 }, true, "in the strip")
+        expect.equal(place.map { $0.frame.maxX <= dialog.minX - 6 && $0.frame.minX >= 340 }, true, "in the strip")
     }
 
     // Value: protects=free space is used before text is covered; fails_when=the nearest side wins though it hides a

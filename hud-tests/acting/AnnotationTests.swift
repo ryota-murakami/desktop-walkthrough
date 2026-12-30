@@ -1,4 +1,4 @@
-// Annotations and the Guide pointer (W374 to W396, issue 319): the real stage of the HUD, driven by a clock of the check and
+// Annotations and the Guide pointer (W374 to W396, issue 319; W515 beside a Note): the real stage of the HUD, driven by a clock of the check and
 // by things in apps that the check makes up. How it looks and what a real app does with it is read from a video in the VM.
 import AppKit
 @testable import StatusHUD
@@ -83,7 +83,7 @@ extension ActingCheck {
         Session.endAct()
         Session.busy(false)
         clearNotes()
-        try? FileManager.default.removeItem(atPath: askPath)
+        try? FileManager.default.removeItem(atPath: dialogPath)
         hud.refresh()
         var now = 1000.0
         let real = stage.world
@@ -115,6 +115,27 @@ extension ActingCheck {
             pass(1)
         }
         let button = CGRect(x: 300, y: 400, width: 84, height: 26)
+
+        // Value: protects=issue 356: an Annotation and the Guide pointer have their names, though their window lies over the whole
+        //   display and hears no pointer; fails_when=the window is asked for as one, or the room around the arrow counts;
+        //   seam=the request file as dw writes it, the check's clock and the label's pointer; no_claim=a real pointer (P29)
+        report.test("W519", "the UI term label names an Annotation and the Guide pointer") { expect in
+            guard let screen = NSScreen.main else { return expect.isTrue(false, found: "no display", expected: "one") }
+            var words: String?, arrow: String?, beside: String?
+            self.withUITerms {
+                self.annotate("term", "@300,400,84,26\nこの列で並べ替えます")
+                pass(1)
+                let block = self.blocks.first?.block ?? .zero, tip = self.arrow?.point ?? .zero
+                func seen(_ x: CGFloat, _ y: CGFloat) -> String? { self.rest(at: NSPoint(x: x, y: screen.frame.maxY - y))?.words }
+                words = seen(block.midX, block.midY)
+                arrow = seen(tip.x + 5, tip.y + 6)
+                beside = seen(tip.x - 12, tip.y - 12)
+            }
+            empty()
+            expect.equal(words, "Annotation", "on the words")
+            expect.equal(arrow, "Guide pointer", "on the arrow")
+            expect.isTrue(beside != "Guide pointer" && beside != "Annotation", found: beside ?? "nothing", expected: "no name of the two in the room around the arrow")
+        }
 
         // Value: protects=issue 319: a few words stand beside a rectangle with the pointer on it, outside a Demonstration, and
         //   dw hears of it; fails_when=nothing is drawn, the target is covered, the app in front loses the keyboard, or
@@ -329,7 +350,7 @@ extension ActingCheck {
             empty()
         }
 
-        // Value: protects=the pointer never points at the Mirror or a card while the words speak of an app behind it;
+        // Value: protects=the pointer never points at the Mirror or a Dialog while the words speak of an app behind it;
         //   fails_when=what lies under the HUD's own window counts as in view; seam=a made-up window over the target
         report.test("W392", "a target under a window of the HUD hides its Annotation, or is said to be covered") { expect in
             apps.put("Save", .at(button))
@@ -654,19 +675,19 @@ extension ActingCheck {
             empty()
         }
 
-        // Value: protects=what is pointed at is never in the dark; fails_when=the card's Dimming leaves the target dark, or words
-        //   alone darken a bright screen; seam=the real Prompt card and Dimming; no_claim=the depth of the dark (W160)
-        report.test("W381", "the target of an Annotation is lit while a card darkens the screen") { expect in
+        // Value: protects=what is pointed at is never in the dark; fails_when=the Dialog's Dimming leaves the target dark, or words
+        //   alone darken a bright screen; seam=the real Dialog and Dimming; no_claim=the depth of the dark (W160)
+        report.test("W381", "the target of an Annotation is lit while a Dialog darkens the screen") { expect in
             let windows = self.hud.dimming.windows
             self.hud.dimming.windows = { [DimmingWindow(number: 700_002, frame: NSScreen.main?.frame ?? .zero)] }
             defer { self.hud.dimming.windows = windows }
-            // Act: words alone, then with a card about another place
+            // Act: words alone, then with a Dialog about another place
             self.annotate("alone", "@300,400,84,26\nここです")
             pass(1)
             self.hud.updateDimming()
             let alone = self.hud.dimming.tracker.explanation?.id ?? "none"
-            let card: [String: Any] = ["id": "dim", "text": "この行を読んでください", "ok": "次へ", "no": "", "icon": "📖", "buttons": [], "read": true, "anchor": [700, 600, 200, 40]]
-            try? JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: askPath), options: .atomic)
+            let dialog: [String: Any] = ["id": "dim", "text": "この行を読んでください", "ok": "次へ", "no": "", "icon": "📖", "buttons": [], "read": true, "anchor": [700, 600, 200, 40]]
+            try? JSONSerialization.data(withJSONObject: dialog).write(to: URL(fileURLWithPath: dialogPath), options: .atomic)
             self.hud.refresh()
             let before = self.hud.dimming.tracker.explanation?.id ?? "none"
             self.annotate("lit", "@300,400,84,26\nここです")
@@ -674,11 +695,11 @@ extension ActingCheck {
             self.hud.updateDimming()
             let height = NSScreen.main?.frame.maxY ?? 0
             // Assert
-            expect.equal(alone, "none", "what is lit without a card")
-            expect.equal(before, "card dim", "what is lit with the card alone")
+            expect.equal(alone, "none", "what is lit without a Dialog")
+            expect.equal(before, "dialog dim", "what is lit with the Dialog alone")
             expect.equal(self.hud.dimming.tracker.explanation?.id ?? "none", "annotation lit 0", "what is explained last")
             expect.equal(self.hud.dimming.tracker.explanation?.target ?? .zero, NSRect(x: 300, y: height - 426, width: 84, height: 26), "its place")
-            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: dialogPath)
             self.hud.refresh()
             empty()
         }
@@ -893,6 +914,26 @@ extension ActingCheck {
             expect.equal(after, 0, "after a click in its app")
             expect.equal(kept, ["保存はここです"], "what an ended script leaves")
             expect.equal(self.blocks.count, 0, "after a key in its app")
+            empty()
+        }
+
+        // Value: protects=issue 354: in a Programming Walkthrough the words and a Note about the same lines can both be read
+        //   fails_when=the Note panel is placed without a look at the words, which lie in front of it and hide its title
+        //   seam=the made-up place of the target, a Note as dw note --keep writes it; no_claim=every arrangement of a real screen
+        report.test("W515", "a Note about the lines that words stand beside does not open under them") { expect in
+            // Arrange
+            apps.put("Save", .at(button))
+            self.annotate("beside", "@\"Save\"\n保存はここです")
+            pass(1.5)
+            let words = self.hud.annotationWords()
+            // Act
+            self.keepNote("w515", seq: 1, title: "保存", anchor: [button.minX, button.minY, button.width, button.height].map(Double.init))
+            reach(within: 10) { self.hud.notePanel.openID == "w515" && self.hud.notePanel.isOpenAndPlaced }
+            let panel = self.hud.notePanel.panel.frame
+            // Assert
+            expect.equal(words.count, 1, "blocks of words on the screen")
+            expect.isTrue(words.allSatisfy { !$0.intersects(panel) }, found: "words at \(words), the Note at \(panel)", expected: "side by side")
+            self.clearNotes()
             empty()
         }
     }

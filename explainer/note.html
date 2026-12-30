@@ -147,6 +147,13 @@
     window.dwRecheckCodeLink = () => links.recheck();
   }
   /** Put a text into the Note: the Note's own, or an earlier step's when the reader presses that step. */
+  // The names of the page's parts in GLOSSARY.md, for the HUD's UI term label (hud/UITermLabel.swift)
+  window.dwUITerms = {
+    'Understood button': '#understood button',
+    'Stepper': '#stepper, #viewing',
+    'More line': '#more',
+    'Code link': 'a[href^="https://github.com/"][href*="/blob/"]',
+  };
   function showText(markdown) {
     if (window.dwPointer) window.dwPointer();
     if (window.marked) {

@@ -76,7 +76,7 @@ extension HUD {
             self.side.snapshot.refresh(app)
         }
         side.field.onKeyboard = { [weak self] takes in
-            // An Enter that the HUD holds for a reading card would press 次へ out of the middle of the question
+            // An Enter that the HUD holds for a Next dialog would press 次へ out of the middle of the question
             if takes, let self { self.enterNext.take(false, now: self.actingClock()) }
         }
         // Its keys are no sign that the user went on in the app: the words out there are what the question is about
@@ -248,8 +248,8 @@ extension HUD {
             let seen = QuestionFieldRule.inView(page: page, blocks: blocks)
             hud.append("Explainer page \(page) \"\(explainer.title(of: page))\"\(seen.isEmpty ? "" : " (in view: \(seen))")")
         }
-        if notePopup.isOpenAndPlaced { hud.append("Note \"\(notePopup.title)\"") }
-        if !askID.isEmpty { hud.append("\(askIsReadingCard ? "reading card" : "card") \"\(QuestionFieldRule.oneLine(askLabel.stringValue, 300))\"") }
+        if notePanel.isOpenAndPlaced { hud.append("Note \"\(notePanel.title)\"") }
+        if !dialog.id.isEmpty { hud.append("\(dialog.isNext ? "Next dialog" : "dialog") \"\(QuestionFieldRule.oneLine(dialog.label.stringValue, 300))\"") }
         if !lastSentence.isEmpty { hud.append("bar \"\(QuestionFieldRule.oneLine(lastSentence, 200))\"") }
         return QuestionFieldRule.screen(app: app, window: window, hud: hud, page: page, blocks: page > 0 ? blocks : [],
                                         selection: page > 0 ? explainer.selection.selected : "")

@@ -20,7 +20,12 @@ export const OF_A_WALKTHROUGH = [
   'go-notice',
   'go-checks',
   'go-rules',
-  // The Prompt card, its waiter and its answer
+  // The user's yes to the banner, for this walkthrough alone (dw ask --banner)
+  'banner-granted',
+  // What it said of the two switches (issue 354)
+  'surfaces-told',
+  '.surfaces-told.*',
+  // The Dialog, its waiter and its answer
   'bridge/acting',
   // The Annotations asked for, and how far each request is (issue 319)
   'bridge/annotate',
@@ -40,6 +45,8 @@ export const OF_A_WALKTHROUGH = [
   'ask.json',
   'ask-waiter',
   'ask-answer.*',
+  // A question that the HUD held as it crashed at the press (issue 366)
+  '.ask-pressed.json',
   'ask-step-file',
   // The Notes, those that answered a question too (issue 78), and the run of steps (issue 81)
   'explain/note.json',

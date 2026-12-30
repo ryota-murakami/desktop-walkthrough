@@ -30,7 +30,7 @@ extension PreviewCheck {
     /// The web view of the Explainer's page.
     private var pageView: WKWebView? { views(WKWebView.self, in: explainer.panel.contentView).first }
     /// The web view of the open Note.
-    private var noteView: WKWebView? { views(WKWebView.self, in: hud.notePopup.panel.contentView).first { !$0.isHidden } }
+    private var noteView: WKWebView? { views(WKWebView.self, in: hud.notePanel.panel.contentView).first { !$0.isHidden } }
     /// The URL of a fixture link, as the page writes it.
     private func url(_ link: FixtureLink) -> String { "https://github.com/acme/shop/blob/\(Fixture.commit)/\(link.href)" }
 
@@ -85,7 +85,7 @@ extension PreviewCheck {
         hand(.leftMouseUp)
         reach(within: 5) {
             [self.launched.count, self.explainerOpened.count, self.noteOpened.count, self.opened.count] != before
-                || (endsWithNotice && self.hud.notePopup.noticeLine() != nil)
+                || (endsWithNotice && self.hud.notePanel.noticeLine() != nil)
         }
         spin(0.2)
         return ClickResult(editors: Array(launched.dropFirst(before[0])), page: explainerOpened.dropFirst(before[1]).map(\.absoluteString),
@@ -124,13 +124,13 @@ extension PreviewCheck {
             .write(toFile: notePagePath, atomically: true, encoding: .utf8)
         try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": 1, \"anchor\": [120, 160, 300, 40]}"
             .write(toFile: notePath, atomically: true, encoding: .utf8)
-        return reach(within: 10) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id }
+        return reach(within: 10) { self.hud.notePanel.panel.isVisible && self.hud.notePanel.openID == id }
     }
 
     /// Take the Note away, as `dw note --clear` removes its file.
     private func takeNoteAway() {
         try? FileManager.default.removeItem(atPath: notePath)
-        reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+        reach(within: 5) { !self.hud.notePanel.panel.isVisible }
     }
 
     /// Let PhpStorm run alone, with no icon, while a case runs. The check's machine runs no editor of the list.
@@ -161,7 +161,7 @@ extension PreviewCheck {
     /// Forget the line the Status bar shows for a click: a narration that is written again ends it.
     private func forgetNotice() {
         try? "The preview check is running".write(toFile: statusPath, atomically: true, encoding: .utf8)
-        reach { self.hud.notePopup.noticeLine() == nil }
+        reach { self.hud.notePanel.noticeLine() == nil }
     }
 
     /// Take the entry of a link's file out of `explain/code/index.json`, as it is before `dw` has read the file: an earlier case
@@ -227,7 +227,7 @@ extension PreviewCheck {
             // Act: the file is here and PhpStorm runs; from the page, for a link not read yet and for one over 1 MB, then from a Note
             let laterHint = hint(hover(later))
             let laterClick = click(later, in: pageView)
-            let warning = hud.notePopup.noticeLine()
+            let warning = hud.notePanel.noticeLine()
             startOver()
             let largeHint = hint(hover(tooLarge))
             let largeClick = click(tooLarge, in: pageView)
@@ -242,21 +242,21 @@ extension PreviewCheck {
             try? FileManager.default.removeItem(atPath: table)
             let withoutFile = reach(within: 3) { hint(open) == github }
             let hintWithoutFile = hint(open)
-            let buttonsWithoutFile = open?.editorRow.arrangedSubviews.count
+            let buttonsWithoutFile = open?.editorButtons.arrangedSubviews.count
             try? rows?.write(to: URL(fileURLWithPath: table), options: .atomic)
             let withFileAgain = reach(within: 3) { hint(open) == editor }
             let hintWithFileAgain = hint(open)
-            let buttonsWithFile = open?.editorRow.arrangedSubviews.compactMap(\.toolTip)
+            let buttonsWithFile = open?.editorButtons.arrangedSubviews.compactMap(\.toolTip)
             // Act: WebStorm starts too; then the editor the row does not name quits. Which of the two that is depends on the
             // editor last in front on this machine, so the order is asked for (U480 holds it)
             let both = ["com.jetbrains.PhpStorm", "com.jetbrains.WebStorm"], order = CodeEditor.running(both, last: lastCodeEditor)
             let named = "リンクをクリックすると \(order[0].name) で開きます"
             previews.runningApps = { both.map { ($0, { nil }) } }
-            let withTwoEditors = reach(within: 3) { hint(open) == named && open?.editorRow.arrangedSubviews.count == 2 }
-            let buttonsOfTwo = open?.editorRow.arrangedSubviews.compactMap(\.toolTip)
+            let withTwoEditors = reach(within: 3) { hint(open) == named && open?.editorButtons.arrangedSubviews.count == 2 }
+            let buttonsOfTwo = open?.editorButtons.arrangedSubviews.compactMap(\.toolTip)
             previews.runningApps = { [(order[0].bundleID, { nil })] }
-            let withOneEditor = reach(within: 3) { open?.editorRow.arrangedSubviews.count == 1 }
-            let buttonsOfOne = open?.editorRow.arrangedSubviews.compactMap(\.toolTip), hintOfOne = hint(open)
+            let withOneEditor = reach(within: 3) { open?.editorButtons.arrangedSubviews.count == 1 }
+            let buttonsOfOne = open?.editorButtons.arrangedSubviews.compactMap(\.toolTip), hintOfOne = hint(open)
             previews.runningApps = { [] }
             let withoutEditor = reach(within: 3) { hint(open) == github }
             let hintWithoutEditor = hint(open)
@@ -407,7 +407,7 @@ extension PreviewCheck {
             // Act: the page reports the link, and the click comes in the Note
             _ = noteView.flatMap { answer("dwPointer()", in: $0) }
             let pageReported = rest(on: Fixture.board)
-            let inTheNote = startsFor(hud.notePopup.openInEditor)
+            let inTheNote = startsFor(hud.notePanel.openInEditor)
             // Act: dw names another file for the page's link once the click has found this one
             previews.runningApps = {
                 _ = self.give(self.boardMoved(by: 6), as: "Board-named-later.tsx", for: [Fixture.board], in: "local/page-1.tsv")
@@ -483,14 +483,14 @@ extension PreviewCheck {
             forgetNotice()
             let newOnTask = click(new, in: noteView)
             let sharedOnTask = click(shared, in: noteView)
-            let wordOnTask = hud.notePopup.noticeLine()
+            let wordOnTask = hud.notePanel.noticeLine()
             let unreadOnTask = click(unread, in: noteView)
-            let wordForUnread = hud.notePopup.noticeLine()
+            let wordForUnread = hud.notePanel.noticeLine()
             // Act: the worktree takes another branch, and dw does not run
             let left = check(out: ["-b", "other", "main"])
             let newAfterwards = click(new, in: noteView)
             let sharedAfterwards = click(shared, in: noteView)
-            let wordAfterwards = hud.notePopup.noticeLine()
+            let wordAfterwards = hud.notePanel.noticeLine()
             // Act: the worktree is back, and the preview of the first link opens before dw has written its row
             let back = check(out: ["task"])
             startOver()
@@ -504,10 +504,10 @@ extension PreviewCheck {
             }
             reach(within: 5) { self.previews.unpinned?.isDrawn == true }
             let preview = previews.unpinned
-            let buttonsBeforeTheRow = preview?.editorRow.arrangedSubviews.count
+            let buttonsBeforeTheRow = preview?.editorButtons.arrangedSubviews.count
             try? rows?.write(to: URL(fileURLWithPath: table), options: .atomic)
-            reach(within: 3) { (preview?.editorRow.arrangedSubviews.count ?? 0) > 0 }
-            let buttonsWithTheRow = preview?.editorRow.arrangedSubviews.compactMap(\.toolTip)
+            reach(within: 3) { (preview?.editorButtons.arrangedSubviews.count ?? 0) > 0 }
+            let buttonsWithTheRow = preview?.editorButtons.arrangedSubviews.compactMap(\.toolTip)
 
             // Assert
             func started(_ file: String, _ line: Int) -> ClickResult { ClickResult(editors: [EditorLaunch(editor: "PhpStorm", file: file, line: line)]) }
@@ -554,8 +554,8 @@ extension PreviewCheck {
             /// What a press on the first editor button of a preview did, once the Status bar has a line for it
             func press(_ panel: CodePreviewPanel?) -> ClickResult {
                 let before = [launched.count, explainerOpened.count, noteOpened.count, opened.count]
-                (panel?.editorRow.arrangedSubviews.first as? NSButton)?.performClick(nil)
-                reach(within: 5) { self.hud.notePopup.noticeLine() != nil }
+                (panel?.editorButtons.arrangedSubviews.first as? NSButton)?.performClick(nil)
+                reach(within: 5) { self.hud.notePanel.noticeLine() != nil }
                 spin(0.2)
                 return ClickResult(editors: Array(launched.dropFirst(before[0])), page: explainerOpened.dropFirst(before[1]).map(\.absoluteString),
                                    note: noteOpened.dropFirst(before[2]).map(\.absoluteString), header: opened.dropFirst(before[3]).map(\.absoluteString))
@@ -564,13 +564,13 @@ extension PreviewCheck {
             // Act: the file goes while its preview is open; a press on the button, then a click on the link
             forgetNotice()
             let panel = hover(Fixture.board)
-            let buttons = panel?.editorRow.arrangedSubviews.count
+            let buttons = panel?.editorButtons.arrangedSubviews.count
             try? FileManager.default.removeItem(atPath: file)
             let pressed = press(panel)
-            let wordAfterPress = hud.notePopup.noticeLine()
+            let wordAfterPress = hud.notePanel.noticeLine()
             forgetNotice()
             let clicked = click(Fixture.board, in: pageView)
-            let wordAfterClick = hud.notePopup.noticeLine()
+            let wordAfterClick = hud.notePanel.noticeLine()
             // Act: the file is back and cannot be read; a click on the link
             startOver()
             _ = give(text, as: "Board-that-goes.tsx", for: [Fixture.board])
@@ -578,7 +578,7 @@ extension PreviewCheck {
             forgetNotice()
             let place = pageView.flatMap { middle(of: Fixture.board.href, in: $0) }
             let unreadable = place.flatMap { place in pageView.map { click(at: place, in: $0, endsWithNotice: true) } }
-            let wordForUnreadable = hud.notePopup.noticeLine()
+            let wordForUnreadable = hud.notePanel.noticeLine()
 
             // Assert
             expect.equal(buttons, 1, "editor buttons of the preview while the file was there")

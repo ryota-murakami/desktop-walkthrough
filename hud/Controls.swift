@@ -19,7 +19,7 @@ final class IconButton: NSButton {
     /// Background while `isActive` (nil uses a translucent white plate).
     var activeFill: NSColor? = nil { didSet { updateLook() } }
     /// Colour of a dot at the button's corner, nil for none: what the button stands for waits out of
-    /// sight (the hand button while an open question is not before the user).
+    /// sight (the Dialog button while an open question is not before the user).
     var badgeColor: NSColor? {
         didSet {
             guard oldValue != badgeColor else { return }
@@ -43,11 +43,11 @@ final class IconButton: NSButton {
     /// microphone, which shows five states and the level of a voice. Set by {@link IconButton.show}.
     private var look: (symbol: String, tint: NSColor?, level: Double?)?
     /// The tooltip the button had before the flash: it has it again when the flash ends.
-    private var toolTipBeforeFlash: String?
+    private var helpTextBeforeFlash: String?
     /// True when the flash's tooltip stays after the symbol returns (e.g. a refused copy write).
-    private var keepToolTipAfterFlash = false
+    private var keepHelpTextAfterFlash = false
     /// True while a flash or a retained failure tooltip owns the button's tooltip.
-    var hasFlashToolTip: Bool { flashing != nil || keepToolTipAfterFlash }
+    var hasFlashHelpText: Bool { flashing != nil || keepHelpTextAfterFlash }
     /// Ends the flash; cancelled by a second flash and by {@link IconButton.endFlash}.
     private var flashTimer: Timer?
     /// True while the mouse button is held on it.
@@ -77,7 +77,7 @@ final class IconButton: NSButton {
         title = ""
         imagePosition = .imageOnly
         imageScaling = .scaleNone
-        toolTip = label
+        helpText = label
         setAccessibilityLabel(label)
         wantsLayer = true
         layer?.cornerRadius = 8
@@ -141,19 +141,19 @@ final class IconButton: NSButton {
     /// @param tint - That symbol's colour.
     /// @param text - Tooltip meanwhile: what the press did.
     /// @param seconds - How long it shows. A second flash before then starts the time over.
-    /// @param keepToolTip - True to keep `text` in the tooltip after the symbol restores (e.g. a refused copy).
+    /// @param keepHelpText - True to keep `text` in the tooltip after the symbol restores (e.g. a refused copy).
     ///
     /// @example
     /// ```swift
-    /// copyButton.flash(symbol: "checkmark", tint: explainAccent, toolTip: "コピーしました", seconds: 1.2)
+    /// copyButton.flash(symbol: "checkmark", tint: explainAccent, helpText: "コピーしました", seconds: 1.2)
     /// ```
-    func flash(symbol: String, tint: NSColor, toolTip text: String, seconds: TimeInterval, keepToolTip: Bool = false) {
+    func flash(symbol: String, tint: NSColor, helpText text: String, seconds: TimeInterval, keepHelpText: Bool = false) {
         flashTimer?.invalidate()
         // A flash over a flash keeps the tooltip from before the first
-        if flashing == nil && !keepToolTipAfterFlash { toolTipBeforeFlash = toolTip }
+        if flashing == nil && !keepHelpTextAfterFlash { helpTextBeforeFlash = helpText }
         flashing = (symbol, tint)
-        keepToolTipAfterFlash = keepToolTip
-        toolTip = text
+        keepHelpTextAfterFlash = keepHelpText
+        helpText = text
         updateLook()
         let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
             self?.finishFlashTimer()
@@ -169,7 +169,7 @@ final class IconButton: NSButton {
         flashTimer = nil
         guard flashing != nil else { return }
         flashing = nil
-        if !keepToolTipAfterFlash { toolTip = toolTipBeforeFlash }
+        if !keepHelpTextAfterFlash { helpText = helpTextBeforeFlash }
         updateLook()
     }
 
@@ -178,11 +178,11 @@ final class IconButton: NSButton {
     func endFlash() {
         flashTimer?.invalidate()
         flashTimer = nil
-        let hadKept = keepToolTipAfterFlash
-        keepToolTipAfterFlash = false
+        let hadKept = keepHelpTextAfterFlash
+        keepHelpTextAfterFlash = false
         guard flashing != nil || hadKept else { return }
         flashing = nil
-        if let before = toolTipBeforeFlash { toolTip = before }
+        if let before = helpTextBeforeFlash { helpText = before }
         updateLook()
     }
 
@@ -246,7 +246,7 @@ final class BadgeDot: NSView {
 /// system's colour for the primary control) or one of the other buttons (a quiet plate).
 ///
 /// Why it exists: a system push button's bezel turns grey in a panel that is never the key window,
-/// and it is not as tall as a button drawn by hand. Every button of the prompt card is this one
+/// and it is not as tall as a button drawn by hand. Every button of the Dialog is this one
 /// control instead: the same size, told apart by style, with the hover and press states a custom
 /// button owes the user. Created by {@link HUD} for the two answers and the feedback buttons.
 final class CapsuleButton: NSButton {
@@ -265,8 +265,8 @@ final class CapsuleButton: NSButton {
     private var isPressed = false { didSet { if oldValue != isPressed { updateLook() } } }
     private var trackingArea: NSTrackingArea?
 
-    /// A light that swells and fades around the button: the next move is here. Set by the prompt card
-    /// while the page in front is read to its end ({@link HUD.updateAskBreathing}).
+    /// A light that swells and fades around the button: the next move is here. Set by the Dialog
+    /// while the page in front is read to its end ({@link HUD.updateDialogBreathing}).
     var isBreathing = false {
         didSet {
             guard oldValue != isBreathing else { return }
@@ -447,7 +447,7 @@ final class StopButton: NSButton {
             .font: NSFont.systemFont(ofSize: 14, weight: .bold), .foregroundColor: NSColor.white,
         ])
         let hint = settings.isOn("stop.hotkey") ? "（\(ShortcutConflictRule.stopDisplay) でも止められます）" : ""
-        toolTip = pending ? label : (value ? "停止を解除します（メッセージを送っても解除されます）" : "エージェントの処理を今すぐ止めます" + hint)
+        helpText = pending ? label : (value ? "停止を解除します（メッセージを送っても解除されます）" : "エージェントの処理を今すぐ止めます" + hint)
         // The visible title is just "停止": give assistive tools the full meaning
         setAccessibilityTitle(label)
         setAccessibilityLabel(label)
@@ -556,6 +556,8 @@ func sectionHeading(_ title: String) -> NSTextField {
 /// Why it exists: every setting is shown the same way, whatever its kind; the settings card only
 /// places the list. Created by {@link SettingsList}.
 final class SettingRow: NSView {
+    /// Height of a row whose title takes one line.
+    static let minimumHeight: CGFloat = 30
     let setting: Setting
     private let store: SettingsStore
     private var toggle: HUDSwitch?
@@ -578,6 +580,7 @@ final class SettingRow: NSView {
         self.store = store
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        uiTerm = .settingRow
 
         let icon = NSImageView()
         icon.image = NSImage(systemSymbolName: setting.symbol, accessibilityDescription: nil)?
@@ -634,7 +637,7 @@ final class SettingRow: NSView {
                 control.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
                 body = column
             } else {
-                // Room for a title of eight characters beside a scroll bar that always shows
+                // Room for a title of eight characters
                 control.widthAnchor.constraint(equalToConstant: 116).isActive = true
                 line.addArrangedSubview(control)
                 line.addArrangedSubview(value)
@@ -703,6 +706,8 @@ final class SettingRow: NSView {
             body.trailingAnchor.constraint(equalTo: trailingAnchor),
             body.topAnchor.constraint(equalTo: topAnchor, constant: 3),
             body.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+            // As high as the highest control (a pull-down button), whatever the row holds: the rows keep one distance
+            heightAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumHeight),
         ])
         sync()
     }
@@ -710,8 +715,7 @@ final class SettingRow: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     /// Give a title too long for the room beside its switch a second line: cut off, it did not say what the switch does.
-    /// Decided from the width the row got, which a scroll bar that always shows makes narrower; a title that fits keeps the
-    /// height of one line.
+    /// Decided from the width the row got; a title that fits keeps the height of one line.
     override func layout() {
         super.layout()
         // The row's own width: the views inside it have theirs from the layout before
@@ -728,7 +732,7 @@ final class SettingRow: NSView {
         toggle?.isOn = store.isOn(setting.id)
         if setting.id == "bar.liquidGlass" {
             toggle?.isEnabled = !DisplayOptions.reduceTransparency
-            toggle?.toolTip = DisplayOptions.reduceTransparency ? "「透明度を下げる」がオンのため利用できません" : nil
+            toggle?.helpText = DisplayOptions.reduceTransparency ? "「透明度を下げる」がオンのため利用できません" : nil
         }
         if let slider, abs(slider.doubleValue - store.value(setting.id)) > 0.0001 { slider.doubleValue = store.value(setting.id) }
         // "Reduce transparency" makes every surface opaque and leaves the border its line alone: the sliders of what is
@@ -787,6 +791,9 @@ final class SettingRow: NSView {
 /// Why it exists: the settings UI is this list in a container; a different container (a panel with
 /// panes, say) can reuse it. It keeps its rows in step with the store on its own.
 final class SettingsList: NSStackView {
+    /// Between two rows of a group; over the heading of the next group; between a heading and its first row. A heading stands
+    /// much nearer to its own group than to the one above, so that the groups can be told apart while the list scrolls.
+    private static let rowGap: CGFloat = 2, groupGap: CGFloat = 22, headingGap: CGFloat = 6
     private var rows: [SettingRow] = []
     private var observer: NSObjectProtocol?
 
@@ -800,16 +807,16 @@ final class SettingsList: NSStackView {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
-        spacing = 2
+        spacing = Self.rowGap
         translatesAutoresizingMaskIntoConstraints = false
         for section in sections {
-            let items = SettingsStore.registry.filter { $0.section == section.id && include($0) }
+            let items = SettingsStore.registry.filter { $0.isListed && $0.section == section.id && include($0) }
             guard !items.isEmpty else { continue }
             if showHeadings {
                 let heading = sectionHeading(section.title)
-                if let last = arrangedSubviews.last { setCustomSpacing(12, after: last) }
+                if let last = arrangedSubviews.last { setCustomSpacing(Self.groupGap, after: last) }
                 addArrangedSubview(heading)
-                setCustomSpacing(4, after: heading)
+                setCustomSpacing(Self.headingGap, after: heading)
             }
             for item in items {
                 let row = SettingRow(item, store: store, compact: compact)
@@ -955,9 +962,13 @@ final class FlippedView: NSView {
 
 /// Wrap a settings list (or any tall view) so it scrolls when its container is shorter than it.
 ///
-/// - Parameter inset: Padding around the content inside the scroll view.
+/// - Parameters:
+///   - inset: Padding around the content inside the scroll view.
+///   - sideMargin: Room kept free on the left and the right instead of `inset`, for the scroll bar to lie in. The content is
+///     then as wide beside every kind of scroll bar: one that floats over the list and one with a place of its own (17 pt)
+///     take the same room. Nil: the content gets narrower beside the second kind.
 /// - Returns: A transparent scroll view; pin it wherever the list should appear.
-func makeScrollable(_ content: NSView, inset: CGFloat) -> NSScrollView {
+func makeScrollable(_ content: NSView, inset: CGFloat, sideMargin: CGFloat? = nil) -> NSScrollView {
     let scroll = NSScrollView()
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
@@ -972,8 +983,10 @@ func makeScrollable(_ content: NSView, inset: CGFloat) -> NSScrollView {
         document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
         document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
         document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-        content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: inset),
-        content.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -inset),
+        content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: sideMargin ?? inset),
+        // Measured from the scroll view itself: a scroll bar with a place of its own takes that from the document's width
+        sideMargin.map { content.widthAnchor.constraint(equalTo: scroll.widthAnchor, constant: -2 * $0) }
+            ?? content.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -inset),
         content.topAnchor.constraint(equalTo: document.topAnchor, constant: inset),
         content.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -inset),
     ])
@@ -1003,7 +1016,7 @@ func allowCursorInBackground() {
 /// and the HUD's panels are never that, because they must not take focus from the app being
 /// demonstrated. So an edge could be dragged, but nothing showed it. A tracking area that is always
 /// active sets the cursor directly instead, which the window server accepts from the HUD after
-/// {@link allowCursorInBackground}. Subclassed by every resize handle and drag handle of the HUD.
+/// {@link allowCursorInBackground}. Subclassed by every resize handle and Grip of the HUD.
 class HoverCursorView: NSView {
     /// The shape to show over this view. Subclasses override it.
     var hoverCursor: NSCursor { .arrow }
@@ -1114,7 +1127,7 @@ final class StateBadge: NSView {
         icon.contentTintColor = look.tint
         text.stringValue = look.label
         layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
-        toolTip = "セッションの状態：\(look.label)" + (settings.isOn("stop.hotkey") ? "（\(ShortcutConflictRule.stopDisplay) でいつでも止められます）" : "")
+        helpText = "セッションの状態：\(look.label)" + (settings.isOn("stop.hotkey") ? "（\(ShortcutConflictRule.stopDisplay) でいつでも止められます）" : "")
         setAccessibilityLabel("状態：\(look.label)")
     }
 

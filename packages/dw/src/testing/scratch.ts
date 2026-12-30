@@ -101,6 +101,8 @@ export class Scratch {
     for (const folder of [this.state, this.records, this.bin, this.home, path.join(this.folder, 'tmp')]) {
       mkdirSync(folder, { recursive: true })
     }
+    // As a user who switched it on: `dw note` has tests of its own for the banner as installed, which is off (issue 354)
+    writeFileSync(path.join(this.state, 'settings.json'), '{"note.on": 1}\n')
     this.env = {
       HOME: this.home,
       PATH: `${this.bin}:${process.env['PATH']}`,

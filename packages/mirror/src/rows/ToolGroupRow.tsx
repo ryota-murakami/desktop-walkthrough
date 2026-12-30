@@ -1,6 +1,7 @@
 import type { ToolGroupRow as ToolGroupRowData } from '@dw/protocol'
 
 import { Dim, GLYPH, Gutter, RowLayout, themeColor } from '../terminal'
+import { UITerm } from '../UITerm'
 import { formatDuration } from './duration'
 import { AgentGroup } from './tools/AgentGroup'
 import { Strong } from './tools/blocks'
@@ -44,7 +45,11 @@ export function ToolGroupRow({ row }: { row: ToolGroupRowData }) {
   const visible = row.calls.filter((call) => !isRowlessTool(call.tool))
   // A group of agent calls has its own layout
   if (visible.length > 1 && visible.every((call) => call.tool === 'Agent' || call.tool === 'Task')) {
-    return <AgentGroup calls={visible} isActive={row.isActive} />
+    return (
+      <UITerm name="Tool group row">
+        <AgentGroup calls={visible} isActive={row.isActive} />
+      </UITerm>
+    )
   }
   const { clauses, failed } = summarizeGroup(row.calls, row.isActive, row.thoughtMs)
   // Only calls that draw no row, and no thinking: the group draws nothing either
@@ -66,7 +71,7 @@ export function ToolGroupRow({ row }: { row: ToolGroupRowData }) {
     </>
   )
   return (
-    <div className="tool-call">
+    <div className="tool-call" data-ui-term="Tool group row">
       <RowLayout
         marker={row.isActive || failed > 0 ? GLYPH.bullet : ' '}
         markerColor={failed > 0 ? themeColor('error') : themeColor('inactive')}

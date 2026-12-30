@@ -57,7 +57,7 @@ test('two dw note --keep leave both Notes on file with their ids, the Note witho
     '001-最初の質問.md': '一つ目の答え\n',
     '002-次の質問.md': '二つ目の答え\n',
   })
-  expect(scratch.journal('notes')).toContain('💡 メモ「最初の質問」 → notes/001-最初の質問.md\n')
+  expect(scratch.journal('notes')).toContain('💡 説明バナー「最初の質問」 → notes/001-最初の質問.md\n')
 })
 
 // Value: protects=issue 78: a kept Note's page loads the libraries from explain/vendor, one folder up
@@ -229,7 +229,7 @@ test("dw note shows and keeps a title and a text with a token in them as they ar
   expect(kept?.note.title).toBe(`${token} の説明`)
   expect(scratch.read(`explain/kept/${kept?.note.id}.html`)).toContain(`鍵は ${token} です`)
   expect(Object.values(recordedNotes(scratch))).toEqual([`鍵は ${token} です\n`])
-  expect(scratch.journal('notes')).toContain(`💡 メモ「${token} の説明」`)
+  expect(scratch.journal('notes')).toContain(`💡 説明バナー「${token} の説明」`)
   expect(readdirSync(scratch.at('bin'))).toEqual([])
 })
 

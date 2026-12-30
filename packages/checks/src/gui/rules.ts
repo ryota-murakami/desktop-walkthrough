@@ -28,4 +28,6 @@ export const RULE_SOURCES = [
   'hud/AnnotationView.swift',
   'hud/GuidePointer.swift',
   'hud/VoiceRules.swift',
+  'hud/UITermRules.swift',
+  'hud/UITerm.swift',
 ] as const

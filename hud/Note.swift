@@ -60,8 +60,8 @@ final class NoteRowsView: NSView {
 /// Why it exists: a press on it opens its row, and a press that moves 3 pt or more drags the panel. The
 /// window server's drag (`performDrag`) returns at once and may send no release, so a press could not be
 /// told from a drag after it: the header moves the panel itself and knows when the button goes up.
-/// Made by {@link NotePopup} for each Note.
-final class NoteRowHeader: HoverCursorView {
+/// Made by {@link NotePanel} for each Note.
+final class NoteHeader: HoverCursorView {
     /// Where the pointer is on screen. A property so that the acting check can hold it (W108).
     static var pointer: () -> NSPoint = { NSEvent.mouseLocation }
     let id: String
@@ -77,9 +77,9 @@ final class NoteRowHeader: HoverCursorView {
     let linesLabel = NSTextField(labelWithString: "")
     let placeLabel = NSTextField(labelWithString: "")
     /// Shown once the reader pressed "理解した" in the open row (see Reading.swift).
-    let doneBadge = NSTextField(labelWithString: "✓ 理解")
-    private var doneBadgeWidth: NSLayoutConstraint?
-    private(set) lazy var closeButton = IconButton(symbol: "xmark", label: "メモを閉じる", pointSize: 12, target: self, action: #selector(closeTapped))
+    let readingMark = NSTextField(labelWithString: "✓ 理解")
+    private var readingMarkWidth: NSLayoutConstraint?
+    private(set) lazy var closeButton = IconButton(symbol: "xmark", label: "説明バナーを閉じる", pointSize: 12, target: self, action: #selector(closeTapped))
     private(set) var isOpen = false
     /// Where the press began and where the panel was then; nil while no press is held.
     private var press: (pointer: NSPoint, origin: NSPoint)?
@@ -104,19 +104,22 @@ final class NoteRowHeader: HoverCursorView {
             label.setContentCompressionResistancePriority(.required, for: .horizontal)
             label.setContentHuggingPriority(.required, for: .horizontal)
         }
-        doneBadge.font = .systemFont(ofSize: 11, weight: .semibold)
-        doneBadge.textColor = NSColor(calibratedRed: 0.16, green: 0.11, blue: 0, alpha: 1)
-        doneBadge.alignment = .center
-        doneBadge.wantsLayer = true
-        doneBadge.layer?.cornerRadius = 8
-        doneBadge.isHidden = true
+        readingMark.font = .systemFont(ofSize: 11, weight: .semibold)
+        readingMark.textColor = NSColor(calibratedRed: 0.16, green: 0.11, blue: 0, alpha: 1)
+        readingMark.alignment = .center
+        readingMark.wantsLayer = true
+        readingMark.layer?.cornerRadius = 8
+        readingMark.isHidden = true
         closeButton.hasExactFrame = true
-        for v in [chevron, titleLabel, linesLabel, placeLabel, doneBadge, closeButton] as [NSView] {
+        uiTerm = .noteHeader
+        closeButton.uiTerm = .closeButton
+        readingMark.uiTerm = .readingMark
+        for v in [chevron, titleLabel, linesLabel, placeLabel, readingMark, closeButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
-        let badgeWidth = doneBadge.widthAnchor.constraint(equalToConstant: 0)
-        doneBadgeWidth = badgeWidth
+        let badgeWidth = readingMark.widthAnchor.constraint(equalToConstant: 0)
+        readingMarkWidth = badgeWidth
         NSLayoutConstraint.activate([
             chevron.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -127,11 +130,11 @@ final class NoteRowHeader: HoverCursorView {
             linesLabel.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
             placeLabel.leadingAnchor.constraint(greaterThanOrEqualTo: linesLabel.trailingAnchor, constant: 8),
             placeLabel.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
-            doneBadge.leadingAnchor.constraint(equalTo: placeLabel.trailingAnchor, constant: 6),
-            doneBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
-            doneBadge.heightAnchor.constraint(equalToConstant: 17),
+            readingMark.leadingAnchor.constraint(equalTo: placeLabel.trailingAnchor, constant: 6),
+            readingMark.centerYAnchor.constraint(equalTo: centerYAnchor),
+            readingMark.heightAnchor.constraint(equalToConstant: 17),
             badgeWidth,
-            closeButton.leadingAnchor.constraint(equalTo: doneBadge.trailingAnchor, constant: 2),
+            closeButton.leadingAnchor.constraint(equalTo: readingMark.trailingAnchor, constant: 2),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 28),
@@ -147,10 +150,10 @@ final class NoteRowHeader: HoverCursorView {
     func show(_ note: HeldNote, place: String?, label: String, open: Bool) {
         isOpen = open
         titleLabel.stringValue = NoteRule.shownTitle(note.row.title)
-        toolTip = open ? nil : NavigationRule.openNote
+        helpText = open ? nil : NavigationRule.openNote
         // A folded row's title can be cut too: its tooltip keeps the whole title, with how to open the Note under it
-        titleLabel.toolTip = open ? titleLabel.stringValue : "\(titleLabel.stringValue)\n\(NavigationRule.openNote)"
-        setAccessibilityHelp(toolTip)
+        titleLabel.helpText = open ? titleLabel.stringValue : "\(titleLabel.stringValue)\n\(NavigationRule.openNote)"
+        setAccessibilityHelp(helpText)
         linesLabel.stringValue = note.lines.map { NoteRule.linesText($0, checked: note.linesChecked) } ?? ""
         placeLabel.stringValue = place ?? ""
         chevron.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
@@ -162,8 +165,8 @@ final class NoteRowHeader: HoverCursorView {
 
     /// The badge "✓ 理解" in the header of the open row.
     func showDone(_ shown: Bool) {
-        doneBadge.isHidden = !shown
-        doneBadgeWidth?.constant = shown ? 50 : 0
+        readingMark.isHidden = !shown
+        readingMarkWidth?.constant = shown ? 50 : 0
     }
 
     /// Colours: the open row's title in the Note's yellow, a folded one's dimmer. Called by {@link show}.
@@ -171,7 +174,7 @@ final class NoteRowHeader: HoverCursorView {
         let colour = isOpen ? noteHeadingColor : NSColor.secondaryLabelColor
         titleLabel.textColor = colour
         chevron.contentTintColor = colour
-        doneBadge.layer?.backgroundColor = noteAccent.hudCG
+        readingMark.layer?.backgroundColor = noteAccent.hudCG
         needsDisplay = true
     }
 
@@ -226,8 +229,8 @@ final class NoteRowHeader: HoverCursorView {
 /// answer to the first (issue 78). The rows stay in their order from top to bottom (kept Notes oldest
 /// first, the Note without `--keep` last); a Note that arrives opens and the one before it folds; a
 /// press on a folded header opens that Note in its place. Created and owned by {@link HUD};
-/// {@link HUD.refresh} calls {@link NotePopup.refresh} on every tick to pick up what `dw note` wrote.
-final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, NSWindowDelegate {
+/// {@link HUD.refresh} calls {@link NotePanel.refresh} on every tick to pick up what `dw note` wrote.
+final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, NSWindowDelegate {
     private static let headerHeight = CGFloat(NoteRule.headerHeight)
 
     let panel = ReadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -259,10 +262,10 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// Opens a link of the Note in another app; replaceable in checks so no browser opens, as {@link Explainer.open} is.
     var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Opens the code link a click came from in an editor, and says whether it did: false, or nil before it
-    /// is set, leaves the click to {@link NotePopup.openLink}. Set by {@link CodePreviews.attach}; asked first by
+    /// is set, leaves the click to {@link NotePanel.openLink}. Set by {@link CodePreviews.attach}; asked first by
     /// `webView(_:decidePolicyFor:decisionHandler:)`, as {@link Explainer.openInEditor} is.
     var openInEditor: ((URL) -> Bool)?
-    private(set) var headers: [String: NoteRowHeader] = [:]
+    private(set) var headers: [String: NoteHeader] = [:]
     /// Height of each Note's page in points, once its page reported it.
     private var heights: [String: CGFloat] = [:]
     /// The report last written to each Note's shown file ({@link NoteShownLog}).
@@ -274,8 +277,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// The anchor the panel was last placed beside: Default Layout places it there again ({@link placeAgain}).
     private var placementAnchor: NSRect?
     /// What the status bar says for 4 s after a sixth kept Note closed the oldest, from when, on
-    /// {@link NotePopup.clock}, and the time `status.txt` was last written then.
-    private var notice: (text: String, since: TimeInterval, statusStamp: Date?, askStamp: Date?)?
+    /// {@link NotePanel.clock}, and the time `status.txt` was last written then.
+    private var notice: (text: String, since: TimeInterval, statusStamp: Date?, dialogStamp: Date?)?
     /// The open Note's selection, for Command-C (see {@link PageSelection}).
     private(set) lazy var selection = PageSelection(panel: panel, webView: webView)
     /// "理解した" was pressed in the open Note: its id and title.
@@ -298,6 +301,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// The area of a screen the panel may take: {@link HUD.usableFrame}, handed over by the HUD at
     /// launch. The whole screen until then.
     var usableFrame: (NSScreen) -> NSRect = { $0.frame }
+    /// Where words of Annotations stand, handed over by the HUD at launch: they lie in front of the panel, often beside
+    /// the same lines.
+    var writtenWords: () -> [NSRect] = { [] }
     /// The Status bar's frame and whether it is in Default Layout, handed over by the HUD at launch.
     var barFrame: () -> NSRect = { .zero }
     var barInLayout: () -> Bool = { false }
@@ -355,6 +361,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         webView.isHidden = true
         root.addSubview(webView)
         panel.contentView = root
+        root.uiTerm = .note
         // Start WebKit while the panel is hidden. No Note or frame file belongs to this page.
         let page = "\(explainDir)/note-preload.html"
         if exists(page) {
@@ -379,6 +386,14 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if let open = openID, let report = shownLog.pending(of: open) { reportShown(report.frame) }
     }
 
+    /// The switch moved: the panel goes at once, or comes back with the Notes that are still there. Called by
+    /// {@link HUD.applySetting}.
+    func switched() {
+        showOrHide()
+        // The bar may have moved over its place meanwhile: a layout places only the surfaces it sees
+        placeAgain()
+    }
+
     /// Order the panel in or out for the Note that is open, and write the moment an arrived Note is on screen.
     ///
     /// Called on every refresh tick, and at once when the open Note's page said how high it is: the Note then
@@ -388,8 +403,10 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         // user is looking at when `dw note` runs: the one of the app it points into
         // A row the reader opens in a panel on screen keeps the panel there while its page loads: only a Note that
         // arrives waits out of sight for its height
-        let wanted = openID.map { (heights[$0] ?? 0) > 0 || (panel.isVisible && !placesBesideAnchor) } ?? false
-        // Out of the way while `dw click-xy` clicks: a floating card would swallow a click that lands on it.
+        // Never while the user has the banner switched off, whatever dw wrote (issue 354)
+        let wanted = settings.isOn("note.on")
+            && (openID.map { (heights[$0] ?? 0) > 0 || (panel.isVisible && !placesBesideAnchor) } ?? false)
+        // Out of the way while `dw click-xy` clicks: a floating panel would swallow a click that lands on it.
         // Concealed before it is ordered in: a note that opens while the HUD is hidden never shows
         panel.setConcealed(exists(mirrorSuspendPath))
         if wanted, !panel.isVisible { panel.orderFrontRegardless() }
@@ -484,9 +501,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if (heights[open] ?? 0) > 0, !placesBesideAnchor { reframe(animated: panel.isVisible) } else { layoutRows() }
     }
 
-    private func makeHeader(_ id: String) -> NoteRowHeader {
-        let header = NoteRowHeader(id: id)
-        header.toolTip = nil
+    private func makeHeader(_ id: String) -> NoteHeader {
+        let header = NoteHeader(id: id)
+        header.helpText = nil
         header.onOpen = { [weak self] in self?.open(id) }
         header.onClose = { [weak self] in self?.close(id) }
         header.onDragEnd = { [weak self] in self?.handleDragged() }
@@ -539,9 +556,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     /// The frames of the headers and of the open Note's page in a panel of `size`.
-    private func rowFrames(in size: NSSize) -> (headers: [(NoteRowHeader, NSRect)], page: NSRect?) {
+    private func rowFrames(in size: NSSize) -> (headers: [(NoteHeader, NSRect)], page: NSRect?) {
         let page = max(0, size.height - Self.headerHeight * CGFloat(rows.count) - 2)
-        var y: CGFloat = 0, frames: [(NoteRowHeader, NSRect)] = [], pageFrame: NSRect?
+        var y: CGFloat = 0, frames: [(NoteHeader, NSRect)] = [], pageFrame: NSRect?
         for row in rows {
             guard let header = headers[row.id] else { continue }
             frames.append((header, NSRect(x: 0, y: y, width: size.width, height: Self.headerHeight)))
@@ -605,7 +622,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if let anchor = held.anchor {
             // Beside the code first (nothing is covered), else under it, else over it
             frame = popupFrame(size: size, anchor: anchor, visible: visible, sides: [.right, .below, .above, .left], gap: 10,
-                               minHeight: CGFloat(NoteRule.leastHeight(rows: rows.count, panelHeight: height)))
+                               minHeight: CGFloat(NoteRule.leastHeight(rows: rows.count, panelHeight: height)), avoiding: writtenWords())
         } else {
             frame = NSRect(x: visible.maxX - size.width - 24, y: visible.minY + 24, width: size.width, height: size.height)
         }
@@ -655,7 +672,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     /// Put a closed Note or a failed editor jump on the Status bar until the next narration.
     func showNotice(_ line: String) {
-        notice = (line, clock(), mtime(statusPath), mtime(askPath))
+        notice = (line, clock(), mtime(statusPath), mtime(dialogPath))
     }
 
     /// The latest editor warning or the notice that a sixth kept Note closed the oldest.
@@ -667,8 +684,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     func noticeLine() -> String? {
         guard let notice else { return nil }
         // A narration replaces it sooner; the time is up otherwise
-        // A narration, or a card that opens, replaces the notice. The card's time is the file's, not the HUD clock.
-        guard mtime(statusPath) == notice.statusStamp, mtime(askPath) == notice.askStamp,
+        // A narration, or a Dialog that opens, replaces the notice. The Dialog's time is the file's, not the HUD clock.
+        guard mtime(statusPath) == notice.statusStamp, mtime(dialogPath) == notice.dialogStamp,
               clock() - notice.since < NoteRule.noticeSeconds else {
             self.notice = nil
             return nil

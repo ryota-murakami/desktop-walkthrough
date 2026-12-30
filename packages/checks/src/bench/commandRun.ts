@@ -78,7 +78,7 @@ async function walkthrough(stage: Stage, bridge: BridgeLines, name: string): Pro
     : ['note', fixture('step-2.md'), '--step', 'second']
   // The prepared step: one tool call that waits for the press and shows the next Note behind it
   bridge.mark('tool.start', 'waiting')
-  const waiting = ['wait-user', '--read', '--step', '--until-answered', '--then', ...prepared]
+  const waiting = ['wait-user', '--next', '--step', '--then', ...prepared]
   const chain = stage.start(stage.dwProgram, waiting, { seconds: 90 })
   for (let look = 0; look < 100 && !existsSync(path.join(stage.state, 'ask.json')); look++) await sleep(50)
   const turnEnds = (): void => {

@@ -38,7 +38,7 @@ extension ActingCheck {
         Session.endAct()
         Session.busy(false)
         clearNotes()
-        for path in [askPath, sideQuestionsPath, sideAnswerPath] { try? FileManager.default.removeItem(atPath: path) }
+        for path in [dialogPath, sideQuestionsPath, sideAnswerPath] { try? FileManager.default.removeItem(atPath: path) }
         hud.refresh()
         var now = 3000.0
         let clocks = (hud.actingClock, annotationClock, stage.world, side.snapshot.read, side.snapshot.stamp)

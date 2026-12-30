@@ -368,3 +368,21 @@ test('the requests and receipts belong to one walkthrough', async () => {
   expect(scratch.read('bridge/annotate/1-a.json')).toBeUndefined()
   expect(scratch.read('bridge/annotate-shown/a.json')).toBeUndefined()
 })
+
+// Value: protects=issue 354: words for a block of an Explainer page say that the user switched the Explainer off
+//   fails_when=the agent reads "not found" and looks for another name
+//   seam=a HUD whose Explainer is off finds no block
+test('dw annotate says that the Explainer is off for a target on one of its pages', async () => {
+  // Arrange
+  const missing = [{ line: '@p2.b3', why: 'notFound', near: [] }]
+  const { scratch } = hudAnnotates(() => ({ state: 'done', missing }))
+  scratch.write('settings.json', '{"explain.on": 0}')
+  // Act
+  const script = scratch.writeAt(`${scratch.folder}/words.md`, '@p2.b3\nここが合計\n')
+  const { status, stderr } = await scratch.dw('annotate', script)
+  // Assert
+  expect(status).toBe(1)
+  expect(stderr).toContain(
+    "@p2.b3: the Explainer is OFF in the user's settings: name a place in an app, or none",
+  )
+})

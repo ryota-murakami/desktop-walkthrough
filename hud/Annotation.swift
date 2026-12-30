@@ -1136,7 +1136,7 @@ final class AnnotationStage {
                 let isMeant = switch shown.hold {
                 case .app(let thing): own == nil && thing.pid == input.front
                 case .page: own.map(isPage) == true
-                // The words of an answer without a target may stand on a card: the click there is the user going on
+                // The words of an answer without a target may stand on a Dialog: the click there is the user going on
                 case .place, .none: own == nil || player.source == .answer
                 }
                 if isMeant { leave(shown, of: player, now) }
@@ -1289,11 +1289,18 @@ extension HUD {
     /// stacks with the apps' windows.
     private func surfacesInSight() -> [CGRect] {
         guard let screen = NSScreen.main else { return [] }
-        let clickThrough: [NSWindow] = [panel, caption.panel, keyCast.panel].compactMap { $0 }
+        let clickThrough: [NSWindow] = [panel, caption.panel, keyDisplay.panel].compactMap { $0 }
         return NSApp.windows.filter { window in
             window.isVisible && window.alphaValue > 0 && window.isOnActiveSpace && window !== annotations.panel && window !== explainer.panel
                 && (!window.ignoresMouseEvents || clickThrough.contains(window)) && window.frame.width < screen.frame.width * 0.95
         }.map { Self.fromTop($0.frame, of: screen) }
+    }
+
+    /// Where words of Annotations stand, from the bottom left. Read by the Note panel when a Note arrives.
+    func annotationWords() -> [NSRect] {
+        guard let screen = NSScreen.main else { return [] }
+        // The same turn of the vertical axis leads back
+        return annotations.written.map { Self.fromTop($0, of: screen) }
     }
 
     private static func fromTop(_ frame: NSRect, of screen: NSScreen) -> CGRect {

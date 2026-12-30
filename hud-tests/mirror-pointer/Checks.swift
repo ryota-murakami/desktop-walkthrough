@@ -61,6 +61,7 @@ final class MirrorPointerCheck {
         japaneseTyping()
         questionBesideTheWork()
         draftOnTheBar()
+        uiTermsUnderAPointer()
         // Last: it moves the bar to the top of the screen
         dragThatRests()
     }
@@ -107,7 +108,7 @@ final class MirrorPointerCheck {
     }
 
     /// The hint row under the box's text, as it reads.
-    func hintRow() -> String { hud.inputBox.hintLabel.stringValue }
+    func hintRow() -> String { hud.inputBox.keyHintsLabel.stringValue }
 
     /// Put a draft in the box in place of what it holds, without a key (as a dictation tool does), the caret at
     /// `caret`, with or without the box as the Mirror's first responder.
@@ -178,7 +179,7 @@ final class MirrorPointerCheck {
     // MARK: P5 to P7
 
     /// P5 to P7: one click on a box that holds text, with TextEdit in front, puts the caret at the click and the next
-    /// key goes into the box: while a turn runs, while a reading card is open, and right after `dw click-xy`.
+    /// key goes into the box: while a turn runs, while a Next dialog is open, and right after `dw click-xy`.
     func clicksWithAnotherAppInFront() {
         // Value: protects=issue 77, its first acceptance criterion: with text in the Input box and another app in front,
         //   one click on the box shows the caret at the click and the next key goes into the box (a turn runs: the
@@ -193,16 +194,16 @@ final class MirrorPointerCheck {
         expectWorkingClick(clickAndType(), into: &p5, "a turn runs")
         report.record("P5", "with text in the Input box and TextEdit in front, while a turn runs, one click puts the caret at the click and the next key goes in", p5)
 
-        // Value: protects=issue 77, its second acceptance criterion, a card: the same with a reading card open;
-        //   fails_when=the card takes the click or the keyboard; no_claim=the card's own buttons
+        // Value: protects=issue 77, its second acceptance criterion, a Dialog: the same with a Next dialog open;
+        //   fails_when=the Dialog takes the click or the keyboard; no_claim=the Dialog's own buttons
         var p6 = Expectation()
         try? #"{"id":"77-1","text":"Read this","ok":"次へ","no":"中断","icon":"🙋","buttons":["読んでいます"],"read":true}"#
-            .write(toFile: askPath, atomically: true, encoding: .utf8)
-        p6.isTrue(reach { self.hud.askPanel.isVisible && self.hud.askID == "77-1" }, found: "no card on screen (ask id \(hud.askID))", expected: "the reading card open")
-        expectWorkingClick(clickAndType(), into: &p6, "a card open")
-        try? FileManager.default.removeItem(atPath: askPath)
-        reach { !self.hud.askPanel.isVisible }
-        report.record("P6", "the same with a reading card open", p6)
+            .write(toFile: dialogPath, atomically: true, encoding: .utf8)
+        p6.isTrue(reach { self.hud.dialog.panel.isVisible && self.hud.dialog.id == "77-1" }, found: "no Dialog on screen (id \(hud.dialog.id))", expected: "the Next dialog open")
+        expectWorkingClick(clickAndType(), into: &p6, "a Dialog open")
+        try? FileManager.default.removeItem(atPath: dialogPath)
+        reach { !self.hud.dialog.panel.isVisible }
+        report.record("P6", "the same with a Next dialog open", p6)
 
         // Value: protects=issue 77, its second acceptance criterion, `dw click-xy`: the same right after the Mirror was
         //   concealed for a click (mirror-suspend) and shown again; fails_when=the Mirror comes back unable to take a
@@ -639,6 +640,77 @@ final class MirrorPointerCheck {
         spin(0.3)
     }
 
+    /// P29 and P30: `show UI term on hover` under a real pointer (issue 356).
+    func uiTermsUnderAPointer() {
+        func middle(_ view: NSView) -> NSPoint {
+            let frame = hud.screenRect(of: view)
+            return NSPoint(x: frame.midX, y: frame.midY)
+        }
+        /// The tooltip AppKit shows now: a window of the app's own whose class comes from a framework, over all others.
+        func tooltipShows() -> Bool {
+            NSApp.windows.contains { window in
+                let name = String(describing: type(of: window))
+                return window.isVisible && window.alphaValue > 0 && window.level.rawValue > NSWindow.Level.statusBar.rawValue + 1
+                    && name != "NSPanel" && name != "NSWindow" && Bundle(for: type(of: window)) != Bundle.main
+            }
+        }
+        let away = NSPoint(x: hud.panel.frame.midX, y: hud.panel.frame.minY - 260)
+        defer {
+            settings.set(UITermRule.setting, 0)
+            hands.move(to: away, rest: 0.2)
+        }
+
+        // Value: protects=issue 356: the label comes to a real pointer over another app's focus and is in the way of no press;
+        //   fails_when=the first click only takes the label away, the label takes the click, or the app in front loses the
+        //   keyboard; seam=a real pointer and a real click; no_claim=how the label looks
+        report.test("P29", "with show UI term on hover on, a button that shows its name works at the first click") { expect in
+            self.other.bringToFront()
+            settings.set(UITermRule.setting, 1)
+            self.hands.move(to: middle(self.hud.settingsButton), rest: 0.2)
+            reach { self.hud.uiTermLabel.shown != nil }
+            let said = self.hud.uiTermLabel.shown?.words, front = self.other.front
+            self.hands.click(at: middle(self.hud.settingsButton))
+            let opened = reach { self.hud.settingsCard.isOpen }
+            spin(0.6)
+            let after = self.hud.uiTermLabel.shown?.words
+            self.hands.click(at: middle(self.hud.settingsButton))
+            reach { !self.hud.settingsCard.isOpen }
+            // Assert
+            expect.equal(said, "Status bar › Settings button", "the label")
+            expect.equal(front, "TextEdit", "the app in front while it shows")
+            expect.equal(opened, true, "the Settings card after one click")
+            expect.equal(after, nil, "the label over the button that was pressed")
+            expect.equal(self.hud.settingsCard.isOpen, false, "the card after the second click")
+        }
+
+        // Value: protects=issue 356: one label for a button, not two: macOS's own comes only while the setting is off;
+        //   fails_when=a tooltip lies over the label, or none comes back; seam=a real pointer that rests, AppKit's own window
+        //   for tooltips; no_claim=the tooltip's words (W500)
+        let name = "while the user writes in the Mirror, macOS shows its tooltip for a button of the bar with show UI term on hover off, and none with it on"
+        // AppKit shows a tooltip in the active app alone: the HUD is active while the user writes in the Input box
+        hands.click(at: pointInBox())
+        settings.set(UITermRule.setting, 0)
+        hands.move(to: away, rest: 0.5)
+        hands.move(to: middle(hud.explainerButton), rest: 0.2)
+        // GitHub's hosted Macs show none at all: with nothing to compare the case would say nothing
+        guard reach(within: 5, tooltipShows) else {
+            report.notChecked("P30", name)
+            print("P30: not checked because macOS shows no tooltip here")
+            return
+        }
+        report.test("P30", name) { expect in
+            self.hands.move(to: away, rest: 1)
+            settings.set(UITermRule.setting, 1)
+            self.hands.move(to: middle(self.hud.explainerButton), rest: 0.2)
+            // Longer than macOS took above
+            let on = reach(within: 5) { tooltipShows() }
+            let said = self.hud.uiTermLabel.shown?.words
+            // Assert
+            expect.equal(on, false, "macOS's tooltip while it is on")
+            expect.equal(said, "Status bar › Explainer button", "the label")
+        }
+    }
+
     /// P19, P17 and P18: the system's Japanese input method on the box, with real keys. Without that input method, or
     /// with its Live Conversion on (Space then converts nothing), the three cases print `not checked`.
     func japaneseTyping() {
@@ -803,12 +875,12 @@ final class MirrorPointerCheck {
         leaveDraft(caret: draftText.count, focused: true)
         other.bringToFront()
         hands.click(at: point(atCharacter: 8))
-        p12.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == "入力中：Enter で送信。画面操作は待機中です" },
-                   found: "typing \(exists(typingPath)), line \(hud.label.stringValue)", expected: "typing and the typing line while the box has the keyboard")
+        p12.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == "入力中：Enter で送信。画面操作は待機中です" },
+                   found: "typing \(exists(typingPath)), line \(hud.sentenceLabel.stringValue)", expected: "typing and the typing line while the box has the keyboard")
         other.bringToFront()
         let notice = "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"
-        p12.isTrue(reach { exists(typingPath) && self.hud.label.stringValue == notice },
-                   found: "typing \(exists(typingPath)), line \(hud.label.stringValue)", expected: "typing and the draft's notice once TextEdit is in front")
+        p12.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == notice },
+                   found: "typing \(exists(typingPath)), line \(hud.sentenceLabel.stringValue)", expected: "typing and the draft's notice once TextEdit is in front")
         if wantsCaptures { capture(hud.panel, as: "bar-draft-notice", in: scratch) }
         clockAhead += 31
         p12.isTrue(reach { !exists(typingPath) && self.hud.mirrorButton.badgeColor != nil },
@@ -835,7 +907,7 @@ final class MirrorPointerCheck {
         let applied = hud.applyLayout(animated: false)
         p13.isTrue(reach { exists(barLayoutPath) && self.hud.isInDefaultLayout }, found: "applied \(applied), hud-layout \(exists(barLayoutPath)), bar \(hud.panel.frame)",
                    expected: "the bar in Default Layout with hud-layout")
-        let grip = hud.panel.convertToScreen(hud.grip.convert(hud.grip.bounds, to: nil))
+        let grip = hud.panel.convertToScreen(hud.barGrip.convert(hud.barGrip.bounds, to: nil))
         let from = NSPoint(x: grip.midX, y: grip.midY)
         hands.drag(from: from, to: NSPoint(x: from.x + 120, y: from.y - 200), rest: 0.5)
         // The grip asks for the button every 50 ms, so the drag's end comes a moment after the release

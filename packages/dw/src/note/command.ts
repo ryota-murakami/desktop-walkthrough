@@ -13,12 +13,13 @@ import { holdLock } from '../os/lock.ts'
 import { gate } from '../session/gate.ts'
 import { hiddenNote } from '../session/state.ts'
 import { stopGate } from '../session/stop.ts'
+import { refuseWhenOff } from '../session/surfaces.ts'
 import { timingMark } from '../session/timing.ts'
 import { everyNote, plainNote, removeKept } from './files.ts'
 import { reportLinks, type ShownNote } from './links.ts'
 import { noteAsk, noteOptionsRefusal, titleOf, type NoteAsk } from './options.ts'
 import { showNote, type NoteContext } from './show.ts'
-import { cardIsForPage, clearUnkeptNote, noPlaceNote } from './shown.ts'
+import { dialogIsForPage, clearUnkeptNote, noPlaceNote } from './shown.ts'
 
 const USAGE =
   'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--local <GitHub-blob-URL> <file>] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>] | --no-anchor] [--width N] [--keep | --step "<name>" [--place "<File:line>"] [--planned <file>] [--first] [--replace <n>]] | dw note --clear [<id>]'
@@ -33,12 +34,14 @@ const USAGE =
  * --code the lines are marked in the IDE first.
  *
  * It takes no keyboard and is shown also while the user types. With --code keys go to the IDE, which waits for the user as
- * every action on another app does. Called by the agent, by dw debug show for a Pause, and by a card's prepared step.
+ * every action on another app does. Called by the agent, by dw debug show for a Pause, and by a Dialog's prepared step.
  */
 export async function note(dw: Dw, args: string[], context: NoteContext = {}): Promise<number> {
   const ask = noteAsk(dw, args)
   if (ask.clear !== undefined) return clearNotes(dw, ask.clear)
   if (ask.source === '') die(USAGE)
+  stopGate(dw)
+  refuseWhenOff(dw, 'dw note', 'banner')
   // A file now stays a file: removed while this dw waits for the Notes' lock (another dw note holds it, or 次へ started this
   // prepared Note just after its check), it shows no Note instead of its path (issue 172)
   const wasFile = ask.source !== '-' && isFile(ask.source)
@@ -53,8 +56,9 @@ export async function note(dw: Dw, args: string[], context: NoteContext = {}): P
   markNarration(dw)
   await ensureLibraries(dw)
   mkdirSync(dw.paths.explain, { recursive: true })
-  // Looked at before this Note is the newest: beside the page, or a card that is open for one, the page is what is lit
-  const isPlaceless = ask.anchor === '' && !lines && !ask.noAnchor && !cardIsForPage(dw) && !cardShowsPage(dw)
+  // Looked at before this Note is the newest: beside the page, or a Dialog that is open for one, the page is what is lit
+  const isPlaceless =
+    ask.anchor === '' && !lines && !ask.noAnchor && !dialogIsForPage(dw) && !dialogShowsPage(dw)
   // Around the whole command, up to the frame the HUD reports: of two dw note at once neither sends its keys into the file
   // the other opened, nor waits in vain for a frame while the other's Note is shown
   const lock = await holdLock(dw, noteLock(dw))
@@ -78,8 +82,9 @@ export async function note(dw: Dw, args: string[], context: NoteContext = {}): P
 
 const noteLock = (dw: Dw): string => path.join(dw.paths.explain, '.note-lock')
 
-/** Whether the card that is open is one for the Explainer's page. */
-const cardShowsPage = (dw: Dw): boolean => readObject(path.join(dw.paths.home, 'ask.json'))?.['page'] === true
+/** Whether the Dialog that is open is one for the Explainer's page. */
+const dialogShowsPage = (dw: Dw): boolean =>
+  readObject(path.join(dw.paths.home, 'ask.json'))?.['page'] === true
 
 /** The lines that --code names, looked at before anything is done; undefined without --code. */
 async function linesOf(dw: Dw, ask: NoteAsk): Promise<LinesToMark | undefined> {

@@ -118,23 +118,23 @@ extension ActingCheck {
             // Act: move the bar across the notch with the preparing plate clear beside it
             let crossX = notch.minX - 138
             placeBar(x: crossX, y: top, width: home.width)
-            let besideNotch = reach(within: 1) { !self.hud.preparingLabel.isHidden && self.hud.stateBadge.isHidden && self.hud.label.hole != nil }
+            let besideNotch = reach(within: 1) { !self.hud.preparingLabel.isHidden && self.hud.stateBadge.isHidden && self.hud.sentenceLabel.hole != nil }
             // Assert
-            w64.isTrue(besideNotch, found: "preparing plate hidden: \(hud.preparingLabel.isHidden), badge hidden: \(hud.stateBadge.isHidden), hole: \(String(describing: hud.label.hole))",
+            w64.isTrue(besideNotch, found: "preparing plate hidden: \(hud.preparingLabel.isHidden), badge hidden: \(hud.stateBadge.isHidden), hole: \(String(describing: hud.sentenceLabel.hole))",
                        expected: "preparing plate shown, badge hidden and status hole present beside the notch")
             // Act: the first place again, moved down below the notch
             placeBar(x: underX, y: top - 200, width: home.width)
-            let belowNotch = reach(within: 1) { !self.hud.preparingLabel.isHidden && self.hud.stateBadge.isHidden && self.hud.label.hole == nil }
+            let belowNotch = reach(within: 1) { !self.hud.preparingLabel.isHidden && self.hud.stateBadge.isHidden && self.hud.sentenceLabel.hole == nil }
             // Assert
-            w64.isTrue(belowNotch, found: "preparing plate hidden: \(hud.preparingLabel.isHidden), badge hidden: \(hud.stateBadge.isHidden), hole: \(String(describing: hud.label.hole))",
+            w64.isTrue(belowNotch, found: "preparing plate hidden: \(hud.preparingLabel.isHidden), badge hidden: \(hud.stateBadge.isHidden), hole: \(String(describing: hud.sentenceLabel.hole))",
                        expected: "preparing plate shown, badge hidden and no status hole below the notch")
             // Restore the bar to home before W32
             placeBar(x: home.minX, y: home.minY, width: home.width)
-            reach(within: 1) { !self.hud.preparingLabel.isHidden && self.hud.stateBadge.isHidden && self.hud.label.hole == nil }
+            reach(within: 1) { !self.hud.preparingLabel.isHidden && self.hud.stateBadge.isHidden && self.hud.sentenceLabel.hole == nil }
             hud.box.layoutSubtreeIfNeeded()
         } else {
             // Assert: a display without a notch
-            w64.equal(hud.label.hole == nil, true, "the status line has no hole on a display without a notch")
+            w64.equal(hud.sentenceLabel.hole == nil, true, "the status line has no hole on a display without a notch")
             w64.equal(hud.preparingLabel.isHidden, false, "preparing plate hidden on a display without a notch")
             w64.equal(hud.stateBadge.isHidden, true, "badge hidden while preparing on a display without a notch")
         }
@@ -273,7 +273,7 @@ extension ActingCheck {
         w59.equal(hud.stateBadge.isHidden, true, "badge hidden after dw action")
         w59.equal(hud.borderTarget, 1, "border wanted after dw action")
         w59.equal(bordersOnScreen, 1, "border windows on screen after dw action")
-        w59.equal(Double(hud.performingBorder?.alphaValue ?? -1), 1, "the border's opacity after dw action")
+        w59.equal(Double(hud.screenBorder?.alphaValue ?? -1), 1, "the border's opacity after dw action")
         w59.equal(Array(spoken[spokenBeforeTakeover...]), [ActingRule.takesLine], "lines spoken from preparing to acting")
         report.record("W59", "after Claude preparing, the next dw action brings back the border, the acting plate and 停止, and VoiceOver says the takeover", w59)
 

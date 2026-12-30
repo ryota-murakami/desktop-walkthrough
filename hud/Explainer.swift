@@ -46,7 +46,7 @@ let explainFramePath = "\(stateDir)/explain-frame"
 /// panel aside while the app is the thing to watch (hidden, or behind the app's window like any
 /// other window), and brings it back. Applied once, then removed.
 let explainVisibilityRequestPath = "\(explainDir)/visibility-request"
-/// There while {@link Explainer.isAside}, for `dw` (`cardIsForPage`, packages/dw/src/note/shown.ts).
+/// There while {@link Explainer.isAside}, for `dw` (`dialogIsForPage`, packages/dw/src/note/shown.ts).
 let explainAsidePath = "\(explainDir)/aside"
 
 /// Panel that never takes keyboard focus, and still comes forward when clicked.
@@ -57,8 +57,8 @@ let explainAsidePath = "\(explainDir)/aside"
 /// other apps' windows like an ordinary window (click it and it is in front, click the app and the
 /// app is in front).
 final class ReadingPanel: NSPanel {
-    /// Called on every click in the panel, after it came forward. The HUD sends the prompt card
-    /// behind the panel here ({@link HUD.tuckAsk}).
+    /// Called on every click in the panel, after it came forward. The HUD sends the Dialog
+    /// behind the panel here ({@link HUD.tuckDialog}).
     var onMouseDown: (() -> Void)?
 
     override var canBecomeKey: Bool { false }
@@ -387,7 +387,7 @@ final class PageSelection {
 
 extension HUD {
     /// The surfaces Command-C can copy from. The code previews and the note first: they float over the explainer.
-    private var pageSelections: [PageSelection] { codePreviews.selections + [notePopup.selection, explainer.selection] }
+    private var pageSelections: [PageSelection] { codePreviews.selections + [notePanel.selection, explainer.selection] }
 
     /// Wire Command-C to the reading surfaces and watch where the reader clicks. Called once at launch.
     func startCopyShortcut() {
@@ -432,7 +432,7 @@ extension HUD {
 /// Why it exists: the page draws its own marks, but how far the reader is belongs where the page's
 /// number and title are, in sight while the page scrolls. Owned by {@link Explainer}, which sets
 /// it from what the page reports.
-final class ReadChip: NSView {
+final class ReadCount: NSView {
     private let label = NSTextField(labelWithString: "")
     private var width: NSLayoutConstraint?
     private var lastRead = 0
@@ -553,7 +553,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     let panel = ReadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let root = NSView()
-    private let grip = DragHandle()
+    private let grip = Grip()
     private let heading = NSTextField(labelWithString: "⠿ 解説")
     var loading: NavigationLoad { top.loading }
     private let pageLabel = NSTextField(labelWithString: "")
@@ -570,9 +570,9 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// The sheet the reader has before them.
     private var top: PageSheet { stacked.last ?? base }
     private var webView: ReadingWebView { top.webView }
-    private lazy var listButton = IconButton(symbol: "list.bullet", label: "解説の一覧", pointSize: 12, target: self, action: #selector(listTapped))
-    private lazy var prevButton = IconButton(symbol: "chevron.left", label: "前の解説", pointSize: 12, target: self, action: #selector(prevTapped))
-    private lazy var nextButton = IconButton(symbol: "chevron.right", label: "次の解説", pointSize: 12, target: self, action: #selector(nextTapped))
+    private lazy var pageListButton = IconButton(symbol: "list.bullet", label: "解説の一覧", pointSize: 12, target: self, action: #selector(listTapped))
+    private lazy var previousPageButton = IconButton(symbol: "chevron.left", label: "前の解説", pointSize: 12, target: self, action: #selector(prevTapped))
+    private lazy var nextPageButton = IconButton(symbol: "chevron.right", label: "次の解説", pointSize: 12, target: self, action: #selector(nextTapped))
     private lazy var zoomOut = IconButton(symbol: "minus", label: "文字を小さく", pointSize: 12, target: self, action: #selector(zoomOutTapped))
     private lazy var zoomIn = IconButton(symbol: "plus", label: "文字を大きく", pointSize: 12, target: self, action: #selector(zoomInTapped))
     private lazy var closeButton = IconButton(symbol: "xmark", label: NavigationRule.closeExplainer, pointSize: 12, target: self, action: #selector(closeTapped))
@@ -584,7 +584,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private var answerPageKeys = [Int: String]()
     /// Number of the page on screen, the top one (0 = none).
     var shown: Int { top.page }
-    /// Number of the page under every stacked one: the page a reading card is about.
+    /// Number of the page under every stacked one: the page a Next dialog is about.
     var basePage: Int { base.page }
     /// `current` of the last index read: a change means `dw explain` added a page.
     private var announced = 0
@@ -593,8 +593,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private(set) var arrivals = 0
     /// True while the agent has turned to an app since the page came: after `dw explain --back` or `--hide`, and from the
     /// start of a demonstration ({@link HUD.applyActivity}). A new page and `--show` end it; what the user does with the
-    /// panel says nothing about the agent's next card. The file says it alone, for `dw` writes it too, with a Note that has a
-    /// place, and reads it: a reading card that comes meanwhile is not for the page (issue 243).
+    /// panel says nothing about the agent's next Dialog. The file says it alone, for `dw` writes it too, with a Note that has a
+    /// place, and reads it: a Next dialog that comes meanwhile is not for the page (issue 243).
     var isAside: Bool {
         get { exists(explainAsidePath) }
         set {
@@ -616,7 +616,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// by {@link HUD.startExplaining}.
     var onExplain: ((ExplainSelection, Int) -> ExplainRequest?)?
     /// How much of the page is marked as read (see Reading.swift): the count in the header, the line under it.
-    private let readChip = ReadChip()
+    private let readCount = ReadCount()
     private let progressLine = ProgressLine()
     /// Opens an external link in another app; replaceable in checks so no browser opens.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
@@ -701,15 +701,20 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         zoomLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         zoomLabel.textColor = .secondaryLabelColor
         zoomLabel.alignment = .center
-        grip.toolTip = "ドラッグで解説パネルを移動"
+        grip.helpText = "ドラッグで解説パネルを移動"
         grip.onDragEnd = { [weak self] in self?.handleDragged() }
         // Invisible borders on every side and corner: drag any of them to resize
         for h in handles { h.onResize = { [weak self] r in self?.resize(to: r) } }
 
-        for v in [grip, base, shade, backButton, explainWait, readChip, progressLine, listButton, prevButton, nextButton, zoomOut, zoomLabel, zoomIn, closeButton] as [NSView] {
+        for v in [grip, base, shade, backButton, explainWait, readCount, progressLine, pageListButton, previousPageButton, nextPageButton, zoomOut, zoomLabel, zoomIn, closeButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
+        // The page's number and title lie on the grip and are no parts of their own: over them the panel is named
+        for (part, term) in [(root, .explainer), (pageLabel, .explainer), (titleLabel, .explainer), (backButton, .backButton), (explainWait, .deliveryLine),
+                             (readCount, .readCount), (progressLine, .progressLine), (pageListButton, .pageListButton),
+                             (previousPageButton, .previousPageButton), (nextPageButton, .nextPageButton), (zoomOut, .zoomButtons),
+                             (zoomLabel, .zoomButtons), (zoomIn, .zoomButtons), (closeButton, .closeButton)] as [(NSView, UITerm)] { part.uiTerm = term }
         // The labels sit inside the grip so a drag that starts on them moves the panel too
         for v in [heading, pageLabel, titleLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -718,9 +723,9 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         NSLayoutConstraint.activate([
             grip.topAnchor.constraint(equalTo: root.topAnchor),
             grip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            grip.trailingAnchor.constraint(equalTo: readChip.leadingAnchor, constant: -6),
-            readChip.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
-            readChip.trailingAnchor.constraint(equalTo: listButton.leadingAnchor, constant: -6),
+            grip.trailingAnchor.constraint(equalTo: readCount.leadingAnchor, constant: -6),
+            readCount.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
+            readCount.trailingAnchor.constraint(equalTo: pageListButton.leadingAnchor, constant: -6),
             // In the two points between the header and the page
             progressLine.topAnchor.constraint(equalTo: grip.bottomAnchor),
             progressLine.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 1),
@@ -744,12 +749,12 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             zoomLabel.widthAnchor.constraint(equalToConstant: 42),
             zoomOut.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
             zoomOut.trailingAnchor.constraint(equalTo: zoomLabel.leadingAnchor, constant: -2),
-            nextButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
-            nextButton.trailingAnchor.constraint(equalTo: zoomOut.leadingAnchor, constant: -12),
-            prevButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
-            prevButton.trailingAnchor.constraint(equalTo: nextButton.leadingAnchor, constant: -2),
-            listButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
-            listButton.trailingAnchor.constraint(equalTo: prevButton.leadingAnchor, constant: -6),
+            nextPageButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
+            nextPageButton.trailingAnchor.constraint(equalTo: zoomOut.leadingAnchor, constant: -12),
+            previousPageButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
+            previousPageButton.trailingAnchor.constraint(equalTo: nextPageButton.leadingAnchor, constant: -2),
+            pageListButton.centerYAnchor.constraint(equalTo: grip.centerYAnchor),
+            pageListButton.trailingAnchor.constraint(equalTo: previousPageButton.leadingAnchor, constant: -6),
 
             // Clear of the 6-point edge handles: the web view sets its own cursor and would fight theirs
             base.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2),
@@ -768,13 +773,13 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             explainWait.widthAnchor.constraint(lessThanOrEqualTo: base.widthAnchor, constant: -40),
         ])
         // 28 points square: the system's size for a control on the Mac; exact frame keeps every hover square uniform
-        for button in [listButton, prevButton, nextButton, zoomOut, zoomIn, closeButton] {
+        for button in [pageListButton, previousPageButton, nextPageButton, zoomOut, zoomIn, closeButton] {
             button.hasExactFrame = true
             button.widthAnchor.constraint(equalToConstant: 28).isActive = true
             button.heightAnchor.constraint(equalToConstant: 28).isActive = true
         }
         // Under the header's buttons: a corner handle over the close button would resize on a click meant to close
-        pinEdgeHandles(handles, to: root, below: listButton)
+        pinEdgeHandles(handles, to: root, below: pageListButton)
         panel.contentView = root
         // Pages that were there before this launch (a new build, the agent restarted) are not news:
         // the newest one is loaded again, and the panel stays open or closed as the user left it
@@ -806,6 +811,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
                 lower = true
                 backAskedAt = ProcessInfo.processInfo.systemUptime
             case .show:
+                guard isOn else { break }
                 settings.set("explain.visible", 1)
                 raise = true
             case nil: break
@@ -833,7 +839,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
                 let came = ExplainStackRule.arrivals(after: known, upTo: current, in: pages)
                 announced = current
                 arrivals += 1
-                if current > 0 { settings.set("explain.visible", 1) }
+                // Switched off it stays as the reader left it, and its pages wait
+                if current > 0, isOn { settings.set("explain.visible", 1) }
                 // dw explain <file> --back asks first and lists its page a moment later: a tick between the two must not
                 // bring that page in front
                 if let backAskedAt, ProcessInfo.processInfo.systemUptime - backAskedAt < 3 { lower = true }
@@ -968,6 +975,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         // Under the panel's edge handles, over the darkness and the sheet before
         root.addSubview(sheet, positioned: .above, relativeTo: stacked.last ?? shade)
         sheet.webView.pageZoom = CGFloat(settings.value("explain.zoom"))
+        sheet.uiTerm = .stackedPage
         sheet.layer?.cornerRadius = surfaceCornerRadius
         sheet.layer?.masksToBounds = true
         sheet.layer?.backgroundColor = NSColor(rgba: AppearanceRule.explainerBackground).cgColor
@@ -1062,23 +1070,33 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         pageLabel.stringValue = position.map { "\($0 + 1)/\(pages.count)" } ?? ""
         titleLabel.stringValue = page.map { $0.step.isEmpty ? $0.title : "【\($0.step)】\($0.title)" } ?? ""
         // Past the stacked pages, from the page they lie over
-        prevButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: -1, in: pages) != nil
-        nextButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: 1, in: pages) != nil
-        listButton.isEnabled = !pages.isEmpty
+        previousPageButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: -1, in: pages) != nil
+        nextPageButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: 1, in: pages) != nil
+        pageListButton.isEnabled = !pages.isEmpty
         backButton.isHidden = stacked.isEmpty
         if !stacked.isEmpty {
             let under = stacked.dropLast().last?.page ?? basePage
             backButton.label = NavigationRule.backToPage("\(under). \(title(of: under))")
-            backButton.toolTip = title(of: under)
+            backButton.helpText = title(of: under)
         }
         // The cross closes what is in front: the stacked page first
-        closeButton.toolTip = stacked.isEmpty ? NavigationRule.closeExplainer : NavigationRule.closeStacked
-        closeButton.setAccessibilityLabel(closeButton.toolTip)
+        closeButton.helpText = stacked.isEmpty ? NavigationRule.closeExplainer : NavigationRule.closeStacked
+        closeButton.setAccessibilityLabel(closeButton.helpText)
+    }
+
+    /// Whether the user lets the Explainer show at all: the switch in the settings. Open or closed is `explain.visible`.
+    var isOn: Bool { settings.isOn("explain.on") }
+
+    /// The switch moved: the panel goes at once, or comes back as the user left it, behind the app it was behind.
+    /// Called by {@link HUD.applySetting}.
+    func switched() {
+        updateVisibility()
+        if isOn, isAside { sendBehind() }
     }
 
     /// Show the panel when it is switched on and has a page; conceal it while `dw click-xy` needs it out of the way.
     func updateVisibility() {
-        let wanted = settings.isOn("explain.visible") && shown > 0
+        let wanted = isOn && settings.isOn("explain.visible") && shown > 0
         // Concealed before it is ordered in: a panel that opens while the HUD is hidden never shows
         panel.setConcealed(exists(mirrorSuspendPath))
         if wanted, !panel.isVisible { panel.orderFrontRegardless() }
@@ -1092,8 +1110,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     func applyLevel() { panel.level = settings.isOn("explain.floating") ? .floating : .normal }
 
     /// In front of the other apps' windows on the desktop the user is looking at, without taking focus
-    /// from them. A new page, `dw explain --show` and the book button call it: a panel left open on
-    /// another desktop comes here. Nothing else moves the panel between desktops: {@link HUD.bringPageForCard}
+    /// from them. A new page, `dw explain --show` and the Explainer button call it: a panel left open on
+    /// another desktop comes here. Nothing else moves the panel between desktops: {@link HUD.bringPageForDialog}
     /// calls it only for a panel that is on this one.
     func bringToFront() {
         if panel.isVisible { panel.orderFrontOnActiveSpace() }
@@ -1147,13 +1165,13 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     /// True while the reader has the panel before them: open on the desktop they are looking at,
-    /// with no window of another app over it. The book button on the bar shows this, not the switch:
+    /// with no window of another app over it. The Explainer button on the bar shows this, not the switch:
     /// a panel that an app has come in front of is not "shown" to the person looking for it.
     var isInSight: Bool { panel.isVisible && panel.isOnActiveSpace && !isCovered }
 
     private var checkingCoverage = false
 
-    /// Keep the book button current without blocking WebKit's render report on a window server query.
+    /// Keep the Explainer button current without blocking WebKit's render report on a window server query.
     /// HUD.refresh calls this on each tick. Clicks and Prompts still check isCovered synchronously.
     func refreshBookButton(_ button: IconButton) {
         guard let bounds = windowBounds, panel.isOnActiveSpace else {
@@ -1215,7 +1233,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             item.state = page.n == shown ? .on : .off
             menu.addItem(item)
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: listButton.bounds.height + 4), in: listButton)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: pageListButton.bounds.height + 4), in: pageListButton)
     }
 
     @objc private func pagePicked(_ item: NSMenuItem) {
@@ -1439,7 +1457,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// @param scrolls - Turn to the page and scroll the block into view: the panel is the HUD's own, so it needs no demonstration.
     /// @param then - Gets the block's frame in points from the top left of the display, on the main thread.
     func block(_ n: Int, _ number: Int, scrolls: Bool, then: @escaping (AnnotationLookResult) -> Void) {
-        guard pages.contains(where: { $0.n == n }) else { then(.gone); return }
+        guard isOn, pages.contains(where: { $0.n == n }) else { then(.gone); return }
         if scrolls {
             // Closed by the reader: what the words are about has to be there
             if !settings.isOn("explain.visible") { settings.set("explain.visible", 1) }
@@ -1493,7 +1511,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             guard found["inView"] as? Bool == true else { then(.outOfView); return }
             let frame = CGRect(x: place.minX, y: height - place.maxY, width: place.width, height: place.height)
             let rest = AnnotationRule.rest(on: frame)
-            // Under the Mirror or a card nobody sees it
+            // Under the Mirror or a Dialog nobody sees it
             let isUnder = NSApp.windows.contains {
                 $0 !== self.panel && $0.isVisible && $0.alphaValue > 0 && !$0.ignoresMouseEvents && $0.isOnActiveSpace && $0.level > self.panel.level
                     && $0.frame.contains(NSPoint(x: rest.x, y: height - rest.y))
@@ -1511,15 +1529,15 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     /// Show how much of the page is read: the count in the header and the line under it. `total` 0 hides both.
     func setProgress(read: Int, total: Int, animated: Bool) {
-        readChip.set(read: read, total: total, animated: animated)
+        readCount.set(read: read, total: total, animated: animated)
         progressLine.isHidden = total <= 0
         progressLine.set(total > 0 ? CGFloat(read) / CGFloat(total) : 0, animated: animated)
     }
 
     /// Where the count in the header is on screen, or nil while it is not shown.
     func chipCentre() -> NSPoint? {
-        guard !readChip.isHidden, let window = readChip.window else { return nil }
-        let frame = window.convertToScreen(readChip.convert(readChip.bounds, to: nil))
+        guard !readCount.isHidden, let window = readCount.window else { return nil }
+        let frame = window.convertToScreen(readCount.convert(readCount.bounds, to: nil))
         return NSPoint(x: frame.midX, y: frame.midY)
     }
 

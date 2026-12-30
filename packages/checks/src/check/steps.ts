@@ -5,6 +5,7 @@ import { pitfallsHeldBy } from '../static/heldBy.ts'
 import { checkHudCases } from '../static/hudCases.ts'
 import { hudModesFound } from '../static/hudModes.ts'
 import { masksOnlyForAHandout } from '../static/masks.ts'
+import { oneNameForEachSurface } from '../static/names.ts'
 import { navigationSources } from '../static/navigation.ts'
 import { pageScripts } from '../static/pages.ts'
 import { developmentPointers } from '../static/pointers.ts'
@@ -19,6 +20,7 @@ import {
 import { bashSyntax, multibyteAfterVariable, shellFiles } from '../static/shell.ts'
 import { sideAnswerStreams } from '../static/sideAnswers.ts'
 import { fixedTools, macos26DarkModeOnly, oneDisplay } from '../static/thisMac.ts'
+import { uiTermsFromTheGlossary } from '../static/uiTerms.ts'
 import { usableFrameOnly } from '../static/usableFrame.ts'
 import type { Machine } from './machine.ts'
 import type { LeftOutStep, ProgramStep, StaticStep, Step } from './step.ts'
@@ -27,6 +29,7 @@ import type { LeftOutStep, ProgramStep, StaticStep, Step } from './step.ts'
 const DOCUMENTS: readonly Step[] = [
   document('only this Mac: dw go is the one start command the rule files name', oneStartCommand),
   document("this public repository: no name of the owner's other projects", privateNames),
+  document('one name for each surface: no name that GLOSSARY.md took away', oneNameForEachSurface),
   document('HUD test cases: no id twice in a suite, and a title for each', checkHudCases),
   document('docs/development: every pointer names a file and a heading that are there', developmentPointers),
   document(
@@ -75,6 +78,7 @@ const SOURCES: readonly StaticStep[] = [
     masksOnlyForAHandout,
   ),
   sources('page templates: inline scripts parse', pageScripts),
+  sources('HUD: every name of a part is one of GLOSSARY.md', uiTermsFromTheGlossary),
 ]
 
 /** The HUD and the Handout renderer are built for macOS 26: an API newer than that stops the type check. */

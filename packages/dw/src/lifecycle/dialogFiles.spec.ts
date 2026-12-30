@@ -3,12 +3,15 @@ import { expect, test } from 'vitest'
 import { makeScratch, type Scratch } from '../testing/scratch.ts'
 import { readyToStart, succeeds } from '../testing/walkthrough.ts'
 
-/** What an earlier walkthrough's Prompt cards can leave. */
+/** What an earlier walkthrough's Dialogs can leave. */
 const CARD_FILES = {
   'ask.json': '{"id":"old-1","text":"前のカード"}',
   'ask-waiter': '99999 old-1',
   'ask-answer.old-1': 'old-1 ok\n',
   'ask-answer.old-2': 'old-2 no\n',
+  // Left by a HUD that crashed at the press (issue 366)
+  'ask-answer.old-3.pressed': 'old-3 ok',
+  '.ask-pressed.json': '{"id":"old-3","text":"前のカード"}',
 }
 
 const plant = (scratch: Scratch): void => {
@@ -17,16 +20,16 @@ const plant = (scratch: Scratch): void => {
 const left = (scratch: Scratch): string[] =>
   Object.keys(CARD_FILES).filter((name) => scratch.read(name) !== undefined)
 
-// Value: protects=issue 71: the next walkthrough never reads a card, a waiter or an answer of the one before;
-//   fails_when=dw start leaves the old card for the new HUD, or dw end leaves one of the others
+// Value: protects=issue 71: the next walkthrough never reads a Dialog, a waiter or an answer of the one before;
+//   fails_when=dw start leaves the old Dialog for the new HUD, or dw end leaves one of the others
 //   no_claim=the HUD's reading of them as it starts
-test('dw start and dw end remove ask.json, ask-waiter and every ask-answer.<id>', async () => {
+test('dw start and dw end remove ask.json, ask-waiter, every ask-answer.<id> and what a crash at a press left', async () => {
   // Arrange
   const scratch = makeScratch()
   readyToStart(scratch)
   plant(scratch)
   // Act
-  await succeeds(scratch, 'start', '--name', 'card-files')
+  await succeeds(scratch, 'start', '--name', 'dialog-files')
   const afterStart = left(scratch)
   plant(scratch)
   await succeeds(scratch, 'end')

@@ -43,7 +43,7 @@ export async function pause(dw: Dw, args: string[], times = WAIT_TIMES): Promise
   const full = reported.startsWith('/') ? reported : `${textOf(project)}/${reported}`
   const expected = { at, atFull }
   if (!isAtPlace(dw, paused, { place: reported, full }, expected)) return 4
-  // A reading card ends any demonstration: the Pause is shown without bringing the IDE to the front
+  // A Next dialog ends any demonstration: the Pause is shown without bringing the IDE to the front
   yieldToUser(dw)
   const ask = {
     session: paused,
@@ -57,7 +57,7 @@ export async function pause(dw: Dw, args: string[], times = WAIT_TIMES): Promise
   }
   // Asked again there, with the frame just read: the user may have resumed meanwhile
   const shown = await showPause(dw, { ...ask, page: !noPage }, expected)
-  if (shown.status !== 0) return shown.status
+  if (shown.status !== 0 || shown.isPageAlone) return shown.status
   return isShownWhole(dw, paused, shown.note) ? 0 : 4
 }
 

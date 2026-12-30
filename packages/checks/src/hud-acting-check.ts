@@ -18,10 +18,10 @@ real HUD, driven through the files a session writes, with its clock and its voic
 check. The W assertions read the HUD's own objects (no permission needed); the R assertions look
 at captures of the HUD's own windows, taken by window number, so nothing else of the screen is in
 them.
-It builds for about 25 s (measured in the macOS VM), then shows a second status bar for about five minutes
-(207 to 267 s with the build, measured there on 2026-12-17, with 145 cases) and the screen border for part of that
-time; towards the end come thirty-four short launches of a HUD of its own (the first-launch cases), a bar for about
-a second each. It never touches the HUD the user is watching: its state folder is a scratch one, it registers no
+It builds for about 25 s (measured in the macOS VM), then shows a second status bar for about six minutes
+(357 s, measured there on 2026-12-30, with 382 cases) and the screen border for part of that time; in between come
+more than thirty short launches of a HUD of its own (most of them the first-launch cases), a bar for about a second
+each. It never touches the HUD the user is watching: its state folder is a scratch one, it registers no
 system-wide shortcut and it says nothing to VoiceOver. scripts/hud-cases <id>
 says what a case covers, and docs/development/acting-ui.md, "Checks for the acting UI", what each S and N asks of whoever reads it.
 
@@ -69,6 +69,7 @@ const SETTINGS = {
   'keycast.show': 0,
   'mirror.summonKey': 0,
   'mirror.visible': 0,
+  'note.on': 1,
   'side.askKey': 0,
   'stop.hotkey': 0,
 }
@@ -135,8 +136,8 @@ async function actingCheck(args: string[]): Promise<number> {
   writeFileSync(path.join(scratch, 'settings.json'), `${JSON.stringify(SETTINGS, undefined, 2)}\n`)
   print(
     part
-      ? `hud-acting-check: part ${part} of its phases: shows a second status bar for about two minutes; the Mac stays usable`
-      : 'hud-acting-check: shows a second status bar for about five minutes, the screen border for part of that time, and towards the end thirty-four short launches of a HUD of its own; the Mac stays usable',
+      ? `hud-acting-check: part ${part} of its phases: shows a second status bar for three to four minutes; the Mac stays usable`
+      : 'hud-acting-check: shows a second status bar for about six minutes, the screen border for part of that time, and in between more than thirty short launches of a HUD of its own; the Mac stays usable',
   )
   return check.become(lock, scratch, { run: 'HUD_ACTING_CHECK_RUN', flags, log: 'acting.log' })
 }

@@ -30,7 +30,7 @@ final class Listening {
     var step: Int?
     /// What was said (SpokenQuestion.swift): the words on the screen, the question that may go on, and those that were let go,
     /// oldest first, while nobody knows what they are.
-    let words = SpokenWords()
+    let words = SpokenQuestionPanel()
     var draft: SpokenDraft?
     var letGo: [SpokenDraft] = []
     /// `side-answer.json` and `side-spoken.json` as they were read last for them.
@@ -110,10 +110,10 @@ extension HUD {
         updateListening()
     }
 
-    /// Whether something that explains is on the screen: a page, a Note, a card, an Annotation or a Demonstration.
+    /// Whether something that explains is on the screen: a page, a Note, a Dialog, an Annotation or a Demonstration.
     private var isExplaining: Bool {
         guard !hudHidden else { return false }
-        return explainer.panel.isVisible || notePopup.panel.isVisible || askPanel.isVisible || !annotations.written.isEmpty || demonstration != nil
+        return explainer.panel.isVisible || notePanel.panel.isVisible || dialog.panel.isVisible || !annotations.written.isEmpty || demonstration != nil
     }
 
     /// Open or close the microphone, and show on the bar which it is. Called on every refresh tick, and right after the
@@ -236,7 +236,7 @@ extension HUD {
         case .notAllowed: look = ("microphone.slash", .systemOrange, listening.state.tip)
         }
         voiceButton.show(symbol: look.symbol, tint: look.tint, level: listening.step.map { Double($0) / 6 })
-        if voiceButton.toolTip != look.tip { voiceButton.toolTip = look.tip }
+        if voiceButton.helpText != look.tip { voiceButton.helpText = look.tip }
     }
 
     /// Fill the microphone with the level while the user speaks: six steps from 12 dB above silence to −10 dBFS.

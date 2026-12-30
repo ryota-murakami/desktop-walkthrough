@@ -138,7 +138,7 @@ export function SpinnerLine({
   const thinkingStyle: CSSProperties = { color: thinkingColour }
 
   return (
-    <div className="spinner-line" data-mode={mode} data-stall={stall}>
+    <div className="spinner-line" data-ui-term="Spinner line" data-mode={mode} data-stall={stall}>
       <span className="spinner-glyph" style={glyphStyle} aria-hidden>
         {glyphAt(now)}
       </span>

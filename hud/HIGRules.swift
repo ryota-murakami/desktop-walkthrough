@@ -1,13 +1,13 @@
 // Pure-function rules for the HUD's macOS HIG additions (issue #2):
 // - Menu bar NSStatusItem state presentation (SF Symbols and menu labels)
 // - Stop and summon-Mirror shortcuts plus macOS standard shortcut conflict detection
-// - System notifications for out-of-sight / unanswered prompt cards (trigger, urgency, safe backend, verb defaults)
+// - System notifications for out-of-sight / unanswered Dialogs (trigger, urgency, safe backend, verb defaults)
 // - Surface palettes in the dark appearance
 // - Optional Liquid Glass gating and dimming alpha
-// - Parked prompt card strip click and hand-button reveal state machine
+// - Parked Dialog strip click and hand-button reveal state machine
 // - One line appended to a file that dw and the Bridge write too (the journal, the inbox, the control file)
-// - The Prompt card's ask.json taken by rename at a press, and a card that was not pressed put back
-// - The Prompt card's row of buttons: on two rows the feedback buttons under the text, the answers at the right
+// - The Dialog's ask.json taken by rename at a press, and a Dialog that was not pressed put back
+// - The Dialog's row of buttons: on two rows the feedback buttons under the text, the answers at the right
 //
 // Foundation only: scripts/hud-unit compiles this file alongside ActingRules.swift without AppKit or Carbon.
 import Foundation
@@ -90,8 +90,8 @@ enum TimingEvent: String {
     case hudShown = "hud.shown"
     /// A Note that arrived is on screen: measured, ordered in and not concealed.
     case noteShown = "note.shown"
-    /// A button of a Prompt card was pressed and its answer written.
-    case cardPress = "card.press"
+    /// A button of a Dialog was pressed and its answer written.
+    case dialogPress = "card.press"
     /// A message left the Mirror's Input box or the message box.
     case mirrorSent = "mirror.sent"
     /// A Side question was sent, a copy looks something up for it, and the first character of its answer is drawn (issue
@@ -109,31 +109,31 @@ enum TimingDetail: String {
     case none = ""
     /// The Note is a kept answer.
     case keep = "keep"
-    /// The first answer of a reading card (次へ).
+    /// The first answer of a Next dialog (次へ).
     case okRead = "ok read"
-    /// The second answer of a reading card (中断).
+    /// The second answer of a Next dialog (中断).
     case noRead = "no read"
-    /// The first answer of any other card.
-    case okCard = "ok card"
-    /// The second answer of any other card.
-    case noCard = "no card"
+    /// The first answer of any other Dialog.
+    case okDialog = "ok card"
+    /// The second answer of any other Dialog.
+    case noDialog = "no card"
 
-    /// The detail of a press on a Prompt card.
+    /// The detail of a press on a Dialog.
     ///
-    /// @param isFirstAnswer - True for the card's first answer (続ける, 次へ, 完了しました).
-    /// @param isReadingCard - True for a card of `dw wait-user --read`.
+    /// @param isFirstAnswer - True for the Dialog's first answer (続ける, 次へ, 完了しました).
+    /// @param isNext - True for a Dialog of `dw wait-user --next`.
     /// @returns One of the four `ok`/`no` details.
     ///
     /// @example
     /// ```swift
-    /// TimingDetail.press(isFirstAnswer: true, isReadingCard: true) // .okRead: 次へ → the next Note starts here
+    /// TimingDetail.press(isFirstAnswer: true, isNext: true) // .okRead: 次へ → the next Note starts here
     /// ```
-    static func press(isFirstAnswer: Bool, isReadingCard: Bool) -> TimingDetail {
-        switch (isFirstAnswer, isReadingCard) {
+    static func press(isFirstAnswer: Bool, isNext: Bool) -> TimingDetail {
+        switch (isFirstAnswer, isNext) {
         case (true, true): return .okRead
         case (false, true): return .noRead
-        case (true, false): return .okCard
-        case (false, false): return .noCard
+        case (true, false): return .okDialog
+        case (false, false): return .noDialog
         }
     }
 }
@@ -151,7 +151,7 @@ enum TimingRule {
     ///
     /// @example
     /// ```swift
-    /// TimingRule.line(.cardPress, detail: .okRead, at: Date(timeIntervalSince1970: 1797340000.123))
+    /// TimingRule.line(.dialogPress, detail: .okRead, at: Date(timeIntervalSince1970: 1797340000.123))
     /// // "1797340000123\tcard.press\tok read\n"
     /// ```
     static func line(_ event: TimingEvent, detail: TimingDetail, at: Date) -> String {
@@ -529,11 +529,11 @@ enum ShortcutCaptureRule {
     }
 }
 
-// MARK: - The Prompt Card's ask.json Taken at a Press
+// MARK: - The Prompt Dialog's ask.json Taken at a Press
 
-/// A card a press took from `ask.json`, held under a name only the HUD uses until it is removed or put back.
-struct HeldCard: Equatable {
-    /// Where the card is held.
+/// A Dialog a press took from `ask.json`, held under a name only the HUD uses until it is removed or put back.
+struct HeldDialog: Equatable {
+    /// Where the Dialog is held.
     let path: String
     /// The id it holds; nil when the file is no JSON object with a string id (empty, or cut short).
     let id: String?
@@ -541,65 +541,68 @@ struct HeldCard: Equatable {
 
 /// How a press hands `ask.json` over between `dw` and the HUD, without a lock they share.
 ///
-/// Why it exists: a press read the id in `ask.json` and removed the file in two steps, so a card `dw`
+/// Why it exists: a press read the id in `ask.json` and removed the file in two steps, so a Dialog `dw`
 /// wrote between them was lost (issue 71, point 6). A rename takes the file whole: what the HUD holds is
-/// the card that was there at that instant, and a card `dw` writes afterwards lands at `ask.json` beside
-/// it. Called by `HUD.answerAsk` and by the HUD's look at Stop.
-enum AskHandover {
+/// the Dialog that was there at that instant, and a Dialog `dw` writes afterwards lands at `ask.json` beside
+/// it. Called by `HUD.answerDialog` and by the HUD's look at Stop.
+enum DialogHandover {
     /// Take `ask.json` by rename.
     ///
     /// @param path - `ask.json`.
-    /// @param held - The name the card is held under.
-    /// @returns The held card, or nil when there was none to take.
+    /// @param held - The name the Dialog is held under.
+    /// @returns The held Dialog, or nil when there was none to take.
     ///
     /// @example
     /// ```swift
-    /// AskHandover.take(askPath, holdingAt: askHeldPath)?.id // "1765780800-4242"
+    /// DialogHandover.take(dialogPath, holdingAt: dialogHeldPath)?.id // "1765780800-4242"
     /// ```
-    static func take(_ path: String, holdingAt held: String) -> HeldCard? {
-        // One rename: dw's next card, written by its own rename, can only land beside what is held here
+    static func take(_ path: String, holdingAt held: String) -> HeldDialog? {
+        // One rename: dw's next Dialog, written by its own rename, can only land beside what is held here
         guard rename(path, held) == 0 else { return nil }
-        return HeldCard(path: held, id: id(at: held))
+        return HeldDialog(path: held, id: id(at: held))
     }
 
-    /// The id of the card in a file, without taking it.
+    /// The id of the Dialog in a file, without taking it.
     ///
-    /// @param path - `ask.json`, or the name a card is held under.
+    /// @param path - `ask.json`, or the name a Dialog is held under.
     /// @returns The string `id`, or nil when the file is missing or is no JSON object with one.
     static func id(at path: String) -> String? {
         guard let data = FileManager.default.contents(atPath: path) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String
     }
 
-    /// Put a held card back at `ask.json`, unless a card stands there now: that one is newer and wins.
+    /// Put a held Dialog back at `ask.json`, unless a Dialog stands there now: that one is newer and wins.
     ///
-    /// @param card - The card {@link take} held.
+    /// @param dialog - The Dialog {@link take} held.
     /// @param path - `ask.json`.
-    /// @returns True when the held card is back at `path`; false when a newer card was there, and the held one is gone.
+    /// @returns True when the held Dialog is back at `path`; false when a newer Dialog was there, and the held one is gone.
     @discardableResult
-    static func putBack(_ card: HeldCard, to path: String) -> Bool {
-        // RENAME_EXCL: the rename fails instead of replacing a card dw wrote while this one was held
-        if renamex_np(card.path, path, UInt32(RENAME_EXCL)) == 0 { return true }
-        unlink(card.path)
+    static func putBack(_ dialog: HeldDialog, to path: String) -> Bool {
+        // RENAME_EXCL: the rename fails instead of replacing a Dialog dw wrote while this one was held
+        if renamex_np(dialog.path, path, UInt32(RENAME_EXCL)) == 0 { return true }
+        unlink(dialog.path)
         return false
     }
 }
 
-// MARK: - The Prompt Card's Row of Buttons
+// MARK: - The Prompt Dialog's Row of Buttons
 
-/// Where the buttons of a Prompt card go along their row.
+/// Where the buttons of a Dialog go along their row.
 ///
-/// Why it exists: a card with feedback buttons and two answers can be too wide for one row, and on two rows
+/// Why it exists: a Dialog with feedback buttons and two answers can be too wide for one row, and on two rows
 /// the feedback buttons stood right beside the answers. On two rows they stand at the left edge of the text and the answers at the right,
 /// at least {@link twoRowGap} apart, so a press meant for one does not land on the other (issue 74). One
-/// row keeps today's order: the feedback buttons right before the answers. Called by `HUD.layoutAsk`.
-enum PromptCardLayoutRule {
-    /// Least space between the feedback buttons and the answers on a card of two rows.
+/// row keeps today's order: the feedback buttons right before the answers. Called by `Dialog.layout`.
+enum DialogLayoutRule {
+    /// Most lines of a question. `dw` keeps it to 60 full-width characters, which two lines hold; one of wide Latin letters
+    /// needs all four. What the user agrees to is never cut (issue 354).
+    static let mostLines = 4
+    /// Least space between the feedback buttons and the answers on a Dialog of two rows.
     static let twoRowGap: Double = 20
 
     /// The width the row of buttons needs, from its first button to its last.
     ///
-    /// @param feedbackWidth - The width of the feedback buttons together; 0 for a card without any.
+    /// @param feedbackWidth - The width of the feedback buttons together; 0 for a Dialog without any.
     /// @param noWidth - The width of the second answer.
     /// @param okWidth - The width of the first answer.
     /// @param gap - The space between the two answers.
@@ -612,20 +615,20 @@ enum PromptCardLayoutRule {
 
     /// The left edges of the feedback buttons, the second answer and the first answer.
     ///
-    /// @param cardWidth - The card's width.
+    /// @param dialogWidth - The Dialog's width.
     /// @param textX - Where the question's text starts.
-    /// @param pad - The card's padding at its right edge.
+    /// @param pad - The Dialog's padding at its right edge.
     /// @returns The answers from the right edge; the feedback buttons right before them on one row, under the
     ///   text's left edge on two.
     ///
     /// @example
     /// ```swift
-    /// PromptCardLayoutRule.buttonXs(cardWidth: 620, textX: 58, pad: 14, gap: 8, feedbackWidth: 222,
+    /// DialogLayoutRule.buttonXs(dialogWidth: 620, textX: 58, pad: 14, gap: 8, feedbackWidth: 222,
     ///                               noWidth: 96, okWidth: 84, twoRows: true) // (58, 418, 522)
     /// ```
-    static func buttonXs(cardWidth: Double, textX: Double, pad: Double, gap: Double, feedbackWidth: Double,
+    static func buttonXs(dialogWidth: Double, textX: Double, pad: Double, gap: Double, feedbackWidth: Double,
                          noWidth: Double, okWidth: Double, twoRows: Bool) -> (feedback: Double, no: Double, ok: Double) {
-        let ok = cardWidth - pad - okWidth
+        let ok = dialogWidth - pad - okWidth
         let no = ok - gap - noWidth
         return (twoRows ? textX : no - gap - 4 - feedbackWidth, no, ok)
     }
@@ -663,22 +666,22 @@ enum ShellCommandRule {
     }
 }
 
-// MARK: - System Notifications for Prompt Card
+// MARK: - System Notifications for Prompt Dialog
 
-/// Pure rules for sending a system notification when a prompt card waits out of sight or unanswered,
+/// Pure rules for sending a system notification when a Dialog waits out of sight or unanswered,
 /// and for where an answer goes and the message of an answer nobody waited for.
 ///
 /// Why it exists: the standalone `StatusHUD` binary has no `.app` bundle, so calling
 /// `UNUserNotificationCenter.current()` unconditionally throws an uncaught Objective-C exception.
 /// Keeping trigger timing, once-per-question dedup, urgency, verb defaults, backend selection, the
 /// answer's route and the late answer's message as plain functions guarantees safety and testability.
-/// Read by `AskNotifier`, `HUD.updateAsk` and `HUD.answerAsk`.
-enum AskNotificationRule {
+/// Read by `DialogNotifier`, `HUD.updateDialog` and `HUD.answerDialog`.
+enum DialogNotificationRule {
     /// Default primary answer label: a verb for the outcome, never "OK" (HIG: Alerts).
     static let defaultOKLabel = "続ける"
     /// Default secondary answer label.
     static let defaultNoLabel = "キャンセル"
-    /// Seconds the prompt card stays out of sight before notifying (avoids transient Space/layout flickers).
+    /// Seconds the Dialog stays out of sight before notifying (avoids transient Space/layout flickers).
     static let outOfSightGrace: Double = 2.0
     /// Seconds an open question stays unanswered before notifying even while in sight.
     static let unansweredDelay: Double = 30.0
@@ -737,7 +740,7 @@ enum AskNotificationRule {
 
     /// How a notification goes out while the HUD runs in its app.
     enum Delivery: Equatable {
-        /// By the HUD itself, with the buttons of the card
+        /// By the HUD itself, with the buttons of the Dialog
         case withButtons
         /// By `/usr/bin/osascript`, as without an app
         case plain
@@ -759,17 +762,17 @@ enum AskNotificationRule {
 
     /// Decide whether to send a notification for the currently open question.
     ///
-    /// Guarantees at most one notification per `askID`.
+    /// Guarantees at most one notification per `dialogID`.
     ///
-    /// @param askID - Id of the open question (empty means no open question).
+    /// @param dialogID - Id of the open question (empty means no open question).
     /// @param alreadyNotifiedID - Id of the question already notified, if any.
     /// @param settingOn - Value of the `ask.notify` setting.
-    /// @param outOfSightFor - Seconds the card has continuously been out of sight (0 while in sight).
+    /// @param outOfSightFor - Seconds the Dialog has continuously been out of sight (0 while in sight).
     /// @param unansweredFor - Seconds since the question arrived.
     /// @returns True when a notification should be delivered right now.
-    static func shouldNotify(askID: String, alreadyNotifiedID: String?, settingOn: Bool,
+    static func shouldNotify(dialogID: String, alreadyNotifiedID: String?, settingOn: Bool,
                              outOfSightFor: Double, unansweredFor: Double) -> Bool {
-        guard !askID.isEmpty, settingOn, alreadyNotifiedID != askID else { return false }
+        guard !dialogID.isEmpty, settingOn, alreadyNotifiedID != dialogID else { return false }
         return outOfSightFor >= outOfSightGrace || unansweredFor >= unansweredDelay
     }
 
@@ -779,22 +782,22 @@ enum AskNotificationRule {
         ["-e", script, "--", question, title, subtitle]
     }
 
-    /// Whether a Prompt card is a reading card, from the raw value of `"read"` in its `ask.json`.
+    /// Whether a Dialog is a Next dialog, from the raw value of `"read"` in its `ask.json`.
     ///
     /// Why it exists: `dw wait-user --wait` takes the flag for set only when it is the
     /// JSON boolean `true`. `JSONSerialization` hands a JSON `1` over as an `NSNumber` that `as? Bool` also
-    /// reads as true, so a cast alone could make the HUD call a card a reading card that `dw` does not
-    /// (issue 65). Called by `HUD.updateAsk` each time it parses `ask.json`.
+    /// reads as true, so a cast alone could make the HUD call a Dialog a Next dialog that `dw` does not
+    /// (issue 65). Called by `HUD.updateDialog` each time it parses `ask.json`.
     ///
     /// @param raw - The value of the key `read` as `JSONSerialization` gives it; nil when the key is missing.
     /// @returns True only for a JSON boolean `true`: a number, a string, null and a missing key are false.
     ///
     /// @example
     /// ```swift
-    /// let card = try JSONSerialization.jsonObject(with: Data(#"{"read":1}"#.utf8)) as! [String: Any]
-    /// AskNotificationRule.isReadingCard(read: card["read"]) // false, as dw wait-user --wait reads it
+    /// let Dialog = try JSONSerialization.jsonObject(with: Data(#"{"read":1}"#.utf8)) as! [String: Any]
+    /// DialogNotificationRule.isNext(read: Dialog["read"]) // false, as dw wait-user --wait reads it
     /// ```
-    static func isReadingCard(read raw: Any?) -> Bool {
+    static func isNext(read raw: Any?) -> Bool {
         // JSON true and 1 both cast to Bool; only CoreFoundation's type id tells a boolean from a number
         guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return false }
         return number.boolValue
@@ -803,28 +806,28 @@ enum AskNotificationRule {
     /// The chat message for an answer pressed while no `dw ask` / `dw wait-user` process waits for it.
     ///
     /// Why it exists: once the bounded wait has ended, the press reaches the agent only as this line
-    /// in `bridge/inbox.jsonl`. The second answer of a reading card (`dw wait-user --read`) is a pause,
+    /// in `bridge/inbox.jsonl`. The second answer of a Next dialog (`dw wait-user --next`) is a pause,
     /// as the CLI's `⏸` reply says while a `dw` process waits; without the same hint here the agent
-    /// may ask why (issue 63). Called by `HUD.answerAsk` on every route but `.answer` ({@link answerRoute}).
+    /// may ask why (issue 63). Called by `HUD.answerDialog` on every route but `.answer` ({@link answerRoute}).
     ///
     /// @param question - The question as the session is told about it: its icon as text, then the words.
     /// @param label - The words on the pressed answer.
-    /// @param secondAnswer - True for the second answer (`--no`, 中断 on a reading card), false for the first.
-    /// @param readingCard - True when the card's `ask.json` holds `"read": true` ({@link isReadingCard}).
+    /// @param secondAnswer - True for the second answer (`--no`, 中断 on a Next dialog), false for the first.
+    /// @param isNext - True when the Dialog's `ask.json` holds `"read": true` ({@link isNext}).
     /// @returns The `text` of the inbox line.
     ///
     /// @example
     /// ```swift
-    /// lateAnswerMessage(question: "🙋 解説 2 を読む", label: "中断", secondAnswer: true, readingCard: true)
+    /// lateAnswerMessage(question: "🙋 解説 2 を読む", label: "中断", secondAnswer: true, isNext: true)
     /// // "[HUD] 🙋 解説 2 を読む → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"
     /// ```
-    static func lateAnswerMessage(question: String, label: String, secondAnswer: Bool, readingCard: Bool) -> String {
+    static func lateAnswerMessage(question: String, label: String, secondAnswer: Bool, isNext: Bool) -> String {
         let pressed = "[HUD] \(question) → 「\(label)」を押しました"
-        // Only a reading card's second answer is a pause; every other press keeps the plain message
-        return secondAnswer && readingCard ? pressed + "（読むのを中断：何も聞かずに、続きの合図を待つ）" : pressed
+        // Only a Next dialog's second answer is a pause; every other press keeps the plain message
+        return secondAnswer && isNext ? pressed + "（読むのを中断：何も聞かずに、続きの合図を待つ）" : pressed
     }
 
-    /// The message a feedback button sends to the agent. Called by `HUD.askExtraTapped`.
+    /// The message a feedback button sends to the agent. Called by `HUD.dialogExtraTapped`.
     ///
     /// @param question - The question as the session is told about it: its icon as text, then the words.
     /// @param label - The words on the pressed button.
@@ -832,106 +835,106 @@ enum AskNotificationRule {
     ///
     /// @example
     /// ```swift
-    /// AskNotificationRule.feedbackMessage(question: "🙋 ページ 4 を読んでください", label: "読んでいます")
+    /// DialogNotificationRule.feedbackMessage(question: "🙋 ページ 4 を読んでください", label: "読んでいます")
     /// // "[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）"
     /// ```
     static func feedbackMessage(question: String, label: String) -> String {
         "[HUD] フィードバック「\(label)」（確認「\(question)」は開いたままです）"
     }
 
-    /// Where a press on a Prompt card goes, and whether the card's `ask.json` goes with it.
+    /// Where a press on a Dialog goes, and whether the Dialog's `ask.json` goes with it.
     enum AnswerRoute: Equatable {
-        /// A `dw ask` / `dw wait-user` process waits for this card: `"<id> <answer>"` goes to
+        /// A `dw ask` / `dw wait-user` process waits for this Dialog: `"<id> <answer>"` goes to
         /// `ask-answer.<id>`, and `ask.json` is removed.
         case answer
         /// No process waits: the late answer goes to `bridge/inbox.jsonl`, and `ask.json` is removed.
         case lateAnswer
-        /// `dw` replaced `ask.json` with another card, or removed it, since the HUD last read it: the
+        /// `dw` replaced `ask.json` with another Dialog, or removed it, since the HUD last read it: the
         /// late answer goes to `bridge/inbox.jsonl`, and `ask.json` stays as it is.
-        case lateAnswerToReplacedCard
+        case lateAnswerToReplacedDialog
     }
 
     /// The line the Walkthrough Record's journal gets for an answer that went to the inbox.
     ///
     /// Why it exists: the journal is read in order, and a repeat follows its questions and answers.
-    /// A press on a card that is no longer the open one lands under the entry of the next question,
+    /// A press on a Dialog that is no longer the open one lands under the entry of the next question,
     /// so its line names the question it answers and says why it went as a message. Called by
-    /// `HUD.answerAsk` on the routes `.lateAnswer` and `.lateAnswerToReplacedCard`.
+    /// `HUD.answerDialog` on the routes `.lateAnswer` and `.lateAnswerToReplacedDialog`.
     ///
-    /// @param question - The question of the card pressed, as the session is told about it.
+    /// @param question - The question of the Dialog pressed, as the session is told about it.
     /// @param label - The words on the pressed answer.
-    /// @param route - `.lateAnswer` or `.lateAnswerToReplacedCard`.
-    /// @param replacedByAnotherCard - True when `ask.json` is there (another card, or one `dw` is still writing), false when it is gone.
+    /// @param route - `.lateAnswer` or `.lateAnswerToReplacedDialog`.
+    /// @param replacedByAnotherDialog - True when `ask.json` is there (another Dialog, or one `dw` is still writing), false when it is gone.
     /// @returns One journal line, indented as the answers `dw` writes.
     ///
     /// @example
     /// ```swift
-    /// AskNotificationRule.lateAnswerJournalLine(question: "❓ 消しますか", label: "続ける", route: .lateAnswer, replacedByAnotherCard: false)
+    /// DialogNotificationRule.lateAnswerJournalLine(question: "❓ 消しますか", label: "続ける", route: .lateAnswer, replacedByAnotherDialog: false)
     /// // "  → 「続ける」（待ち受けが無かったので、メッセージで届けた）"
     /// ```
-    static func lateAnswerJournalLine(question: String, label: String, route: AnswerRoute, replacedByAnotherCard: Bool) -> String {
-        // The open card answered late: the last question entry above it in the journal is its own
-        guard route == .lateAnswerToReplacedCard else { return "  → 「\(label)」（待ち受けが無かったので、メッセージで届けた）" }
-        let why = replacedByAnotherCard ? "確認が差し替わっていた" : "確認が取り下げられていた"
+    static func lateAnswerJournalLine(question: String, label: String, route: AnswerRoute, replacedByAnotherDialog: Bool) -> String {
+        // The open Dialog answered late: the last question entry above it in the journal is its own
+        guard route == .lateAnswerToReplacedDialog else { return "  → 「\(label)」（待ち受けが無かったので、メッセージで届けた）" }
+        let why = replacedByAnotherDialog ? "確認が差し替わっていた" : "確認が取り下げられていた"
         return "  → 「\(label)」（「\(question)」への答え。\(why)ので、メッセージで届けた）"
     }
 
-    /// Whether a press is passed over because it follows a press on a card `dw` had replaced.
+    /// Whether a press is passed over because it follows a press on a Dialog `dw` had replaced.
     ///
-    /// Why it exists: after such a press the new card opens at once where the old one was, so the
+    /// Why it exists: after such a press the new Dialog opens at once where the old one was, so the
     /// second click of a double click would land on its first answer, and the waiting `dw` would take
-    /// a yes to a question the user never read. Called by `HUD.answerAsk` at the start of every press.
+    /// a yes to a question the user never read. Called by `HUD.answerDialog` at the start of every press.
     ///
     /// @param now - The time of the press.
-    /// @param afterPressOnReplacedCardAt - When a replaced card was last pressed; nil when the last press was on the open card.
+    /// @param afterPressOnReplacedDialogAt - When a replaced Dialog was last pressed; nil when the last press was on the open Dialog.
     /// @param doubleClickInterval - The system's double-click time (`NSEvent.doubleClickInterval`), in seconds.
     /// @returns True while less than one double-click interval has passed since that press.
     ///
     /// @example
     /// ```swift
-    /// AskNotificationRule.ignoresPress(at: t.addingTimeInterval(0.2), afterPressOnReplacedCardAt: t, doubleClickInterval: 0.5) // true
+    /// DialogNotificationRule.ignoresPress(at: t.addingTimeInterval(0.2), afterPressOnReplacedDialogAt: t, doubleClickInterval: 0.5) // true
     /// ```
-    static func ignoresPress(at now: Date, afterPressOnReplacedCardAt: Date?, doubleClickInterval: TimeInterval) -> Bool {
-        // No press on a replaced card came before: every press counts
-        guard let pressedAt = afterPressOnReplacedCardAt else { return false }
+    static func ignoresPress(at now: Date, afterPressOnReplacedDialogAt: Date?, doubleClickInterval: TimeInterval) -> Bool {
+        // No press on a replaced Dialog came before: every press counts
+        guard let pressedAt = afterPressOnReplacedDialogAt else { return false }
         return now.timeIntervalSince(pressedAt) < doubleClickInterval
     }
 
-    /// Whether a press marks what the card was about as done (`HUD.celebrateClear`).
+    /// Whether a press marks what the Dialog was about as done (`HUD.celebrateClear`).
     ///
-    /// Why it exists: the first answer of a hand-over card clears the page in front. A card `dw` has
+    /// Why it exists: the first answer of a hand-over Dialog clears the page in front. A Dialog `dw` has
     /// replaced was about the page before, which may no longer be the one in front, so its press
-    /// clears nothing. Called by `HUD.answerAsk` once the route is known.
+    /// clears nothing. Called by `HUD.answerDialog` once the route is known.
     ///
     /// @param firstAnswer - True for the first answer, false for the second.
     /// @param route - Where the press goes ({@link answerRoute}).
-    /// @returns True for a first answer on any route but `.lateAnswerToReplacedCard`.
+    /// @returns True for a first answer on any route but `.lateAnswerToReplacedDialog`.
     ///
     /// @example
     /// ```swift
-    /// AskNotificationRule.celebratesClear(firstAnswer: true, route: .lateAnswerToReplacedCard) // false
+    /// DialogNotificationRule.celebratesClear(firstAnswer: true, route: .lateAnswerToReplacedDialog) // false
     /// ```
     static func celebratesClear(firstAnswer: Bool, route: AnswerRoute) -> Bool {
-        firstAnswer && route != .lateAnswerToReplacedCard
+        firstAnswer && route != .lateAnswerToReplacedDialog
     }
 
-    /// The `dw` process `ask-waiter` names, and the card it waits for.
+    /// The `dw` process `ask-waiter` names, and the Dialog it waits for.
     ///
-    /// Why it exists: two `dw` may wait at once, the second having written its card over the first's;
-    /// a waiter counts only for its own card, so the HUD never hands one card's answer to the `dw` of
+    /// Why it exists: two `dw` may wait at once, the second having written its Dialog over the first's;
+    /// a waiter counts only for its own Dialog, so the HUD never hands one Dialog's answer to the `dw` of
     /// another, nor takes the second's answer back when the first ends (issue 71). Called by
-    /// `HUD.askWaiterAlive(for:)`.
+    /// `HUD.dialogWaiterAlive(for:)`.
     ///
-    /// @param contents - The text of `ask-waiter`, as `publishWaiter` (packages/dw/src/ask/waiter.ts) writes it: `<pid> <card id>`.
-    /// @returns The pid and the card id, or nil for anything else (a pid alone, a pid that is no number).
+    /// @param contents - The text of `ask-waiter`, as `publishWaiter` (packages/dw/src/ask/waiter.ts) writes it: `<pid> <Dialog id>`.
+    /// @returns The pid and the Dialog id, or nil for anything else (a pid alone, a pid that is no number).
     ///
     /// @example
     /// ```swift
-    /// AskNotificationRule.waiter(contents: "4242 1765780800-4242") // (pid: 4242, cardID: "1765780800-4242")
+    /// DialogNotificationRule.waiter(contents: "4242 1765780800-4242") // (pid: 4242, dialogID: "1765780800-4242")
     /// ```
-    static func waiter(contents: String) -> (pid: Int32, cardID: String)? {
+    static func waiter(contents: String) -> (pid: Int32, dialogID: String)? {
         let parts = contents.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ", maxSplits: 1)
-        // A pid alone names no card: it waits for none the HUD could answer
+        // A pid alone names no Dialog: it waits for none the HUD could answer
         guard parts.count == 2, let pid = Int32(parts[0]), pid > 0 else { return nil }
         return (pid, String(parts[1]))
     }
@@ -942,7 +945,7 @@ enum AskNotificationRule {
         case press(UInt64)
 
         /// Called by the HUD before a late answer replaces a pending or failed input on the bar.
-        func belongsToAnswer(_ cardID: String) -> Bool { self == .answer(cardID) }
+        func belongsToAnswer(_ dialogID: String) -> Bool { self == .answer(dialogID) }
     }
 
     /// What the HUD does, at a refresh, about an answer it wrote to `ask-answer.<id>` for a waiting `dw`.
@@ -960,41 +963,41 @@ enum AskNotificationRule {
     /// Why it exists: a `dw` that was killed, or that ended its wait because a message arrived, between
     /// the HUD's look at the waiter and its write, never takes the answer, and the press was lost (issue
     /// 71, point 1). The HUD looks again at every refresh until the file is gone. Called by
-    /// `HUD.followAskAnswer`.
+    /// `HUD.followDialogAnswer`.
     ///
     /// @param answerFileExists - True while `ask-answer.<id>` is there.
-    /// @param waiterAliveForCard - True while the pid in `ask-waiter` lives and names this card.
+    /// @param waiterAliveForDialog - True while the pid in `ask-waiter` lives and names this Dialog.
     /// @returns `.taken`, `.waiting` or `.takeBack`.
     ///
     /// @example
     /// ```swift
-    /// AskNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForCard: false) // .takeBack
+    /// DialogNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForDialog: false) // .takeBack
     /// ```
-    static func answerFollowUp(answerFileExists: Bool, waiterAliveForCard: Bool) -> AnswerFollowUp {
+    static func answerFollowUp(answerFileExists: Bool, waiterAliveForDialog: Bool) -> AnswerFollowUp {
         // dw removes ask-waiter before its last look for the answer, so a file still there with no waiter is left for good
         guard answerFileExists else { return .taken }
-        return waiterAliveForCard ? .waiting : .takeBack
+        return waiterAliveForDialog ? .waiting : .takeBack
     }
 
-    /// Decide where a press on a Prompt card goes.
+    /// Decide where a press on a Dialog goes.
     ///
-    /// Why it exists: the HUD reads `ask.json` every 0.25 s, so `dw` may have put another card in its
-    /// place by the time the user presses the card on screen. Writing the old id's answer then
-    /// leaves the new card's waiter without an answer, and removing `ask.json` takes the new card away
-    /// before the user saw it (issue 68). Called by `HUD.answerAsk` on every press.
+    /// Why it exists: the HUD reads `ask.json` every 0.25 s, so `dw` may have put another Dialog in its
+    /// place by the time the user presses the Dialog on screen. Writing the old id's answer then
+    /// leaves the new Dialog's waiter without an answer, and removing `ask.json` takes the new Dialog away
+    /// before the user saw it (issue 68). Called by `HUD.answerDialog` on every press.
     ///
-    /// @param cardID - The id of the card pressed, as the HUD last read it.
+    /// @param dialogID - The id of the Dialog pressed, as the HUD last read it.
     /// @param idInAskJSON - The id `ask.json` holds at the press; nil when the file is gone or holds no id.
-    /// @param waiterAlive - True while the pid in `ask-waiter` lives and names the card pressed.
-    /// @returns `.answer` only for the card `ask.json` still holds and a live waiter.
+    /// @param waiterAlive - True while the pid in `ask-waiter` lives and names the Dialog pressed.
+    /// @returns `.answer` only for the Dialog `ask.json` still holds and a live waiter.
     ///
     /// @example
     /// ```swift
-    /// AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "2-2", waiterAlive: true) // .lateAnswerToReplacedCard
+    /// DialogNotificationRule.answerRoute(dialogID: "1-1", idInAskJSON: "2-2", waiterAlive: true) // .lateAnswerToReplacedDialog
     /// ```
-    static func answerRoute(cardID: String, idInAskJSON: String?, waiterAlive: Bool) -> AnswerRoute {
-        // Another card's ask.json, or none: a live waiter waits for that card, not for the one pressed
-        guard idInAskJSON == cardID else { return .lateAnswerToReplacedCard }
+    static func answerRoute(dialogID: String, idInAskJSON: String?, waiterAlive: Bool) -> AnswerRoute {
+        // Another Dialog's ask.json, or none: a live waiter waits for that Dialog, not for the one pressed
+        guard idInAskJSON == dialogID else { return .lateAnswerToReplacedDialog }
         return waiterAlive ? .answer : .lateAnswer
     }
 }
@@ -1005,7 +1008,7 @@ enum AskNotificationRule {
 ///
 /// Why it exists: each surface keeps a balanced dark background, border and accent, and a translucent
 /// one goes opaque under "Reduce transparency"; as plain values they are unit-tested without AppKit.
-/// Read by `Appearance.swift`, `SettingsCard.swift`, `AskPrompt.swift`, `Mirror.swift`, `Explainer.swift`
+/// Read by `Appearance.swift`, `SettingsCard.swift`, `Dialog.swift`, `Mirror.swift`, `Explainer.swift`
 /// and `Note.swift`.
 enum AppearanceRule {
     /// Device-independent sRGB colour value used by pure rules and unit tests.
@@ -1037,8 +1040,8 @@ enum AppearanceRule {
         .white(0.09, alpha: surfaceAlpha(0.97, reduceTransparency: reduceTransparency))
     }
 
-    /// Background of the Prompt card.
-    static func askBackground(reduceTransparency: Bool) -> RGBAColor {
+    /// Background of the Dialog.
+    static func dialogBackground(reduceTransparency: Bool) -> RGBAColor {
         .white(0.08, alpha: surfaceAlpha(0.96, reduceTransparency: reduceTransparency))
     }
 
@@ -1096,40 +1099,40 @@ enum LiquidGlassRule {
     }
 }
 
-// MARK: - Parked Prompt Card Reveal Rules
+// MARK: - Parked Prompt Dialog Reveal Rules
 
-/// Pure state transitions for a Prompt card parked at a screen edge.
+/// Pure state transitions for a Dialog parked at a screen edge.
 ///
-/// Why it exists: a parked card used to show in full only while hovering its 44 pt strip; clicking the
-/// strip or pressing the bar's hand button should also open it in full and keep it open until
-/// dismissed, collapsed, dragged, or answered. Read by `HUD.askFrame`, `HUD.showAsk`, and `HUD.updateAsk`.
-enum ParkedPromptRule {
-    /// Action the bar's hand button takes for the current card state.
+/// Why it exists: a parked Dialog used to show in full only while hovering its 44 pt strip; clicking the
+/// strip or pressing the bar's Dialog button should also open it in full and keep it open until
+/// dismissed, collapsed, dragged, or answered. Read by `HUD.dialogFrame`, `HUD.showDialog`, and `HUD.updateDialog`.
+enum ParkedDialogRule {
+    /// Action the bar's Dialog button takes for the current Dialog state.
     enum HandButtonAction: Equatable {
-        /// Bring a hidden, tucked, or other-Space card onto the active Space (pinning it open if parked).
+        /// Bring a hidden, tucked, or other-Space Dialog onto the active Space (pinning it open if parked).
         case show(summon: Bool, pinOpen: Bool)
-        /// Open a parked card that is currently showing only its 44 pt strip on the active Space.
+        /// Open a parked Dialog that is currently showing only its 44 pt strip on the active Space.
         case revealParked
-        /// Collapse a parked card that was pinned open back to its screen-edge strip.
+        /// Collapse a parked Dialog that was pinned open back to its screen-edge strip.
         case collapseParked
-        /// Return a card summoned from another Space back to its stage Space.
+        /// Return a Dialog summoned from another Space back to its stage Space.
         case returnToStage
-        /// Hide an ordinary on-screen card until the user presses the hand button again.
+        /// Hide an ordinary on-screen Dialog until the user presses the Dialog button again.
         case putAway
     }
 
-    /// True when the whole card (including its answer buttons) is shown on screen.
+    /// True when the whole Dialog (including its answer buttons) is shown on screen.
     static func isShownInFull(parked: Bool, hoverRevealed: Bool, pinnedOpen: Bool) -> Bool {
         !parked || hoverRevealed || pinnedOpen
     }
 
-    /// Decide what clicking the bar's hand button does.
+    /// Decide what clicking the bar's Dialog button does.
     ///
-    /// @param visibleOnActiveSpace - Card window is visible on the user's current Space.
-    /// @param tucked - Card is currently tucked behind the Explainer.
-    /// @param parked - Card's saved position is parked partly off-screen.
-    /// @param shownInFull - Whole card is currently expanded on screen ({@link isShownInFull}).
-    /// @param summoned - Card was summoned away from its stage Space.
+    /// @param visibleOnActiveSpace - Dialog window is visible on the user's current Space.
+    /// @param tucked - Dialog is currently tucked behind the Explainer.
+    /// @param parked - Dialog's saved position is parked partly off-screen.
+    /// @param shownInFull - Whole Dialog is currently expanded on screen ({@link isShownInFull}).
+    /// @param summoned - Dialog was summoned away from its stage Space.
     /// @param stageElsewhere - The Explainer or Note the question belongs to is on another Space.
     static func handButtonAction(visibleOnActiveSpace: Bool, tucked: Bool, parked: Bool,
                                  shownInFull: Bool, summoned: Bool, stageElsewhere: Bool) -> HandButtonAction {
@@ -1146,32 +1149,32 @@ enum ParkedPromptRule {
         return .putAway
     }
 
-    /// Advance hover-reveal state for a parked card on each frame check.
+    /// Advance hover-reveal state for a parked Dialog on each frame check.
     ///
-    /// When `pinnedOpen` is true (opened via strip click or hand button), hover never collapses the card.
+    /// When `pinnedOpen` is true (opened via strip click or Dialog button), hover never collapses the Dialog.
     static func nextHoverState(parked: Bool, pinnedOpen: Bool, hoverRevealed: Bool, revealArmed: Bool,
-                               onStrip: Bool, onExpandedCard: Bool) -> (hoverRevealed: Bool, revealArmed: Bool) {
+                               onStrip: Bool, onExpandedDialog: Bool) -> (hoverRevealed: Bool, revealArmed: Bool) {
         guard parked else { return (false, revealArmed) }
         if pinnedOpen { return (true, true) }
         if hoverRevealed {
-            return (onExpandedCard, revealArmed)
+            return (onExpandedDialog, revealArmed)
         }
         let nextArmed = revealArmed || !onStrip
         return (nextArmed && onStrip, nextArmed)
     }
 }
 
-// MARK: - Where the Prompt Card Shows
+// MARK: - Where the Prompt Dialog Shows
 
-/// Where the Prompt card of an open question shows: with the Note or the page it asks about, and
-/// whether the hand button on the bar is lit or carries a dot.
+/// Where the Dialog of an open question shows: with the Note or the page it asks about, and
+/// whether the Dialog button on the bar is lit or carries a dot.
 ///
 /// Why it exists: a question appeared on whichever desktop was active when `dw` asked or when the HUD
 /// launched, apart from its page, and sat over the user's chat on one desktop while the page it asked
-/// to read was open on another. The card now goes where its Note or page is and shows only there; on
-/// other desktops the hand button carries a dot and calls it. Read by `HUD.askStage`, `HUD.updateAsk`
-/// and `HUD.askInSight`.
-enum AskStageRule {
+/// to read was open on another. The Dialog now goes where its Note or page is and shows only there; on
+/// other desktops the Dialog button carries a dot and calls it. Read by `HUD.dialogStage`, `HUD.updateDialog`
+/// and `HUD.dialogInSight`.
+enum DialogStageRule {
     /// The surface a question is about.
     enum Stage: Equatable {
         /// The Note beside the code it explains.
@@ -1180,13 +1183,13 @@ enum AskStageRule {
         case page
     }
 
-    /// What the card does on the desktop the user is looking at, at a refresh.
+    /// What the Dialog does on the desktop the user is looking at, at a refresh.
     enum Showing: Equatable {
-        /// Put away with the hand button: on no desktop until the next press or the next question.
+        /// Put away with the Dialog button: on no desktop until the next press or the next question.
         case putAway
-        /// Its Note or page is open on another desktop: the card waits there, and this desktop stays clear.
+        /// Its Note or page is open on another desktop: the Dialog waits there, and this desktop stays clear.
         case waitsWithStage
-        /// On this desktop: with its Note or page here, standing alone, or called here with the hand button.
+        /// On this desktop: with its Note or page here, standing alone, or called here with the Dialog button.
         case shown
     }
 
@@ -1194,8 +1197,8 @@ enum AskStageRule {
     ///
     /// @param noteOpen - True while the Note panel is on screen (on any desktop).
     /// @param pageOpen - True while the Explainer is on screen (on any desktop).
-    /// @param isForPage - True for a reading card that `dw` wrote for the page: an answer's Note can still be open then.
-    /// @returns The Note before the page, unless the card is for the page; nil while neither is open: the question then
+    /// @param isForPage - True for a Next dialog that `dw` wrote for the page: an answer's Note can still be open then.
+    /// @returns The Note before the page, unless the Dialog is for the page; nil while neither is open: the question then
     ///   stands alone and appears where the user is looking.
     static func stage(noteOpen: Bool, pageOpen: Bool, isForPage: Bool = false) -> Stage? {
         if isForPage, pageOpen { return .page }
@@ -1204,10 +1207,10 @@ enum AskStageRule {
         return nil
     }
 
-    /// What the card does on the active desktop.
+    /// What the Dialog does on the active desktop.
     ///
-    /// @param putAway - True after the hand button put the card away.
-    /// @param summoned - True after the hand button called the card to a desktop other than its stage's.
+    /// @param putAway - True after the Dialog button put the Dialog away.
+    /// @param summoned - True after the Dialog button called the Dialog to a desktop other than its stage's.
     /// @param stageOnAnotherSpace - True while its Note or page is open on a desktop the user is not looking at.
     /// @returns Put away before anything else; waiting with its stage unless called here; shown otherwise.
     static func showing(putAway: Bool, summoned: Bool, stageOnAnotherSpace: Bool) -> Showing {
@@ -1216,24 +1219,24 @@ enum AskStageRule {
         return .shown
     }
 
-    /// True while the card of the open question is before the user in full.
+    /// True while the Dialog of the open question is before the user in full.
     ///
     /// @param questionOpen - True while a question is open (`ask.json` read).
     /// @param hudHidden - True while the user has hidden the whole HUD.
-    /// @param cardVisible - True while the card's window is on screen (on any desktop).
-    /// @param cardOnActiveSpace - True while that window is on the desktop the user is looking at.
-    /// @param tucked - True while a click in the Explainer has sent the card behind it.
-    /// @param shownInFull - False while a parked card shows its strip alone ({@link ParkedPromptRule.isShownInFull}).
-    /// @returns True only when every one of those says the user can read and press the card.
-    static func inSight(questionOpen: Bool, hudHidden: Bool, cardVisible: Bool, cardOnActiveSpace: Bool,
+    /// @param dialogVisible - True while the Dialog's window is on screen (on any desktop).
+    /// @param dialogOnActiveSpace - True while that window is on the desktop the user is looking at.
+    /// @param tucked - True while a click in the Explainer has sent the Dialog behind it.
+    /// @param shownInFull - False while a parked Dialog shows its strip alone ({@link ParkedDialogRule.isShownInFull}).
+    /// @returns True only when every one of those says the user can read and press the Dialog.
+    static func inSight(questionOpen: Bool, hudHidden: Bool, dialogVisible: Bool, dialogOnActiveSpace: Bool,
                         tucked: Bool, shownInFull: Bool) -> Bool {
-        questionOpen && !hudHidden && cardVisible && cardOnActiveSpace && !tucked && shownInFull
+        questionOpen && !hudHidden && dialogVisible && dialogOnActiveSpace && !tucked && shownInFull
     }
 
-    /// The hand button's look, like the book and chat buttons beside it: lit while its card is before the
+    /// The Dialog button's look, like the Explainer button and the Mirror button beside it: lit while its Dialog is before the
     /// user, a dot on the unlit button while the question waits out of sight.
     ///
-    /// @param inSight - {@link AskStageRule.inSight}.
+    /// @param inSight - {@link DialogStageRule.inSight}.
     /// @returns Whether the button is lit, and whether it carries the dot.
     static func handButton(inSight: Bool) -> (lit: Bool, dot: Bool) { (inSight, !inSight) }
 }
@@ -1344,7 +1347,7 @@ struct FlashSample: Equatable {
 
 /// The sentence the Status bar shows, and the age mark beside a sentence from `status.txt`.
 struct StatusLineChoice: Equatable {
-    /// SF Symbol before the sentence. Nil for the agent's own narration, a card and a notice.
+    /// SF Symbol before the sentence. Nil for the agent's own narration, a Dialog and a notice.
     var symbol: String?
     /// The words, without the age mark.
     var sentence: String
@@ -1354,8 +1357,8 @@ struct StatusLineChoice: Equatable {
 
 /// Which sentence the Status bar shows, and when a sentence from `status.txt` carries an age mark.
 ///
-/// Why it exists: the bar used to keep a sentence after the step that wrote it was over, and a card
-/// wrote over `status.txt`, so the sentence came back wrong once the card was gone. `HUD.refresh`
+/// Why it exists: the bar used to keep a sentence after the step that wrote it was over, and a Dialog
+/// wrote over `status.txt`, so the sentence came back wrong once the Dialog was gone. `HUD.refresh`
 /// hands over what it has read and shows what this returns. Nothing here stands in front of a Stop
 /// line or a line for an input that was not delivered.
 enum StatusLineRule {
@@ -1387,17 +1390,17 @@ enum StatusLineRule {
     /// @param layoutNotice - The layout's short notice, when it is showing.
     /// @param layoutSymbol - The warning symbol when frame restoration failed.
     /// @param noteNotice - A note's notice, when it is showing.
-    /// @param cardLine - The open card's `line`, when the card has one.
+    /// @param dialogLine - The open Dialog's `line`, when the Dialog has one.
     /// @param statusText - The text of `status.txt`, already trimmed. Empty stays empty.
     /// @param statusWritten - When `status.txt` was written. Nil when the file is missing.
     /// @param now - When the bar is reading.
     /// @param flowText - The section's flow (`flow.txt`), when the file holds one. It takes the place of a
     ///   sentence that is 120 s old or older, and it carries no mark: the flow is current for the whole section.
     /// @param typingSentence - The typing line.
-    /// @param receipt - The line that says an answer was taken, while the card it belongs to was the last one.
+    /// @param receipt - The line that says an answer was taken, while the Dialog it belongs to was the last one.
     /// @param stopPending - Whether a Stop is still on its way to the agent: the stopped line then says so.
     /// @returns Delivery failures first, then Stop. A restore failure precedes typing and pending Answer progress.
-    ///   Then come routine notices, the card, the receipt of an answer, then `status.txt` while it
+    ///   Then come routine notices, the Dialog, the receipt of an answer, then `status.txt` while it
     ///   is younger than 120 s, then the flow, then `status.txt` with its age mark.
     ///   The mark is set only for a non-empty sentence from `status.txt`.
     static func line(
@@ -1407,7 +1410,7 @@ enum StatusLineRule {
         layoutNotice: String?,
         layoutSymbol: String? = nil,
         noteNotice: String?,
-        cardLine: String?,
+        dialogLine: String?,
         statusText: String,
         statusWritten: Date?,
         now: Date,
@@ -1436,7 +1439,7 @@ enum StatusLineRule {
             if let pending { return StatusLineChoice(symbol: pending.symbol, sentence: pending.sentence, mark: nil) }
             if let layoutNotice { return StatusLineChoice(symbol: layoutSymbol, sentence: layoutNotice, mark: nil) }
             if let noteNotice { return StatusLineChoice(symbol: nil, sentence: noteNotice, mark: nil) }
-            if let cardLine { return StatusLineChoice(symbol: nil, sentence: cardLine, mark: nil) }
+            if let dialogLine { return StatusLineChoice(symbol: nil, sentence: dialogLine, mark: nil) }
             if let receipt { return StatusLineChoice(symbol: nil, sentence: receipt, mark: nil) }
             // A sentence under two minutes is what was just said. After that the section's flow, when there is
             // one, is the current line and is not called old. With no flow the sentence stays and carries the mark

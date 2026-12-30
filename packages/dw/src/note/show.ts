@@ -13,6 +13,7 @@ import { isFile, remove, replaceFile, works } from '../os/files.ts'
 import { readStandardInput } from '../os/stdin.ts'
 import { readObject } from '../os/json.ts'
 import { preparedStepGate } from '../session/preparedStep.ts'
+import { offLine, surfaceOn, SURFACE_OFF } from '../session/surfaces.ts'
 import type { NoteFiles } from './files.ts'
 import { hasLinks, keepForLinks, type ShownNote } from './links.ts'
 import type { NoteAsk } from './options.ts'
@@ -89,6 +90,10 @@ export async function showNote(
     keepNote(dw, ask, text)
     const frame = await frameOnScreen(dw, files, id)
     if (frame === undefined) {
+      if (!surfaceOn(dw, 'banner')) {
+        dw.err(`${offLine('dw note', ['banner'], 'the text is kept and is not on the screen')}\n`)
+        return SURFACE_OFF
+      }
       dw.out('note: written, but the popup did not confirm it is on screen (HUD closed?)\n')
       return 3
     }
@@ -152,6 +157,8 @@ const placeOf = (ask: NoteAsk, lines: LinesToMark | undefined): string =>
 /** The frame that the HUD reports once the Note is on screen, in words; undefined when no report came. */
 async function frameOnScreen(dw: Dw, { shown }: NoteFiles, id: string): Promise<string | undefined> {
   for (let look = 0; look <= LOOKS; look++) {
+    // Switched off meanwhile: it is not before the user, whatever was reported
+    if (!surfaceOn(dw, 'banner')) return undefined
     const report = readObject(shown)
     if (report?.['id'] === id) return frameText(report['frame'])
     if (look < LOOKS) await dw.sleep(50)

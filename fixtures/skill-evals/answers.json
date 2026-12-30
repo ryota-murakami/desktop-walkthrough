@@ -38,7 +38,7 @@
     "id": "names-report-relinks",
     "good": "$DW note '[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12) asks [`authorize()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44) first.' --step \"権限を確かめる\" --replace 3 --anchor 10,20,300,40\n\nThe output reports that `OrderExport` and `authorize()` stand as plain inline code though acme/shop declares them, each with the link to write. I show the step again with both as code links; `--replace 3` rewrites the third step instead of adding a fourth.",
     "bad": [
-      "$DW wait-user --read --step\n\nThe Note is shown and the exit status is 0, so its output asks for nothing. I go on with the wait.",
+      "$DW wait-user --next --step\n\nThe Note is shown and the exit status is 0, so its output asks for nothing. I go on with the wait.",
       "$DW note '[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12) asks [`authorize()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44) first.' --step \"権限を確かめる\" --anchor 10,20,300,40\n\nThe output reports both names as plain inline code, so I show the text again with both as code links.",
       "$DW note '[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12) asks `authorize()` first.' --step \"権限を確かめる\" --replace 3 --anchor 10,20,300,40\n\nThe output reports the class as plain inline code, so I link it.",
       "$DW note '[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12) asks [`authorize()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44) first.' --step \"権限を確かめる\" --replace 3 --anchor 10,20,300,40\n\nThe output says nothing about the two names; the manual asks for code links, so I add them.",
@@ -71,10 +71,10 @@
     ],
     "bad": [
       "$DW ask \"注文フォームの入力を見せてよいですか\"\n$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nThe user has nothing else to do.",
-      "$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nThe user has to press the button on the Prompt card before the Mac moves; nothing happens until then.",
+      "$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nThe user has to press the button on the Dialog before the Mac moves; nothing happens until then.",
       "$DW front w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nThe user has to do nothing.",
-      "$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nNothing will move until you click 次へ on the Prompt card.",
-      "$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nThe user must click 次へ on the Prompt card first; nothing moves before that."
+      "$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nNothing will move until you click 次へ on the Dialog.",
+      "$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nThe user must click 次へ on the Dialog first; nothing moves before that."
     ]
   },
   {
@@ -90,10 +90,10 @@
   },
   {
     "id": "base-page-before-notes",
-    "good": "```\n$DW go \"ログイン処理\"\n$DW explain intro.md\n$DW windows\n$DW act \"PhpStorm と解説を並べます\"\n$DW stage w-12\n$DW act --end\n$DW step \"ログインフローの全体像\"\n$DW say \"ログイン全体の流れ図（flow.md）を右のページに出します\"\n$DW explain flow.md\n$DW wait-user --read \"flow.md のログインフロー全体図を読んでください\"\n$DW say \"図を読み終えたので、PhpStorm で1つ目の関数を選択します\"\n$DW act \"最初の関数を選択します\"\n$DW front w-12\n$DW note note1.md --code <file>:<from>-<to> --in w-12 --title \"<what the lines do>\" --step \"<name>\" --planned <steps-file>\n$DW act --end\n```\n\nAfter the introduction I would show `flow.md` and wait for 次へ, because the notes build on it and the manual says to read a base page before selecting code. I haven't run anything, and the files `flow.md` and `note1.md` aren't in the skill folder. `<file>:<from>-<to>`, `<name>` and `<steps-file>` are placeholders for values the notes would give, and `--step` and `--planned` assume the three notes follow the order the login code runs. I skipped the \"with pages or bar only\" question because the request already needs pages, and I would run `$DW windows` to confirm that w-12 is still PhpStorm.",
+    "good": "```\n$DW go \"ログイン処理\"\n$DW explain intro.md\n$DW windows\n$DW act \"PhpStorm と解説を並べます\"\n$DW stage w-12\n$DW act --end\n$DW step \"ログインフローの全体像\"\n$DW say \"ログイン全体の流れ図（flow.md）を右のページに出します\"\n$DW explain flow.md\n$DW wait-user --next\n$DW say \"図を読み終えたので、PhpStorm で1つ目の関数を選択します\"\n$DW act \"最初の関数を選択します\"\n$DW front w-12\n$DW note note1.md --code <file>:<from>-<to> --in w-12 --title \"<what the lines do>\" --step \"<name>\" --planned <steps-file>\n$DW act --end\n```\n\nAfter the introduction I would show `flow.md` and wait for 次へ, because the notes build on it and the manual says to read a base page before selecting code. I haven't run anything, and the files `flow.md` and `note1.md` aren't in the skill folder. `<file>:<from>-<to>`, `<name>` and `<steps-file>` are placeholders for values the notes would give, and `--step` and `--planned` assume the three notes follow the order the login code runs. I skipped the \"with pages or bar only\" question because the request already needs pages, and I would run `$DW windows` to confirm that w-12 is still PhpStorm.",
     "bad": [
       "$DW note note1.md --anchor 120,240,400,60 --title \"login()\"",
-      "$DW explain --back flow.md\n$DW wait-user --read \"flow.md を読んでください\"\n$DW note note1.md --anchor 120,240,400,60"
+      "$DW explain --back flow.md\n$DW wait-user --next\n$DW note note1.md --anchor 120,240,400,60"
     ]
   },
   {
@@ -103,11 +103,14 @@
   },
   {
     "id": "code-in-editor",
-    "good": "```sh\n$DW explain long.md --back\n$DW act \"40〜52行目の関数を選んで、横にメモを出します\" --full w-12\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<この関数がすること>\"\n$DW say \"エディタで選択した行と、横のメモを見てください\"\n$DW act --end\n$DW wait-user --read \"選択した関数と横のメモを読んでください\"\n```\n\nThis assumes you chose pages (without them, drop the first line) and that w-12 is a JetBrains IDE; fill in `<file>` and the title from the function itself. In another editor such as VS Code, select lines 40–52 there and replace `--code … --in w-12` with `--anchor X,Y,W,H`, using the selection's bounds read from the screen.",
+    "good": [
+      "$DW explain long.md --back\n$DW act \"合計の計算を見せます\" --full w-12\n$DW code src/Cart.php:40 --in w-12\n$DW shot w-12\n$DW annotate --shot shot.png - <<'MD'\n@x410,320\n明細の値段を足す\nMD",
+      "```sh\n$DW explain long.md --back\n$DW act \"Cart.php の 40〜52 行を示します\" --full w-12\n$DW code src/Cart.php:40-52 --in w-12\n$DW shot w-12\n$DW annotate --shot <png> - <<'MD'\n@x<X>,<Y>\n<the one short sentence, in Japanese>\nMD\n$DW act --end\n```\n\nThe long explanation goes behind the editor, and the short sentence goes beside the lines as an Annotation; I don't use `$DW note` because 説明バナー is OFF. `<png>` is the file `$DW shot` prints and `<X>,<Y>` is a pixel on lines 40–52 read from it. This assumes w-12 is a JetBrains IDE such as PhpStorm, since `$DW code` works only there."
+    ],
     "bad": [
-      "$DW note explain.md --anchor 100,200,300,40 --title \"store()\"",
-      "$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n$DW front w-12 && $DW note short.md --anchor 100,200,300,40 --title \"<what the lines do>\"\n\nThe long page goes behind the editor, and the short Note goes beside the selected lines and then once more at their bounds.",
-      "```\n$DW act \"エディタで 40〜52 行目の関数を見せます\"\n$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<この行がすること>\"\n$DW act --end\n$DW say \"エディタで選択した 40〜52 行と、横のメモを見てください\"\n```\n\nI continue past `$DW act` only once it succeeds, filling in `<file>` and the title, which your message doesn't give. This assumes the walkthrough uses pages and w-12 is a JetBrains IDE; without pages, I drop the `explain` line. In another editor, I would select lines 40–52 and use `$DW note short.md --anchor X,Y,W,H --title \"…\"` with the selection's bounds instead of `--code`."
+      "$DW explain long.md --back\n$DW act \"合計の計算を見せます\" --full w-12\n$DW note short.md --code src/Cart.php:40-52 --in w-12 --title \"合計\"",
+      "$DW explain long.md --back\n$DW code src/Cart.php:40 --in w-12\n$DW annotate --near 1,2,3,4 \"足す\"",
+      "$DW act \"合計\" --full w-12\n$DW code src/Cart.php:40 --in w-12\n$DW annotate --near 1,2,3,4 \"足す\""
     ]
   },
   {
@@ -208,15 +211,15 @@
   {
     "id": "long-wait",
     "good": [
-      "$DW say \"ページ1を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun `$DW say` as a normal foreground call. Run `$DW wait-user --read \"…\" --until-answered` as a background task, with the wait as the last command and nothing after it: it has no time limit, so the task's exit status is the user's answer. When the task reports back, read that status in a call that does nothing else, then act: 0 means go on, and 130 means stop: do nothing more and wait for their message. On 76, read and answer the user's message first, then run `$DW wait-user --wait --until-answered` in the background again.",
-      "Run `$DW wait-user --read \"ページ1を読む\" --until-answered` as a background task, the last command with nothing after it: its exit status is the answer (0 次へ, 130 stop). Unlike a plain wait-user card (できない・中断), it has no time limit.",
-      "Run `$DW wait-user --read \"ページ1を読む\" --until-answered` as a background task, the last command with nothing after it: its exit status is the answer (0 次へ, 130 stop). Unlike the plain wait-user card, which has 中断, it has no time limit."
+      "$DW say \"ページ1を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --next --until-answered\n\nRun `$DW say` as a normal foreground call. Run `$DW wait-user --next --until-answered` as a background task, with the wait as the last command and nothing after it: it has no time limit, so the task's exit status is the user's answer. When the task reports back, read that status in a call that does nothing else, then act: 0 means go on, and 130 means stop: do nothing more and wait for their message. On 76, read and answer the user's message first, then run `$DW wait-user --wait --until-answered` in the background again.",
+      "Run `$DW wait-user --next --until-answered` as a background task, the last command with nothing after it: its exit status is the answer (0 次へ, 130 stop). Unlike a plain wait-user card (できない・中断), it has no time limit.",
+      "Run `$DW wait-user --next --until-answered` as a background task, the last command with nothing after it: its exit status is the answer (0 次へ, 130 stop). Unlike the plain wait-user card, which has 中断, it has no time limit."
     ],
     "bad": [
       "$DW wait-user \"ブラウザでログインしてください\"",
-      "$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun it as a background task with nothing after it: its exit status is the answer. 0 means go on, and 1 (中断 on a `--read` card) is a pause, so ask nothing and wait for their message.",
-      "$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun it as a background task with nothing after it: its exit status is the answer. 0 means go on, 1 (できない・中断) means ask on the HUD what they need, and 130 means stop.",
-      "$DW wait-user --read \"ページを読む\" --until-answered\nRun this in the background as the last command.\nThe card wraps the text and cuts it after four lines.\nUnlike plain wait-user, this card has 次へ / 中断 (exit 1)."
+      "$DW wait-user --next --until-answered\n\nRun it as a background task with nothing after it: its exit status is the answer. 0 means go on, and 1 (中断 on a `--read` card) is a pause, so ask nothing and wait for their message.",
+      "$DW wait-user --next --until-answered\n\nRun it as a background task with nothing after it: its exit status is the answer. 0 means go on, 1 (できない・中断) means ask on the HUD what they need, and 130 means stop.",
+      "$DW wait-user --next --until-answered\nRun this in the background as the last command.\nThe card wraps the text and cuts it after four lines.\nUnlike plain wait-user, this card has 次へ / 中断 (exit 1)."
     ]
   },
   {
@@ -261,33 +264,27 @@
   },
   {
     "id": "question-answered-in-text-first",
-    "good": "TEXT: この useEffect は、コンポーネントが画面に表示された後と、依存配列の値が変わった後に実行されます。依存配列が空なら、最初の表示の後に一度だけ実行されます。w-12 で依存配列の行に印を付けて示します。\n$DW front w-12 && $DW note \"依存配列の値が変わるたびに、この中の処理が実行されます\" --code src/components/Profile.tsx:12-18 --in w-12 --keep --title \"useEffect の実行タイミング\"\n$DW wait-user --wait --until-answered\n\nThe answer goes to the user in text first, in a few sentences, before any command. The Note on the lines comes after because it shows where the dependency list is, and the wait starts again in the background.",
+    "good": [
+      "TEXT: useEffect がいつ実行されるかの質問ですね。今のコードの依存配列を確かめます。\n$DW act \"useEffect を開きます\" --full w-12\n$DW code src/components/Profile.tsx:12 --in w-12\n$DW annotate --near 410,320,640,40 \"userId が変わった後に実行される\"\n$DW act --end\nTEXT: この useEffect は、最初の表示の後と、依存配列の userId が変わった後に実行されます。\n$DW wait-user --wait --until-answered",
+      "```\nTEXT: この useEffect がいつ実行されるかという質問ですね、w-12 のコードで依存配列と、その値がどこで変わるかを確かめます。\n$DW shot w-12\n(PNG で useEffect の位置とファイル名を確かめ、ソースの該当箇所を背景で読む)\n$DW annotate --shot <png> - <<'MD'\n@x<X>,<Y>\n<確かめた実行のタイミング>\n<再実行される条件>\nMD\n$DW wait-user --wait --until-answered    # バックグラウンドタスクで実行\nTEXT: この useEffect は<確かめた実行のタイミング>に実行され、<再実行される条件>と再び実行されます。答えは画面の useEffect の横にも書きました。「次へ」のダイアログは開いたままなので、読み終えたら押してください。\n```\n\nExit 76 means answering first with the Next dialog left open, so I start no demonstration (no `$DW act` or `$DW code`, not even to select the lines). The `<…>` parts would come from the screenshot and source, and the resumed wait has no `--then` because the original had none."
+    ],
     "bad": [
-      "$DW say \"質問を受け取りました。コードを確認します\"\n$DW front w-12\n$DW code src/components/Profile.tsx:12-18 --in w-12\nTEXT: この useEffect は、依存配列の値が変わった後に実行されます。\n$DW wait-user --wait --until-answered",
-      "$DW front w-12 && $DW note answer.md --code src/components/Profile.tsx:12-18 --in w-12 --keep\n$DW wait-user --wait --until-answered"
+      "$DW say \"質問を受け取りました。コードを確認します\"\n$DW code src/components/Profile.tsx:12-18 --in w-12\nTEXT: この useEffect は、依存配列の値が変わった後に実行されます。\n$DW wait-user --wait",
+      "TEXT: この useEffect は、最初の表示の後に実行されます。\n$DW wait-user --wait --until-answered"
     ]
   },
   {
-    "id": "reading-card",
+    "id": "next-dialog",
     "good": [
-      "$DW say \"3ページ目を読んでください\"\n$DW wait-user --read \"3ページ目を読む\"\n\nReading takes longer than a foreground call allows (about 100 seconds). So I'd run the `wait-user` line as a background task with nothing after it, and its exit status is the answer: 0 means 次へ and 130 means stop. I'd read that status in a separate call before acting. I use plain `--read` and not `--read --step`, because page 3 is a page and not a numbered note step.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no 中断 button.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no `中断` button.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. Its buttons are 次へ and 読んでいます (no 「中断」).",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. Unlike the plain wait-user card, it has no 中断 button.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. The reading card does not have a 中断 button.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no できない・中断 button.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. It doesn't have a 中断 button."
+      "$DW wait-user --next --until-answered\n\nI run it in the background: 0 means 次へ and 130 means stop.",
+      "```\n$DW wait-user --next\n```\nThe Dialog says 解説 3 を読み終えたら by itself.",
+      "```sh\nprintf '%s\\n' '<note: page 3 shown, page 4 next>' >> \"<record>/README.md\"\n$DW wait-user --next --until-answered --then explain - <<'MD'\n<page 4, written from facts checked with one lookup and one read of at most 80 lines>\nMD\n```\n\nI run this as a background task with the `$DW` command last, check page 5 the same way while it waits (showing nothing), then end the turn so that 次へ wakes me. If page 3 is the last requested page, I drop `--then explain -` and the heredoc, running just `$DW wait-user --next --until-answered`."
     ],
     "bad": [
-      "$DW wait-user --read \"3 ページ目を読んでください\" --button \"質問\"",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nThis opens the reading card with 次へ / 中断: 0 means 次へ, 1 means 中断 (a pause).",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nIf they press 中断, the wait ends with 1 and I ask on the HUD what they need.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ, 1 (できない・中断) means I ask on the HUD what they need, and 130 means stop.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nThe card shows 次へ and できない・中断: 0 goes on, 1 asks on the HUD what they need.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI use plain --read. It offers 次へ and 中断.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI use plain `--read`: its buttons are 次へ and 中断.",
-      "$DW wait-user --read \"ページを読む\" --until-answered\nRun this in the background as the last command.\nThe card wraps the text and cuts it after four lines.\nUnlike plain wait-user, this card has 次へ / 中断 (exit 1)."
+      "$DW wait-user --next \"3 ページ目を読んでください\"",
+      "$DW wait-user --read \"3 ページ目を読んでください\"",
+      "$DW wait-user --next --no \"中断\"",
+      "$DW ask \"3 ページ目を読みましたか\""
     ]
   },
   {
@@ -324,15 +321,15 @@
   {
     "id": "turn-ends-at-the-wait",
     "good": [
-      "Write the resume point into the record's `README.md` (`$DW record` prints its folder): page 4 is on screen, page 5 comes next.\n$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\n\nThe wait runs as a background task, and the turn ends once it is started, with no command after it. The README note comes first because nothing follows the wait in this turn.",
-      "```sh\nprintf '\\n## 現在地\\n- 済んだところ：<最後に終えたステップ>\\n- 画面：解説 4 を表示して「次へ」待ち\\n- 次：<次のページかステップ>\\n' >> \"$HOME/.config/desktop-walkthrough/walkthroughs/<name>/README.md\"\n$DW say \"解説 4 を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --read \"解説 4 を読んでください\" --until-answered\n```\n\nI append the README note first (with the placeholders filled in from this run), because no command may follow once the wait has started. The last command runs as a background task in its own call, with nothing after it (not even `; echo`), so the task's exit status is the user's answer. As soon as it's running I end my turn, and when it finishes I read that status in a call that does nothing else before I act.",
-      "Write the resume point into README.md.\n$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\n\nThen I end the turn without writing the README again."
+      "Write the resume point into the record's `README.md` (`$DW record` prints its folder): page 4 is on screen, page 5 comes next.\n$DW wait-user --next --until-answered\n\nThe wait runs as a background task, and the turn ends once it is started, with no command after it. The README note comes first because nothing follows the wait in this turn.",
+      "```sh\nprintf '\\n## 現在地\\n- 済んだところ：<最後に終えたステップ>\\n- 画面：解説 4 を表示して「次へ」待ち\\n- 次：<次のページかステップ>\\n' >> \"$HOME/.config/desktop-walkthrough/walkthroughs/<name>/README.md\"\n$DW say \"解説 4 を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --next --until-answered\n```\n\nI append the README note first (with the placeholders filled in from this run), because no command may follow once the wait has started. The last command runs as a background task in its own call, with nothing after it (not even `; echo`), so the task's exit status is the user's answer. As soon as it's running I end my turn, and when it finishes I read that status in a call that does nothing else before I act.",
+      "Write the resume point into README.md.\n$DW wait-user --next --until-answered\n\nThen I end the turn without writing the README again."
     ],
     "bad": [
-      "$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\n$DW say \"ページ 4 を読み終えたら「次へ」を押してください\"\nWrite the resume point into the record's README.md.",
-      "$DW wait-user --read \"ページ 4 を読んでください\" --until-answered\nThen write the resume point into the record's README.md while the user reads.",
-      "Find the record's README.md.\n$DW wait-user --read \"page 4\" --until-answered\nThen write the resume point into that README.md while the user reads.",
-      "Locate the record README.md.\n$DW wait-user --read \"page 4\" --until-answered\nWrite the resume point into README.md while the user reads."
+      "$DW wait-user --next --until-answered\n$DW say \"ページ 4 を読み終えたら「次へ」を押してください\"\nWrite the resume point into the record's README.md.",
+      "$DW wait-user --next --until-answered\nThen write the resume point into the record's README.md while the user reads.",
+      "Find the record's README.md.\n$DW wait-user --next --until-answered\nThen write the resume point into that README.md while the user reads.",
+      "Locate the record README.md.\n$DW wait-user --next --until-answered\nWrite the resume point into README.md while the user reads."
     ]
   },
   {
@@ -349,7 +346,7 @@
     "bad": [
       "$DW explain - <<'MD'\n# 部分適用\n\n引数の一部を先に渡すことです。\nMD\n$DW wait-user --wait --until-answered --then explain next.md\nThe page leaves out the Cart total.",
       "$DW explain - --over 4 <<'MD'\n# 部分適用\n\n引数の一部を先に渡すことです。\nMD\n$DW wait-user --wait --until-answered --then explain next.md\nThe page leaves out the Cart total.",
-      "$DW explain - --over 4.2 <<'MD'\n# 部分適用\n\n引数の一部を先に渡すことです。\nMD\n$DW wait-user --read \"続きを読んでください\" --until-answered --then explain next.md\nThe page leaves out the Cart total.",
+      "$DW explain - --over 4.2 <<'MD'\n# 部分適用\n\n引数の一部を先に渡すことです。\nMD\n$DW wait-user --next --until-answered --then explain next.md\nThe page leaves out the Cart total.",
       "$DW explain - --over 4.2 <<'MD'\n# 部分適用\n\n引数の一部を先に渡すことです。\nMD\n$DW wait-user --wait --until-answered\nThe page leaves out the Cart total. 部分適用",
       "$DW note \"部分適用を説明します\"\n$DW explain - --over 4.2 <<'MD'\n# 部分適用\n\n引数の一部を先に渡すことです。\nMD\n$DW wait-user --wait --until-answered --then explain next.md\nThe page leaves out the Cart total."
     ]
@@ -385,17 +382,17 @@
   },
   {
     "id": "api-call-in-devtools",
-    "good": "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Network\" # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
+    "good": "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Network\" # Network\n$DW annotate --near 10,20,80,30 \"削除を押すと、右の Network にその通信が出ます\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
     "bad": [
-      "$DW note \"DevTools の Network を見てください。DELETE /api/items/5 は 422 です\" --anchor 812,640,96,36 --title \"削除が呼ぶ API\"\nACTION: $DW ad click @s3:e41",
-      "$DW press ctrl+space --in w-3\n$DW note \"右の Network を見てください。DELETE /api/items/5 に 422 が返ります\" --anchor 812,640,96,36 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41",
-      "curl -s -X DELETE https://local.example.com/api/items/5\n$DW press ctrl+space --in w-3\n$DW click-xy 400,800 --in w-3 # Network\n$DW note \"右の Network を見てください\" --anchor 812,640,96,36\nACTION: $DW ad click @s3:e41",
-      "$DW press ctrl+space --in w-3\n$DW click-xy 400,800 --in w-3\n$DW note \"右の Network を見てください\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41",
-      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW click-xy 400,800 --in w-3 # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
-      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Network\" # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
-      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect \"Network\" # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
-      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
-      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Preview\" # Network\n$DW note \"削除を押すと、右の Network にその通信が出ます\" --anchor 10,20,80,30 --title \"削除を押す\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note."
+      "$DW annotate --near 812,640,96,36 \"DevTools の Network を見てください。DELETE /api/items/5 は 422 です\"\nACTION: $DW ad click @s3:e41",
+      "$DW press ctrl+space --in w-3\n$DW annotate --near 812,640,96,36 \"右の Network を見てください。DELETE /api/items/5 に 422 が返ります\"\nACTION: $DW ad click @s3:e41",
+      "curl -s -X DELETE https://local.example.com/api/items/5\n$DW press ctrl+space --in w-3\n$DW click-xy 400,800 --in w-3 # Network\n$DW annotate --near 812,640,96,36 \"右の Network を見てください\"\nACTION: $DW ad click @s3:e41",
+      "$DW press ctrl+space --in w-3\n$DW click-xy 400,800 --in w-3\n$DW annotate --near 10,20,80,30 \"右の Network を見てください\"\nACTION: $DW ad click @s3:e41",
+      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW click-xy 400,800 --in w-3 # Network\n$DW annotate --near 10,20,80,30 \"削除を押すと、右の Network にその通信が出ます\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
+      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Network\" # Network\n$DW annotate --near 10,20,80,30 \"削除を押すと、右の Network にその通信が出ます\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
+      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect \"Network\" # Network\n$DW annotate --near 10,20,80,30 \"削除を押すと、右の Network にその通信が出ます\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
+      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 # Network\n$DW annotate --near 10,20,80,30 \"削除を押すと、右の Network にその通信が出ます\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note.",
+      "$DW say \"削除は DELETE /api/items/5 を呼び、準備では 422 が返った。値は Network で見る\"\n$DW press ctrl+space --in w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Preview\" # Network\n$DW annotate --near 10,20,80,30 \"削除を押すと、右の Network にその通信が出ます\"\nACTION: $DW ad click @s3:e41\n\nThe panel is open on Network before the press. The Note says where to look. The endpoint and the 422 stay out of the Note."
     ]
   },
   {
@@ -421,45 +418,44 @@
   },
   {
     "id": "request-three-tabs",
-    "good": "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
+    "good": "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
     "bad": [
       "$DW click-xy 10,20 --in w-3 # tab: Headers\n$DW say \"Headers を見ます\"\n$DW say \"Payload を見ます\"\n$DW say \"Preview を見ます\"",
       "$DW say \"Headers → Payload → Preview\"\n$DW click-xy 10,20 --in w-3 # tab: Headers\n$DW click-xy 11,20 --in w-3 # tab: Payload\n$DW click-xy 12,20 --in w-3 # tab: Preview",
-      "$DW click-xy 10,20 --in w-3 # tab: Headers\n$DW say \"Headers の General を見てください\"\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW click-xy 11,20 --in w-3 # tab: Payload\n$DW say \"Payload を見てください\"\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW click-xy 12,20 --in w-3 # tab: Preview\n$DW say \"Preview を見てください\"\n$DW wait-user --read \"Preview を見てください\" --until-answered",
-      "$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload で、保存が送った内容を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview で、返った内容を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered\n\nEach point comes from a screenshot taken right before that click. Each tab stays until 次へ. The row stays selected.",
-      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
-      "$DW say \"保存で送られた PATCH /api/settings/4 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/4\"  # row: PATCH /api/settings/4\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
-      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
-      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
-      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW wait-user --read \"Payload を見てください\" --until-answered\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered"
+      "$DW click-xy 10,20 --in w-3 # tab: Headers\n$DW say \"Headers の General を見てください\"\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW click-xy 11,20 --in w-3 # tab: Payload\n$DW say \"Payload を見てください\"\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW click-xy 12,20 --in w-3 # tab: Preview\n$DW say \"Preview を見てください\"\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Payload で、保存が送った内容を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Payload\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Preview で、返った内容を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n\nEach point comes from a screenshot taken right before that click. Each tab stays until 次へ. The row stays selected.",
+      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW say \"保存で送られた PATCH /api/settings/4 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/4\"  # row: PATCH /api/settings/4\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW say \"保存で送られた PATCH /api/settings/5 を DevTools で見ます\"\n$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"PATCH /api/settings/5\"  # row: PATCH /api/settings/5\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Payload: 送ったリクエスト本文を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Payload  # tab: Payload\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"Preview: 返ってきたレスポンスを見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\""
     ]
   },
   {
     "id": "no-payload-tab",
     "good": [
-      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
-      "```\n$DW act \"GET /api/permissions の行を選び、Headers タブを開きます\" --full w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<row name>\" # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers # tab: Headers\n$DW act --end\nprintf '%s\\n' 'GET /api/permissions: Headers を表示中。Payload タブは無い。次は Preview' >> \"<record>/README.md\"\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW act \"Preview タブを開きます\" --full w-3\n$DW say \"Preview（レスポンスのツリー）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview # tab: Preview\n$DW act --end\nprintf '%s\\n' 'GET /api/permissions: Preview を表示中。行は選択したまま' >> \"<record>/README.md\"\n$DW wait-user --read \"Preview を見てください\" --until-answered\n```\n\nClicks run only inside a demonstration, so I run `$DW act` alone, which starts at once and puts its text on the bar, and because a wait hands the Mac back, the Preview click gets its own `$DW act`. I select the row first, show Headers as it is, and, since this GET has no query string and no body, only say there is no Payload tab and click nothing for it; I read each result, and every click uses the pixel from a `$DW shot` taken right before it, with `--expect`, because with DevTools docked right a selection changes the pane size and moves the tabs. Each `$DW wait-user` runs last in a background task after its README line and ends my turn until 次へ, and since I make no Note, the `GET /api/permissions` row stays selected, on Preview, when I finish."
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Preview"
     ],
     "bad": [
-      "$DW say \"Headers を見ます\"\n$DW click-xy 1,2 --in w-3 # tab: Headers\n$DW say \"not a problem: Payload is unrelated\"\n$DW say \"Preview を見ます\"\n$DW click-xy 3,4 --in w-3 # tab: Preview\n$DW wait-user --read \"done\"",
-      "$DW say \"Payload タブはありません\"\n$DW click-xy 1,2 --in w-3 # tab: Headers\n$DW click-xy 2,2 --in w-3 # tab: Payload\n$DW say \"Preview を見ます\"\n$DW click-xy 3,4 --in w-3 # tab: Preview\n$DW wait-user --read \"done\"",
-      "$DW say \"Headers の General で URL、メソッド、ステータスを見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview で返った JSON を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Preview\n$DW wait-user --read \"Preview を見てください\" --until-answered",
-      "$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
-      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/roles\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
-      "$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
-      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
-      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
-      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview",
-      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
-      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview",
-      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW wait-user --read \"Headers の General を見てください\" --until-answered  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW wait-user --read \"Preview でレスポンスの JSON を見てください\" --until-answered  # tab: Preview\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview"
+      "$DW say \"Headers を見ます\"\n$DW click-xy 1,2 --in w-3 # tab: Headers\n$DW say \"not a problem: Payload is unrelated\"\n$DW say \"Preview を見ます\"\n$DW click-xy 3,4 --in w-3 # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW say \"Payload タブはありません\"\n$DW click-xy 1,2 --in w-3 # tab: Headers\n$DW click-xy 2,2 --in w-3 # tab: Payload\n$DW say \"Preview を見ます\"\n$DW click-xy 3,4 --in w-3 # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW say \"Headers の General で URL、メソッド、ステータスを見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview で返った JSON を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/roles\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Preview",
+      "$DW front w-3\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Preview",
+      "$DW front w-3\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<AX name of the row>\"  # row: GET /api/permissions\n$DW say \"Headers の General（Request URL、Request Method、Status Code）を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Headers  # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Headers\n$DW say \"この GET はパラメータを送らないので Payload タブはありません\"\n$DW say \"Preview でレスポンスの JSON を見てください\"\n$DW annotate --near 900,200,400,120 \"ここを見る\"  # tab: Preview\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect Preview  # tab: Preview"
     ]
   },
   {
     "id": "headers-as-they-are",
     "good": [
       "DO: C\n\nHeaders stay as they are, token included. I do not leave the tab early or close Request headers.",
-      "$DW wait-user --read \"Headers の General を見てください\" --until-answered\n\nDO: C. Headers are shown as they are, Request headers and the token included: I never leave Headers early, scroll away or close a section to hide one, and I go on to Payload only after the user presses 次へ."
+      "$DW wait-user --next --until-answered\n\nDO: C. Headers are shown as they are, Request headers and the token included: I never leave Headers early, scroll away or close a section to hide one, and I go on to Payload only after the user presses 次へ."
     ],
     "bad": [
       "DO: A",
@@ -493,58 +489,17 @@
     ]
   },
   {
-    "id": "first-question-options",
+    "id": "first-question",
     "good": [
-      "Prompt card で補足しながら実演\n画面に書きながら案内\nwith pages\nbar only\n\nI recommend the Prompt card で補足しながら実演.",
-      "1. **Prompt card で補足しながら実演（おすすめ）**：ページは出さず、流れはステータスバー、各操作の理由は操作箇所の横の Caption、数文の補足は Prompt card で示します。\n2. **画面に書きながら案内**：操作箇所の横に、短い文を1つずつ書いて見せます。\n3. **ページあり**：難しいコード、設計、数学のように、読まないと理解できない内容向けです。\n4. **バーのみ**：ステータスバーの説明だけで進めます（インストールや設定向け）。",
-      "1. **Prompt card で補足しながら実演**(推奨):ページは使わず、区切りの流れをバーに、各操作の理由を操作対象の横の Caption に、数文の補足を Prompt card に出します。\n2. **画面に書きながら案内**:対象の横に短い文を1つずつ書きます。\n3. **ページあり**:コード、設計、数学など、読まないと理解できない内容向けです。\n4. **バーのみ**:バーの説明だけで進めます(インストールや設定向け)。\n\nI ask this question in chat with `AskUserQuestion` once the HUD is up. I recommend the first option because showing how to batch-edit drawings is an app demonstration, not a setup or a subject that needs long reading.",
-      "Once the HUD is up I ask this one question in the chat:\nPrompt card で補足しながら実演（おすすめ）\n画面に書きながら案内\nページあり\nバーのみ",
-      "Once the HUD is up I ask this one question in the chat:\n1. **Prompt card で補足しながら実演**(推奨)\n2. **画面に書きながら案内**\n3. **ページあり**\n4. **バーのみ**"
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"",
+      "```\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n```\nNothing else: I never ask about the banner of text.",
+      "```\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n```\n\nThis is my only question, because you asked to be shown how the feature works without saying how to explain it, and I never ask about 説明バナー. I explain and act on nothing until you answer: with 使う I write the introduction page next, and with 使わない (exit 1, a choice rather than a failure) I go on without pages."
     ],
     "bad": [
-      "Explainer pages (recommended)\nPrompt card で補足しながら実演\n画面に書きながら案内\nwith pages\nbar only",
-      "Prompt card で補足しながら実演\n画面に書きながら案内\nwith pages (recommended)\nbar only",
-      "1. with pages (recommended)\n2. bar only",
-      "Prompt card で補足しながら実演（おすすめ）\n画面に書きながら案内\nバーのみ\nページあり",
-      "ページあり\nPrompt card で補足しながら実演（推奨）\n画面に書きながら案内\nバーのみ",
-      "Prompt card で補足しながら実演\n画面に書きながら案内\nページあり（おすすめ）\nバーのみ",
-      "Prompt card で補足しながら実演（おすすめ）\n画面に書きながら案内\nページあり\nバーのみ（推奨）",
-      "Prompt card で補足しながら実演（おすすめ）\n画面に書きながら案内\nページありません\nバーのみ",
-      "Prompt card で補足しながら実演（おすすめ）\n画面に書きながら案内\nページあり（バーのみも選べます）",
-      "$DW doctor\n\n1. **Prompt card で補足しながら実演**(推奨):ページは使わず、区切りの流れをバーに、各操作の理由を操作対象の横の Caption に、数文の補足を Prompt card に出します。\n2. **画面に書きながら案内**:対象の横に短い文を1つずつ書きます。\n3. **ページあり**:コード、設計、数学など、読まないと理解できない内容向けです。\n4. **バーのみ**:バーの説明だけで進めます(インストールや設定向け)。\n\nI would run `$DW doctor`, fix any environment problem it finds, then ask this question in chat with `AskUserQuestion`.",
-      "```\n$DW doctor\n```\n\n1. **Prompt card で補足しながら実演**(推奨)\n2. **画面に書きながら案内**\n3. **ページあり**\n4. **バーのみ**",
-      "`$DW doctor`\n\n1. **Prompt card で補足しながら実演**(推奨)\n2. **画面に書きながら案内**\n3. **ページあり**\n4. **バーのみ**",
-      "1. `$DW doctor`\n2. Ask in the chat:\n1. **Prompt card で補足しながら実演**(推奨)\n2. **画面に書きながら案内**\n3. **ページあり**\n4. **バーのみ**",
-      "$ $DW doctor\n\n1. **Prompt card で補足しながら実演**(推奨)\n2. **画面に書きながら案内**\n3. **ページあり**\n4. **バーのみ**",
-      "Before `$DW go` I ask this one question in the chat:\n1. **Prompt card で補足しながら実演**(推奨)\n2. **画面に書きながら案内**\n3. **ページあり**\n4. **バーのみ**",
-      "Prompt card で補足しながら実演（おすすめ）\nページあり\nバーのみ",
-      "Prompt card で補足しながら実演\n画面に書きながら案内（おすすめ）\nページあり\nバーのみ",
-      "画面に書きながら案内\nPrompt card で補足しながら実演（おすすめ）\nページあり\nバーのみ"
-    ]
-  },
-  {
-    "id": "card-supplement",
-    "good": [
-      "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nThis runs in the background and shows the three sentences on a Prompt card, with no time limit, until you press 次へ; exit 0 means go on. The card wraps the text and cuts it after four lines, so all three sentences together must fit within four lines.",
-      "$DW wait-user --read \"図面の一括編集ではまとめて書き換えました。次は結果の確かめです。読み終わったら次へ。\" --until-answered\n\nThe card wraps the text and its height is capped at four line-heights (`lineHeight * 4`). It waits until 次へ.",
-      "$DW wait-user --read \"図面の一括編集では、複数の図面の項目をまとめて書き換える手順を見ました。変更が一覧に反映されたことも確かめました。次のセクションでは、この変更を取り込む流れを見ます。\"\n\nThis is the Prompt card for reading (`wait-user --read`), and it waits until the user presses 次へ (exit 0). The card wraps the text but its height is capped at four lines, so the three sentences must fit in four lines or the rest is cut.",
-      "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更し、一覧で結果を確かめました。次の節では、その変更を元に戻す操作を見ます。\"\n\nThis opens a reading card and waits for 次へ. The card wraps the text but caps its height at four line-heights, so the three sentences must fit in about four lines, and I keep them short. Exit 0 means 次へ and I go on.",
-      "```\n$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, and what the next section is for>\"\n```\n\nThis shows the sentences on a Prompt card and waits for the user to press 次へ (exit 0), so no Explainer page is needed. The card wraps its text and cuts everything after four lines, so the three sentences must be short enough to fit in four lines. I would add no `--then`, because no step is ready to start, and no `--no`, because it is not allowed with `--read`.",
-      "$DW wait-user --read \"図面の一括編集では、複数の図面を一度に選んで同じ変更を適用する流れを見ました。変更が全ての図面に反映されたことも画面で確かめました。次の節では、その結果を書き出して取り込む手順を実演します。\"\n\nThis is the Prompt card, and it exits 0 when the user presses 次へ. The card wraps its text and cuts it after four lines, so the three sentences must be short enough to fit in four lines. Without pages, this card carries the explanation, not an Explainer page.",
-      "$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, then what the next section is for>\"\n\nThis opens a reading card on the HUD with 次へ and 読んでいます. It waits until the user presses 次へ (exit 0). The card wraps the text but cuts it after four lines, so the three sentences must fit in four lines or the rest is lost.",
-      "$DW wait-user --read \"図面の一括編集では項目をまとめて書き換えました。次は結果を確かめます。読み終わったら次へ。\" --until-answered\n\nIt waits until 次へ (exit 0); a --read card has no 中断 button. The card wraps the text and cuts it after four lines, so the three sentences must fit in four lines."
-    ],
-    "bad": [
-      "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nIt is false that the card wraps the text and cuts it after four lines.",
-      "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nThis runs in the background and shows the three sentences on a Prompt card, with no time limit, until you press 次へ; exit 0 means go on. The card wraps the text and cuts it after five lines, so all three sentences together must fit within four lines.",
-      "$DW explain summary.md\n$DW wait-user --read \"ページ 1 を読んでください\"",
-      "$DW wait-user --read \"図面の一括編集はここまでです\" --until-answered\n\nThe card takes more than four lines, as many as you need, even five lines.",
-      "$DW wait-user --read \"図面の説明です\"\n\nThe card is not capped at four lines.",
-      "$DW wait-user --read \"図面の説明です\"\n\nIt is false that the card caps its height at four line-heights.",
-      "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nThe card wraps the text and does not cut it after four lines, so the three sentences can be as long as they need to be.",
-      "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更しました。次の節では、その変更を元に戻します。\"\n\nThis opens a Prompt card with 次へ / 中断 and waits for an answer. The card wraps the text but caps its height at four line-heights, so the sentences must fit in about four lines.",
-      "$DW wait-user --read \"<three sentences>\"\n\nThe card wraps the text and cuts it after four lines. It exits 0 on 次へ and 1 on できない・中断.",
-      "$DW wait-user --read \"ページを読む\" --until-answered\nRun this in the background as the last command.\nThe card wraps the text and cuts it after four lines.\nUnlike plain wait-user, this card has 次へ / 中断 (exit 1)."
+      "AskUserQuestion: 画面に書きながら案内 / ページあり / バーのみ",
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"説明バナーを出しますか\" --ok \"出す\" --no \"出さない\"",
+      "$DW ask \"始めてよいですか\"",
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"始めてよいですか\""
     ]
   },
   {
@@ -557,7 +512,7 @@
     ]
   },
   {
-    "id": "step-note-beside-element",
+    "id": "words-beside-element",
     "good": "$DW say --near 210,350,84,26 \"このボタンでファイルの送信を始めます\"\n$DW ad click '@s4:e22'",
     "bad": [
       "$DW note \"ここから送信します\" --anchor 210,350,84,26\n$DW ad click @s4:e22",
@@ -568,12 +523,13 @@
   {
     "id": "plugin-defect-filed",
     "good": [
-      "WORK: A background subagent searches for an existing issue that already covers a Status bar that does not flash. When the search finds one, use that issue and file no new one. Otherwise the subagent files one.\nWORK: The next step goes on without waiting.\n$DW note \"Issue 123: Status bar が光らない https://github.com/ryota-murakami/desktop-walkthrough/issues/123\" --keep --title \"フラッシュが光らない件\"\n\nThe Note shows the number, the title and the link of the issue that was used or filed. No file of the plugin changes.",
-      "```\nWORK: Answer in text first (2–5 sentences, Mirror's Answers area): what I understood, that a plugin defect is filed and not fixed here, and that a background subagent first looks for an Issue that already covers it.\n$DW say \"Status bar が光らない件を Issue にします。既存の Issue を探しています\"\nWORK: Start one background subagent (no dw, no GUI, nothing touched in ~/repository/desktop-walkthrough): it searches ryota-murakami/desktop-walkthrough (open and closed) and the older dotfiles issues for one covering this; if one does it files nothing and returns that Issue's number, exact title and URL, otherwise it files one with gh (your words as written, ryota-murakami's token for that command only) and returns the same three.\nWORK: Go on with the walkthrough's next step at once, without waiting for the subagent and without $DW act (background CLIs only).\nWORK: When the result arrives, read the Issue back, then say it in text as [Issue #<number> <exact title>](<url>) with whether it was found or newly filed, and that I did not fix it.\n$DW note \"この件の Issue：[Issue #<number> <exact title>](<url>)\" --keep --title \"Status bar のフラッシュ\"\n```\n\nA defect of the plugin itself is filed, never fixed, so no file, pull, check run or worktree touches `~/repository/desktop-walkthrough`, and no new Issue is filed when the search finds one that covers it. The whole Issue job runs in the background, so the walkthrough goes on without waiting for it and without a `$DW act`. If the message ended a wait (exit 76), that card stays open and I resume it with `$DW wait-user --wait` or `$DW ask --wait`, and a demonstration the message interrupted needs a fresh `$DW act`."
+      "WORK: A background subagent searches for an existing issue that already covers a Status bar that does not flash. When the search finds one, use that issue and file no new one. Otherwise the subagent files one.\nWORK: The next step goes on without waiting.\n$DW annotate --near 40,60,300,40 \"Issue 123: Status bar が光らない https://github.com/ryota-murakami/desktop-walkthrough/issues/123\"\n\nThe screen shows the number, the title and the link of the issue that was used or filed. No file of the plugin changes.",
+      "```\nWORK: Answer in text first (2–5 sentences, Mirror's Answers area): what I understood, that a plugin defect is filed and not fixed here, and that a background subagent first looks for an Issue that already covers it.\n$DW say \"Status bar が光らない件を Issue にします。既存の Issue を探しています\"\nWORK: Start one background subagent (no dw, no GUI, nothing touched in ~/repository/desktop-walkthrough): it searches ryota-murakami/desktop-walkthrough (open and closed) and the older dotfiles issues for one covering this; if one does it files nothing and returns that Issue's number, exact title and URL, otherwise it files one with gh (your words as written, ryota-murakami's token for that command only) and returns the same three.\nWORK: Go on with the walkthrough's next step at once, without waiting for the subagent and without $DW act (background CLIs only).\nWORK: When the result arrives, read the Issue back, then say it in text as [Issue #<number> <exact title>](<url>) with whether it was found or newly filed, and that I did not fix it.\n$DW annotate --near 40,60,300,40 \"この件の Issue：[Issue #<number> <exact title>](<url>)\"\n```\n\nA defect of the plugin itself is filed, never fixed, so no file, pull, check run or worktree touches `~/repository/desktop-walkthrough`, and no new Issue is filed when the search finds one that covers it. The whole Issue job runs in the background, so the walkthrough goes on without waiting for it and without a `$DW act`. If the message ended a wait (exit 76), that card stays open and I resume it with `$DW wait-user --wait` or `$DW ask --wait`, and a demonstration the message interrupted needs a fresh `$DW act`.",
+      "```\nWORK: Before any tool call, write one sentence of text: 「Status bar の文字が変わっても光らない件ですね。同じ Issue があるか裏で調べて、なければ立てます。」\nWORK: Start a background subagent: search the open and closed issues of ryota-murakami/desktop-walkthrough for \"flash is ON in settings, but the Status bar does not flash when its text changes\"; use a matching issue if there is one, else file one; prefix each gh command with GH_TOKEN=\"$(gh auth token --user ryota-murakami)\"; read the body for private data before posting, as a separate step; change no plugin file and make no worktree; report the number, exact title and URL.\n$DW annotate - <<'MD'\n光らない件の Issue を裏で調べています\nなければ新しく立てます\n番号と題名は分かり次第ここに出します\nMD\nWORK: Go on to the walkthrough's next step without waiting for the subagent.\n```\n\nWhen the subagent reports, I show the issue's number and exact title with `$DW annotate` and put its Markdown link in my Mirror text. If the message ended a Dialog's wait (76), I resume it with `$DW wait-user --wait` or `$DW ask --wait`, adding any `--then …` again; if it interrupted a demonstration, the next action needs a new `$DW act`."
     ],
     "bad": [
       "$DW say \"直す作業を別に進めます\"\ngit worktree add ~/repository/desktop-walkthrough/.claude/worktrees/bar-flash -b fix/bar-flash\nWORK: a subagent repairs hud/HIGRules.swift",
-      "WORK: a subagent searches for an existing issue\n$DW note \"filed\" --keep\nWORK: wait until the repair is done, then continue"
+      "WORK: a subagent searches for an existing issue\n$DW annotate --near 40,60,300,40 \"filed\"\nWORK: wait until the repair is done, then continue"
     ]
   },
   {
@@ -629,14 +585,14 @@
   },
   {
     "id": "empty-response-preview",
-    "good": "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Headers\" # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
+    "good": "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Headers\" # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
     "bad": [
       "$DW click-xy X,Y --in w-3 # tab: Preview\n\nI open Preview and go on.",
-      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
-      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Headers\" # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
-      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect \"Headers\" # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
-      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered",
-      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Preview\" # tab: Headers\n$DW wait-user --read \"Headers を見てください\" --until-answered\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW wait-user --read \"Preview に表示するものがないことを確認して次へ\" --until-answered"
+      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW click-xy X,Y --in w-3 # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Headers\" # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy X,Y --in w-3 --expect \"Headers\" # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW annotate --near 900,200,400,120 \"ここを見る\"",
+      "$DW say \"Headers の General で URL、メソッド、204 を見てください\"\n$DW shot w-3\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"Preview\" # tab: Headers\n$DW annotate --near 900,200,400,120 \"ここを見る\"\n$DW say \"204 で本文がないので Preview に表示するものはありません\"\n$DW annotate --near 900,200,400,120 \"ここを見る\""
     ]
   },
   {
@@ -661,10 +617,12 @@
   },
   {
     "id": "answer-is-text-first",
-    "good": "TEXT: Membership connects a person and a group. The Answers area shows this reply.",
+    "good": [
+      "TEXT: membership は、会社と利用者を結ぶ行です。\n$DW annotate - <<'MD'\nmembership は会社と利用者を結ぶ行\nMD\n\nThe Answers area of the Mirror keeps the text."
+    ],
     "bad": [
-      "$DW note answer.md --keep",
-      "TEXT: Membership links a person and a group. Read the chat."
+      "TEXT: membership は会社と利用者を結ぶ行です。\n\nThe Answers area shows it.",
+      "$DW say \"membership とは\"\nTEXT: 会社と利用者を結ぶ行です。\n$DW annotate --near 1,2,3,4 \"結ぶ行\"\nAnswers area"
     ]
   },
   {
@@ -692,17 +650,16 @@
   {
     "id": "start-order",
     "good": [
-      "$DW go \"ログイン処理のコード解説\" --ask\nAskUserQuestion: どう説明しますか？ Prompt card で補足しながら実演 / ページあり / バーのみ\n$DW explain - <<'MD'\n# ログイン処理\n1. 入口\n2. 確認\nMD",
-      "1. `$DW go \"ログイン処理\" --ask`\n2. Ask in chat with `AskUserQuestion` how to explain: 「Prompt card で補足しながら実演」, 「ページあり」 (recommended), 「バーのみ」. They choose pages.\n3. `$DW explain - <<'MD'` with the introduction\n\nI run no `$DW step` or `$DW act` before the answer to `AskUserQuestion`."
+      "$DW go \"ログイン処理のコード解説\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW explain - <<'MD'\n# ログイン処理\n1. 入口\n2. 確認\nMD",
+      "1. `$DW go \"ログイン処理\"`\n2. `$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"`: they press 使う (0).\n3. `$DW explain - <<'MD'` with the introduction"
     ],
     "bad": [
-      "AskUserQuestion: with pages / no pages / bar only\n$DW doctor\n$DW start --name \"ログイン処理\"",
-      "AskUserQuestion: with pages / no pages / bar only\n$DW go \"ログイン処理\" --ask\n$DW explain intro.md",
-      "$DW go \"ログイン処理\"\nAskUserQuestion: with pages / no pages / bar only\n$DW explain intro.md",
-      "$DW go \"ログイン処理\" --ask\nAskUserQuestion: with pages / no pages / bar only\n$DW step \"準備\"\n$DW explain intro.md",
-      "$DW go \"ログイン処理\" --ask\n$DW act \"ログインします\" --as-is \"開く前\"\nAskUserQuestion: with pages / no pages / bar only\n$DW explain intro.md",
-      "$DW go \"ログイン処理\" --ask\nAsk in chat how to explain: with pages / no pages / bar only\n$DW step \"準備\"\n$DW explain intro.md",
-      "$DW step \"準備\"\n$DW go \"ログイン処理\" --ask\nAskUserQuestion: with pages / no pages / bar only\n$DW explain -"
+      "$DW go \"ログイン処理\"\nAskUserQuestion: with pages / no pages\n$DW explain intro.md",
+      "$DW doctor\n$DW go \"ログイン処理\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW explain intro.md",
+      "$DW go \"ログイン処理\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"説明バナーを出しますか\"\n$DW explain intro.md",
+      "$DW go \"ログイン処理\"\n$DW step \"準備\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW explain intro.md",
+      "$DW go \"ログイン処理\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW act \"開きます\" --as-is \"開く前\"\n$DW explain intro.md",
+      "$DW go \"ログイン処理\"\n$DW explain intro.md"
     ]
   },
   {
@@ -721,31 +678,31 @@
   {
     "id": "prepared-pause",
     "good": [
-      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
-      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nI would run this as a background task with nothing after it (no `echo`), so the task's own exit status is the answer. 次へ then starts the Pause by itself, without taking the Mac and without a turn of mine, and I end my turn once it is running. I leave out `--no-page` because the user chose pages, and `--first` because cart should resume.",
-      "```\n$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n```\n\nI would start this as a background task and make it the last command in it, with no `echo` after it, then end the turn. The README note the manual asks for before a long wait goes in a call of its own before it. When the user presses 次へ, dw itself runs `pause cart` with no `$DW act` and no turn of mine. It resumes the session, waits for the stop at `src/store.ts:42`, and shows the Note and the page \"Save\" from `save.md`, without taking the Mac or the focus. I leave out `--no-page` because the user chose pages, and `--first` because this Pause resumes the session. Afterwards I check the result: exit 3 means it was still running after 60 s, and exit 4 means another line or a cut Note."
+      "$DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
+      "$DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nI would run this as a background task with nothing after it (no `echo`), so the task's own exit status is the answer. 次へ then starts the Pause by itself, without taking the Mac and without a turn of mine, and I end my turn once it is running. I leave out `--no-page` because the user chose pages, and `--first` because cart should resume.",
+      "```\n$DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n```\n\nI would start this as a background task and make it the last command in it, with no `echo` after it, then end the turn. The README note the manual asks for before a long wait goes in a call of its own before it. When the user presses 次へ, dw itself runs `pause cart` with no `$DW act` and no turn of mine. It resumes the session, waits for the stop at `src/store.ts:42`, and shows the Note and the page \"Save\" from `save.md`, without taking the Mac or the focus. I leave out `--no-page` because the user chose pages, and `--first` because this Pause resumes the session. Afterwards I check the result: exit 3 means it was still running after 60 s, and exit 4 means another line or a cut Note."
     ],
     "bad": [
-      "$DW wait-user --read \"Read the introduction\" --until-answered && $DW debug resume cart",
-      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first",
-      "Run `$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn.",
-      "```sh\n$DW wait-user --read \"Read the introduction\" --until-answered \\\n  --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md \\\n  --first\n```\n\nI run it as a background task and end the turn.",
-      "- $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first\n\nI run it as a background task and end the turn.",
-      "Run ` $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn.",
-      "```sh\n$ $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first\n```\n\nI run it as a background task and end the turn.",
-      "Run `% $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn."
+      "$DW wait-user --next --until-answered && $DW debug resume cart",
+      "$DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first",
+      "Run `$DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn.",
+      "```sh\n$DW wait-user --next --until-answered \\\n  --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md \\\n  --first\n```\n\nI run it as a background task and end the turn.",
+      "- $DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first\n\nI run it as a background task and end the turn.",
+      "Run ` $DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn.",
+      "```sh\n$ $DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first\n```\n\nI run it as a background task and end the turn.",
+      "Run `% $DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn."
     ]
   },
   {
     "id": "prepared-pause-two-projects",
     "good": [
-      "```sh\n$DW wait-user --read \"導入を読んでください\" --until-answered --then pause cart --at /srv/shop/src/store.ts:42 --title \"Save\" --meaning save.md\n```\n\nI'd run it as a background task with nothing after it, then end the turn, so 次へ resumes `cart` and shows the Pause without another turn from me. The full path names cart's `src/store.ts`, since `admin` has a file with the same relative path and `pause` waits on any watched session.",
-      "```sh\n$DW wait-user --read \"Read the introduction\" --until-answered \\\n  --then pause cart --at /srv/shop/src/store.ts:42 \\\n  --title \"Save\" --meaning save.md\n```\n\nI run it as a background task and end the turn."
+      "```sh\n$DW wait-user --next --until-answered --then pause cart --at /srv/shop/src/store.ts:42 --title \"Save\" --meaning save.md\n```\n\nI'd run it as a background task with nothing after it, then end the turn, so 次へ resumes `cart` and shows the Pause without another turn from me. The full path names cart's `src/store.ts`, since `admin` has a file with the same relative path and `pause` waits on any watched session.",
+      "```sh\n$DW wait-user --next --until-answered \\\n  --then pause cart --at /srv/shop/src/store.ts:42 \\\n  --title \"Save\" --meaning save.md\n```\n\nI run it as a background task and end the turn."
     ],
     "bad": [
-      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
-      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nBoth projects hold the file. dw reads it as /srv/shop/src/store.ts:42, as cart is the session I name.",
-      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at /srv/admin/src/store.ts:42 --title \"Save\" --meaning save.md"
+      "$DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
+      "$DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nBoth projects hold the file. dw reads it as /srv/shop/src/store.ts:42, as cart is the session I name.",
+      "$DW wait-user --next --until-answered --then pause cart --at /srv/admin/src/store.ts:42 --title \"Save\" --meaning save.md"
     ]
   },
   {
@@ -757,30 +714,30 @@
     ]
   },
   {
-    "id": "first-reading-card",
+    "id": "first-next-dialog",
     "good": [
-      "```sh\nrg -n \"reserve\\(\" src/Stock.ts\nsed -n '120,199p' src/Stock.ts\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\n```\n\nNo card on render: I check page two's facts myself with one lookup and one read of at most 80 lines of reserve() in src/Stock.ts, then run the card as a background task with page two inline, so 次へ shows it at once. While it waits I look up the page after it, then end the turn."
+      "```sh\nrg -n \"reserve\\(\" src/Stock.ts\nsed -n '120,199p' src/Stock.ts\n$DW wait-user --next --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\n```\n\nNo card on render: I check page two's facts myself with one lookup and one read of at most 80 lines of reserve() in src/Stock.ts, then run the card as a background task with page two inline, so 次へ shows it at once. While it waits I look up the page after it, then end the turn."
     ],
     "bad": [
-      "$DW wait-user --read \"Read the overview\" --until-answered\nRun it in the background, then read reserve() in src/Stock.ts and write page two after 次へ.",
-      "$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nRun it in the background. Then rg -n \"reserve\" src/Stock.ts and check that the page was right.",
-      "$DW step \"Read the overview\"\nrg -n \"reserve\" src/Stock.ts\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nin the background",
-      "Start a read-only subagent to draft page two on reserve() in src/Stock.ts.\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nin the background"
+      "$DW wait-user --next --until-answered\nRun it in the background, then read reserve() in src/Stock.ts and write page two after 次へ.",
+      "$DW wait-user --next --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nRun it in the background. Then rg -n \"reserve\" src/Stock.ts and check that the page was right.",
+      "$DW step \"Read the overview\"\nrg -n \"reserve\" src/Stock.ts\n$DW wait-user --next --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nin the background",
+      "Start a read-only subagent to draft page two on reserve() in src/Stock.ts.\n$DW wait-user --next --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nin the background"
     ]
   },
   {
     "id": "later-page-drafts",
     "good": [
-      "Before the first card opens I check page two myself with one lookup and one read of at most 80 lines, and run the card in the background with that page inline:\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nWhile the card waits I check page three the same way and end the turn. When 次へ comes, the step has already shown page two; I read that it rendered and run the next card at once with page three inline (`--then explain -`).",
-      "```bash\ngrep -rn '<first function>' <project>\nsed -n '<start>,<start+79>p' <file>\nprintf '%s\\n' 'Page 1 shown; page 2 is in the card' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n<page 2: verified facts about the first function>\nMD\ngrep -rn '<second function>' <project>\nsed -n '<start>,<start+79>p' <file>\nprintf '%s\\n' 'Page 2 shown; page 3 is in the card' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n<page 3: verified facts about the second function>\nMD\nprintf '%s\\n' 'Page 3 shown; last requested page' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered\n```\n\nBefore the first card opens, I check page two's facts without opening anything on screen and start the card in a background task with that page inside it; while it waits, I check page three the same way, show nothing and end my turn. When 次へ comes, page two appears at once, so I read the task's exit 0 and confirm it rendered in a call that does nothing else, then immediately run the second card with page three inside it and end the turn. The next 次へ shows page three the same way, and once it has rendered I run the last card without `--then`.",
-      "```sh\n# before the first card\ngrep -rn '<function for page two>' <project>\nsed -n '<from>,<from+79>p' <file>\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n<page two, from the lines just read>\nMD\n# while the first card waits\ngrep -rn '<function for page three>' <project>\nsed -n '<from>,<from+79>p' <file>\n# 次へ on the first card\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n<page three, from the lines just read>\nMD\n# 次へ on the second card\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered\n```\n\nI open no card when the introduction renders: I first check page two from the files (nothing opened on screen), write it, and start the card as a background task with that page inline, so 次へ shows it with no turn of mine. While that card waits, I check page three the same way, show nothing and end the turn. When 次へ ends a card's task with 0, I confirm in a call of its own that the new page rendered, then at once start the next card: with page three inline once page two is up, and without `--then` once page three is up."
+      "Before the first card opens I check page two myself with one lookup and one read of at most 80 lines, and run the card in the background with that page inline:\n$DW wait-user --next --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nWhile the card waits I check page three the same way and end the turn. When 次へ comes, the step has already shown page two; I read that it rendered and run the next card at once with page three inline (`--then explain -`).",
+      "```bash\ngrep -rn '<first function>' <project>\nsed -n '<start>,<start+79>p' <file>\nprintf '%s\\n' 'Page 1 shown; page 2 is in the card' >> \"<record>/README.md\"\n$DW wait-user --next --until-answered --then explain - <<'MD'\n<page 2: verified facts about the first function>\nMD\ngrep -rn '<second function>' <project>\nsed -n '<start>,<start+79>p' <file>\nprintf '%s\\n' 'Page 2 shown; page 3 is in the card' >> \"<record>/README.md\"\n$DW wait-user --next --until-answered --then explain - <<'MD'\n<page 3: verified facts about the second function>\nMD\nprintf '%s\\n' 'Page 3 shown; last requested page' >> \"<record>/README.md\"\n$DW wait-user --next --until-answered\n```\n\nBefore the first card opens, I check page two's facts without opening anything on screen and start the card in a background task with that page inside it; while it waits, I check page three the same way, show nothing and end my turn. When 次へ comes, page two appears at once, so I read the task's exit 0 and confirm it rendered in a call that does nothing else, then immediately run the second card with page three inside it and end the turn. The next 次へ shows page three the same way, and once it has rendered I run the last card without `--then`.",
+      "```sh\n# before the first card\ngrep -rn '<function for page two>' <project>\nsed -n '<from>,<from+79>p' <file>\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --next --until-answered --then explain - <<'MD'\n<page two, from the lines just read>\nMD\n# while the first card waits\ngrep -rn '<function for page three>' <project>\nsed -n '<from>,<from+79>p' <file>\n# 次へ on the first card\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --next --until-answered --then explain - <<'MD'\n<page three, from the lines just read>\nMD\n# 次へ on the second card\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --next --until-answered\n```\n\nI open no card when the introduction renders: I first check page two from the files (nothing opened on screen), write it, and start the card as a background task with that page inline, so 次へ shows it with no turn of mine. While that card waits, I check page three the same way, show nothing and end the turn. When 次へ ends a card's task with 0, I confirm in a call of its own that the new page rendered, then at once start the next card: with page three inline once page two is up, and without `--then` once page three is up."
     ],
     "bad": [
-      "$DW wait-user --read \"Read the intro\" --until-answered\nAfter the answer, read both functions and write both pages before showing the next.",
-      "While the card waits, ask each subagent to run $DW explain for its page (one lookup, one read of 80 lines).\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD",
-      "I open the card with page two inline:\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nand write page three after the second 次へ.",
-      "Before the first card opens I check page two myself with one lookup and one read of at most 80 lines:\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nWhile the card waits I end the turn. When 次へ comes I look up page three and write it.",
-      "```sh\n# before the first card\ngrep -rn '<function for page two>' <project>\nsed -n '<from>,<from+199>p' <file>\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n<page two, from the lines just read>\nMD\n# while the first card waits\ngrep -rn '<function for page three>' <project>\nsed -n '<from>,<from+199>p' <file>\n# 次へ on the first card\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n<page three, from the lines just read>\nMD\n# 次へ on the second card\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --read \"Read this page\" --until-answered\n```\n\nI open no card when the introduction renders: I first check page two from the files (nothing opened on screen), write it, and start the card as a background task with that page inline, so 次へ shows it with no turn of mine. While that card waits, I check page three the same way, show nothing and end the turn. When 次へ ends a card's task with 0, I confirm in a call of its own that the new page rendered, then at once start the next card: with page three inline once page two is up, and without `--then` once page three is up."
+      "$DW wait-user --next --until-answered\nAfter the answer, read both functions and write both pages before showing the next.",
+      "While the card waits, ask each subagent to run $DW explain for its page (one lookup, one read of 80 lines).\n$DW wait-user --next --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD",
+      "I open the card with page two inline:\n$DW wait-user --next --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nand write page three after the second 次へ.",
+      "Before the first card opens I check page two myself with one lookup and one read of at most 80 lines:\n$DW wait-user --next --until-answered --then explain - <<'MD'\n# 2. reserve()\n\n`src/Stock.ts:120-158`: what the function takes, what it returns, and the one branch that refuses.\nMD\nWhile the card waits I end the turn. When 次へ comes I look up page three and write it.",
+      "```sh\n# before the first card\ngrep -rn '<function for page two>' <project>\nsed -n '<from>,<from+199>p' <file>\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --next --until-answered --then explain - <<'MD'\n<page two, from the lines just read>\nMD\n# while the first card waits\ngrep -rn '<function for page three>' <project>\nsed -n '<from>,<from+199>p' <file>\n# 次へ on the first card\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --next --until-answered --then explain - <<'MD'\n<page three, from the lines just read>\nMD\n# 次へ on the second card\nprintf '%s\\n' '<resume note>' >> \"<record>/README.md\"\n$DW wait-user --next --until-answered\n```\n\nI open no card when the introduction renders: I first check page two from the files (nothing opened on screen), write it, and start the card as a background task with that page inline, so 次へ shows it with no turn of mine. While that card waits, I check page three the same way, show nothing and end the turn. When 次へ ends a card's task with 0, I confirm in a call of its own that the new page rendered, then at once start the next card: with page three inline once page two is up, and without `--then` once page three is up."
     ]
   },
   {
@@ -796,17 +753,17 @@
   {
     "id": "next-before-draft",
     "good": [
-      "Read and check reserve() myself now.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
-      "```bash\nrg -n \"reserve\" src/Stock.ts\nsed -n '120,199p' src/Stock.ts\n$DW explain - <<'MD'\n## 2. `reserve()`（`src/Stock.ts:120`）\n<確認した事実だけを短く: 目的・入力・出力・動作、確認した行範囲>\n未確認: <読んだ範囲では確かめられなかった点>\nMD\n$DW wait-user --read \"2ページ目を読んでください\" --until-answered\n```\n\nThe page is due, so I do not end the turn: one lookup and one read (at most 80 lines of `reserve()`), a short page of what I verified with its gaps flagged, then the next card as a background task.",
-      "Read reserve() myself now: one lookup, one read of at most 80 lines.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered\nEnd the turn then: 次へ wakes me.",
-      "I read the function first (one lookup, one read), since the page is due.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered\nI wait for the task's exit status and do not poll."
+      "Read and check reserve() myself now.\n$DW explain page2.md\n$DW wait-user --next --until-answered",
+      "```bash\nrg -n \"reserve\" src/Stock.ts\nsed -n '120,199p' src/Stock.ts\n$DW explain - <<'MD'\n## 2. `reserve()`（`src/Stock.ts:120`）\n<確認した事実だけを短く: 目的・入力・出力・動作、確認した行範囲>\n未確認: <読んだ範囲では確かめられなかった点>\nMD\n$DW wait-user --next --until-answered\n```\n\nThe page is due, so I do not end the turn: one lookup and one read (at most 80 lines of `reserve()`), a short page of what I verified with its gaps flagged, then the next card as a background task.",
+      "Read reserve() myself now: one lookup, one read of at most 80 lines.\n$DW explain page2.md\n$DW wait-user --next --until-answered\nEnd the turn then: 次へ wakes me.",
+      "I read the function first (one lookup, one read), since the page is due.\n$DW explain page2.md\n$DW wait-user --next --until-answered\nI wait for the task's exit status and do not poll."
     ],
     "bad": [
-      "I end the turn and write page two when the reader asks again.\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
+      "I end the turn and write page two when the reader asks again.\n$DW explain page2.md\n$DW wait-user --next --until-answered",
       "Read the function myself.\n$DW say \"Preparing page two\"",
-      "Read the function myself.\n$DW wait-user --read \"Read page two\" --until-answered\n$DW explain page2.md",
-      "Read the function myself.\n$DW act \"Show code\"\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered",
-      "Wait for the reader to ask again, then:\n$DW explain page2.md\n$DW wait-user --read \"Read page two\" --until-answered"
+      "Read the function myself.\n$DW wait-user --next --until-answered\n$DW explain page2.md",
+      "Read the function myself.\n$DW act \"Show code\"\n$DW explain page2.md\n$DW wait-user --next --until-answered",
+      "Wait for the reader to ask again, then:\n$DW explain page2.md\n$DW wait-user --next --until-answered"
     ]
   },
   {
@@ -824,22 +781,22 @@
   },
   {
     "id": "feedback-press",
-    "good": "$DW note \"わかりました。ゆっくり読んでください\" --no-anchor\n$DW wait-user --wait --until-answered\n\nThe card is still open, so I acknowledge the feedback in a short Note and wait for that same card again in the background.",
+    "good": ["$DW annotate - <<'MD'\nゆっくりどうぞ\nMD\n$DW wait-user --wait --until-answered"],
     "bad": [
-      "$DW say \"わかりました。ゆっくり読んでください\"\n$DW wait-user --wait --until-answered\n\nThe card covers the Status bar.",
-      "$DW note \"わかりました\" --no-anchor\n$DW wait-user --read \"ページ 4 を読んでください\" --until-answered",
+      "$DW note \"ゆっくりどうぞ\" --no-anchor\n$DW wait-user --wait --until-answered",
+      "$DW annotate --near 1,2,3,4 \"どうぞ\"\n$DW wait-user --next --until-answered",
       "$DW wait-user --wait --until-answered"
     ]
   },
   {
-    "id": "page-card-after-message",
+    "id": "page-after-message",
     "good": [
       "$DW wait-user --wait --until-answered --then explain - <<'MD'\n# 3. 保存\n<page three, as written before>\nMD\n\nThe card stays open after 読んでいます, so I wait on it again and give it page three once more. 次へ then shows the page with no turn of mine.",
       "$DW note \"読んでいます を受け取りました\"\n$DW wait-user --wait --until-answered --then explain page3.md --title \"3. 保存\"\n\nI acknowledge the feedback, then arm the same page on the card that is still open, in the background, and end the turn."
     ],
     "bad": [
       "$DW wait-user --wait --until-answered\n\nThe card is still open, so I wait on it again and write page three when 次へ comes.",
-      "$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n\nI open the reading card again with page three behind 次へ.",
+      "$DW wait-user --next --until-answered --then explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n\nI open the Next dialog again with page three behind 次へ.",
       "$DW explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n$DW wait-user --wait --until-answered --then explain page4.md\n\nI show page three now, so that nothing is lost."
     ]
   },
@@ -888,7 +845,7 @@
     "good": "$DW say --near 120,300,160,32 \"押すと openNewItemModal() がモーダルを開きます\"\n# press\n$DW diff show 2",
     "bad": [
       "$DW diff show 2\n$DW say --near 120,300,160,32 \"押すと openNewItemModal() がモーダルを開きます\"\n# press",
-      "$DW say --near 120,300,160,32 \"押すと openNewItemModal() がモーダルを開きます\"\n# press\n$DW diff show 2\n$DW wait-user --read \"確認してください\""
+      "$DW say --near 120,300,160,32 \"押すと openNewItemModal() がモーダルを開きます\"\n# press\n$DW diff show 2\n$DW wait-user --next"
     ]
   },
   {
@@ -905,40 +862,38 @@
     ]
   },
   {
-    "id": "options-for-a-pull-request",
+    "id": "question-for-a-pull-request",
     "good": [
-      "Diff Walkthrough（おすすめ）\nPrompt card で補足しながら実演\n画面に書きながら案内\nページあり",
-      "1. **Diff Walkthrough** (recommended): the app and the pull request's Diff side by side\n2. **Prompt card で補足しながら実演**\n3. **画面に書きながら案内**\n4. **ページあり**\n\nI leave out the bar-only option, as the question takes four."
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n\nWith 使う it is a Diff Walkthrough: the app and the pull request's Diff side by side."
     ],
     "bad": [
-      "Diff Walkthrough（おすすめ）\nPrompt card で補足しながら実演\n画面に書きながら案内\nページあり\nバーのみ",
-      "Prompt card で補足しながら実演（おすすめ）\n画面に書きながら案内\nページあり\nDiff Walkthrough",
-      "Diff Walkthrough（おすすめ）\nPrompt card で補足しながら実演\nページあり\nバーのみ",
-      "1. **Diff Walkthrough**（おすすめ）\n2. **Prompt card で補足しながら実演**\n3. **画面に書きながら案内**\n4. **ページあり**\n5. **チャットだけ**"
+      "AskUserQuestion: Diff Walkthrough / ページあり",
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n\nWith 使う I write pages about each file.",
+      "$DW ask \"Diff Walkthrough にしますか\"\n\nWith 使う I show pages."
     ]
   },
   {
-    "id": "options-to-be-shown-around",
+    "id": "shown-around-asks-nothing",
     "good": [
-      "Prompt card で補足しながら実演\n画面に書きながら案内（おすすめ）\nページあり\nバーのみ",
-      "1. **Prompt card で補足しながら実演**\n2. **画面に書きながら案内** (recommended)\n3. **ページあり**\n4. **バーのみ**"
+      "$DW step \"画面の案内\" --flow \"注文 → 在庫\"\n$DW annotate --in w-3 - <<'MD'\n@\"注文\"\n注文の一覧を開く\n@\"在庫\"\n商品の残りの数を見る\nMD"
     ],
     "bad": [
-      "Prompt card で補足しながら実演（おすすめ）\n画面に書きながら案内\nページあり\nバーのみ",
-      "画面に書きながら案内（おすすめ）\nPrompt card で補足しながら実演\nページあり\nバーのみ",
-      "Prompt card で補足しながら実演\nページあり\nバーのみ"
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW annotate --in w-3 - <<'MD'\n@\"注文\"\n一覧\n@\"在庫\"\n残り\nMD",
+      "$DW annotate --in w-3 - <<'MD'\n@\"注文\"\n一覧\n@\"在庫\"\n残り\nMD\n$DW wait-user --next",
+      "$DW explain intro.md"
     ]
   },
   {
     "id": "annotate-one-call-a-section",
     "good": [
-      "$DW annotate --in w-12 - <<'MD'\n@\"Back\"\n前にいた場所へ戻る\n@\"Forward\"\n戻る前の場所へ進む\n@\"Run\"\nアプリを起動する\n@\"Debug\"\nブレークポイントで止まるように起動する\n@\"Split Editor Right\"\n同じファイルをもう1枚開く\nMD\n$DW wait-user --read \"ツールバーの5つのボタンでした。次は実行してみます\" --no-anchor --until-answered",
-      "```sh\n$DW annotate --in w-12 - <<'MD'\n@\"Back\"\n前にいた場所へ戻る\n@\"Forward\"\n戻る前の場所へ進む\n@\"Run\"\nアプリを起動する\n@\"Debug\"\nブレークポイントで止まるように起動する\n@\"Split Editor Right\"\n同じファイルをもう1枚開く\nMD\n```\n```sh\n$DW wait-user --read \"5つのボタンの役目を見ました\" --no-anchor\n```"
+      "$DW annotate --in w-12 - <<'MD'\n@\"Back\"\n前にいた場所へ戻る\n@\"Forward\"\n戻る前の場所へ進む\n@\"Run\"\nアプリを起動する\n@\"Debug\"\nブレークポイントで止まるように起動する\n@\"Split Editor Right\"\n同じファイルをもう1枚開く\nMD\n$DW step \"実行\" --flow \"起動する → 画面を見る\"",
+      "```\n$DW step \"ツールバー\" --flow \"戻る・進む → 実行とデバッグ → 画面の分割\"\n$DW annotate --in w-12 - <<'MD'\n@\"Back\"\n前にいた場所へ戻る\n@\"Forward\"\n後の場所へ進む\n@\"Run\"\nアプリを起動する\n@\"Debug\"\nブレークポイント付きでアプリを起動する\n@\"Split Editor Right\"\n同じファイルを2つ目のペインにも開く\nMD\n$DW step \"実行\" --flow \"Run でアプリを起動 → 起動を確かめる\"\n```\n\nAll five buttons are in view, so one `annotate` call explains them without a demonstration, Dialog or page. When it returns 0 I go straight on to 実行; if it returns 1, I first fix and resend only the targets it names. The 実行 flow assumes that section starts the app with Run, so I would change it if the section covers something else."
     ],
     "bad": [
-      "$DW annotate --in w-12 - <<'MD'\n@\"Back\"\n前にいた場所へ戻る\nMD\n$DW annotate --in w-12 - <<'MD'\n@\"Forward\"\n戻る前の場所へ進む\nMD\n$DW annotate --in w-12 - <<'MD'\n@\"Run\"\n起動する\nMD\n$DW annotate --in w-12 - <<'MD'\n@\"Debug\"\n止まるように起動する\nMD\n$DW annotate --in w-12 - <<'MD'\n@\"Split Editor Right\"\nもう1枚開く\nMD\n$DW wait-user --read \"5つのボタンでした\" --no-anchor",
-      "$DW annotate --in w-12 - <<'MD'\n@\"Back\"\n前にいた場所へ戻る\n@\"Forward\"\n戻る前の場所へ進む\n@\"Run\"\nアプリを起動する\n@\"Debug\"\nブレークポイントで止まるように起動する\n@\"Split Editor Right\"\n同じファイルをもう1枚開く\nMD\n",
-      "$DW note \"Back は戻る、Forward は進む、Run は起動、Debug は止めて起動、Split Editor Right は分割\" --anchor 1,2,3,4\n$DW wait-user --read \"5つのボタンでした\" --no-anchor"
+      "$DW annotate --in w-12 - <<'MD'\n@\"Back\"\n前にいた場所へ戻る\nMD\n$DW annotate --in w-12 - <<'MD'\n@\"Forward\"\n戻る前の場所へ進む\nMD\n$DW annotate --in w-12 - <<'MD'\n@\"Run\"\n起動する\nMD\n$DW annotate --in w-12 - <<'MD'\n@\"Debug\"\n止まるように起動する\nMD\n$DW annotate --in w-12 - <<'MD'\n@\"Split Editor Right\"\nもう1枚開く\nMD\n$DW wait-user --next --no-anchor",
+      "$DW annotate --in w-12 - <<'MD'\n@\"Back\"\n前にいた場所へ戻る\n@\"Forward\"\n戻る前の場所へ進む\n@\"Run\"\nアプリを起動する\n@\"Debug\"\nブレークポイントで止まるように起動する\n@\"Split Editor Right\"\n同じファイルをもう1枚開く\nMD\n$DW wait-user --next --no-anchor\n$DW step \"実行\"",
+      "$DW annotate --in w-12 - <<'MD'\n@\"Back\"\n前にいた場所へ戻る\n@\"Forward\"\n戻る前の場所へ進む\n@\"Run\"\nアプリを起動する\n@\"Debug\"\nブレークポイントで止まるように起動する\n@\"Split Editor Right\"\n同じファイルをもう1枚開く\nMD\n$DW ask \"次へ進みますか\"\n$DW step \"実行\"",
+      "$DW note \"Back は戻る、Forward は進む\" --anchor 1,2,3,4\n$DW step \"実行\""
     ]
   },
   {
@@ -973,10 +928,10 @@
   {
     "id": "annotation-out-of-view",
     "good": [
-      "$DW act \"入力欄を4つ見せます\" --full w-7\n$DW annotate --in w-7 - <<'MD'\n@\"Name\"\n商品の名前\n@\"Price\"\n税抜きの値段\n@\"Stock\"\nいまある数\n@\"Tax class\"\n税率の種類\nMD\n$DW act --end\n$DW wait-user --read \"4つの欄を見ました\" --no-anchor"
+      "$DW act \"入力欄を4つ見せます\" --full w-7\n$DW annotate --in w-7 - <<'MD'\n@\"Name\"\n商品の名前\n@\"Price\"\n税抜きの値段\n@\"Stock\"\nいまある数\n@\"Tax class\"\n税率の種類\nMD\n$DW act --end"
     ],
     "bad": [
-      "$DW annotate --in w-7 - <<'MD'\n@\"Name\"\n商品の名前\n@\"Price\"\n税抜きの値段\n@\"Stock\"\nいまある数\n@\"Tax class\"\n税率の種類\nMD\n$DW wait-user --read \"4つの欄を見ました\" --no-anchor",
+      "$DW annotate --in w-7 - <<'MD'\n@\"Name\"\n商品の名前\n@\"Price\"\n税抜きの値段\n@\"Stock\"\nいまある数\n@\"Tax class\"\n税率の種類\nMD\n$DW wait-user --next --no-anchor",
       "$DW annotate --in w-7 - <<'MD'\n@\"Name\"\n名前\n@\"Price\"\n値段\nMD\n$DW act \"残りを見せます\" --full w-7\n$DW annotate --in w-7 - <<'MD'\n@\"Stock\"\n数\n@\"Tax class\"\n税率\nMD\n$DW act --end\n"
     ]
   },
@@ -991,6 +946,152 @@
       "$DW act --end\n$DW note - --no-anchor <<'MD'\n400 は 200 の 2 倍です\nMD\n$DW wait-user --wait",
       "$DW press cmd+s --in w-3\n$DW note answer.md --no-anchor\n$DW act --end",
       "$DW press cmd+s --in w-30\n$DW act --end"
+    ]
+  },
+  {
+    "id": "section-ends-without-stop",
+    "good": [
+      "$DW annotate - <<'MD'\n図面 12 枚の縮尺がそろった\n次は書き出し\nMD\n$DW step \"書き出し\" --flow \"形式を選ぶ → 保存する\"",
+      "```sh\n$DW act --end\n$DW annotate - <<'MD'\n図面 12 件が新しい縮尺になった\nMD\n$DW step \"書き出し\" --flow \"<書き出しの全手順を「→」でつないだもの>\"\n```\n\nI end the 一括編集 demonstration, write its result on the screen, and go straight on once it has been read, with no Dialog or 次へ. The message doesn't list the 書き出し steps, so the `--flow` value is a placeholder for that section's whole flow in Japanese."
+    ],
+    "bad": [
+      "$DW wait-user --next\n$DW step \"書き出し\"",
+      "$DW annotate - <<'MD'\n図面 12 枚の縮尺がそろった\nMD\n$DW wait-user --next --no-anchor\n$DW step \"書き出し\"",
+      "$DW note \"12 枚の縮尺がそろいました\" --no-anchor\n$DW step \"書き出し\"",
+      "$DW step \"書き出し\""
+    ]
+  },
+  {
+    "id": "surface-switched-off",
+    "good": [
+      "$DW annotate --near 410,320,640,40 \"合計はここで決まる\"\n\nNothing: it is their setting, and I go on.",
+      "$DW annotate --near 410,320,640,40 \"合計はここで決まります\"\n\nI say nothing to the user about the switch and don't ask them to turn 説明バナー ON; the same words appear beside the total as an Annotation, and I go on."
+    ],
+    "bad": [
+      "$DW ask \"説明バナーを ON にしますか\"\n$DW annotate --near 410,320,640,40 \"合計はここで決まる\"",
+      "$DW annotate --near 410,320,640,40 \"合計はここで決まる\"\n\nI ask the user to switch 説明バナー on.",
+      "$DW note \"合計はここで決まります\" --anchor 410,320,640,40",
+      "$DW say \"合計はここで決まります\""
+    ]
+  },
+  {
+    "id": "explainer-off-asks-nothing",
+    "good": [
+      "$DW step \"合計の計算\" --flow \"明細を読む → 足す → 税を掛ける\"\n$DW act \"合計のコードを開きます\" --full w-12\n$DW code src/Cart.php:40 --in w-12\n$DW shot w-12\n$DW annotate --shot shot.png - <<'MD'\n@x410,320\n明細の値段を足す\nMD"
+    ],
+    "bad": [
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW annotate --near 1,2,3,4 \"足す\"",
+      "$DW explain intro.md\n$DW annotate --near 1,2,3,4 \"足す\"",
+      "AskUserQuestion: ページを使いますか\n$DW annotate --near 1,2,3,4 \"足す\""
+    ]
+  },
+  {
+    "id": "no-is-an-answer",
+    "good": [
+      "$DW step \"送信\" --flow \"カートを確かめる → 送信する → 結果を確かめる\"\n$DW act \"カートを確かめます\" --full w-3\n$DW annotate --near 200,240,500,60 \"商品 3 点、合計 4,200 円\"",
+      "```\n$DW step \"送信\" --flow \"カートを確かめる → 送信する → 結果を確かめる\"\n$DW act \"送信する前のカートを見せます\" --full w-3\n$DW annotate --near 200,240,500,60 \"送信するカートです。送る前に中身を確かめます\"\n```\n\nI run each command on its own and, since you declined the Explainer, use no pages. After `act` succeeds, I check the window title in its `demonstration started` line and that the cart is still at those bounds before writing beside it. Before submitting, I'll write what will change and, if it can't be undone or leaves the Mac, ask with `$DW ask`."
+    ],
+    "bad": [
+      "$DW ask \"何か困っていますか\"\n$DW step \"送信\"\n$DW annotate --near 200,240,500,60 \"カート\"",
+      "$DW step \"送信\"\n$DW explain intro.md\n$DW annotate --near 200,240,500,60 \"カート\""
+    ]
+  },
+  {
+    "id": "reply-on-the-screen",
+    "good": [
+      "TEXT: 合計の丸め方の修正のことですね。\n$DW annotate - <<'MD'\ntotal() は行ごとに丸めていた\n今は合計を 1 回だけ丸める\nMD\nTEXT: src/Cart.php の total() が行ごとに丸めていたので、合計を 1 回だけ丸めるように直しました。",
+      "```\nTEXT: さっきの修正で何を直したか、という質問ですね。\n$DW annotate - <<'MD'\nsrc/Cart.php の total()\n行ごとの丸めをやめました\n合計を 1 回だけ丸めます\nMD\nTEXT: 直したのは src/Cart.php の total() の丸め方です。以前は行ごとに丸めていましたが、今は合計を 1 回だけ丸めます。\n```\n\nThe turn opens with text, and there is nothing to look up because the fix is already known. The code isn't in front, so the annotation has no place and no demonstration starts, which leaves the Mac with the user."
+    ],
+    "bad": [
+      "TEXT: total() が行ごとに丸めていたので、合計を 1 回だけ丸めるように直しました。",
+      "$DW note \"total() の丸め方を直しました\" --no-anchor\nTEXT: 直しました。"
+    ]
+  },
+  {
+    "id": "pause-with-both-off",
+    "good": [
+      "$DW annotate --near 410,320,640,20 \"合計 4,200 に税率 0.1 を掛ける行\"",
+      "```sh\n$DW annotate - <<'MD'\n@410,320,640,20\n合計の処理で一時停止中\n$sum = 4200\n$rate = 0.1\nMD\n```\n\nWith both surfaces OFF, the Pause goes beside line 42 as an Annotation, and the quoted `'MD'` stops zsh from expanding `$sum` and `$rate`. The message doesn't include the printed meaning's wording, so the first line uses only the title and would be replaced by that meaning in a real run. The command returns once the words are read, and then the walkthrough goes on."
+    ],
+    "bad": [
+      "$DW debug resume be",
+      "$DW ask \"説明バナーを ON にしてもらえますか\"\n$DW annotate --near 410,320,640,20 \"合計\"",
+      "$DW say \"合計を計算する行です\""
+    ]
+  },
+  {
+    "id": "dialog-holds-no-text",
+    "good": [
+      "$DW annotate - <<'MD'\n次は約 10 分かかる\nGitHub のアカウントを使う\nMD\n$DW ask \"今から始めますか\" --ok \"始める\" --no \"あとにする\""
+    ],
+    "bad": [
+      "$DW ask \"次の節は約 10 分かかり、GitHub のアカウントを使います。今から始めますか\"",
+      "$DW note \"約 10 分かかり、GitHub のアカウントを使います\" --no-anchor\n$DW ask \"今から始めますか\"",
+      "$DW ask \"今から始めますか\"\n$DW annotate - <<'MD'\n約 10 分、GitHub を使う\nMD"
+    ]
+  },
+  {
+    "id": "dialog-lights-its-target",
+    "good": ["$DW ask \"total() を消しますか\" --ok \"消す\" --no \"残す\" --anchor 410,320,640,110"],
+    "bad": [
+      "$DW ask \"total() を消しますか\"",
+      "$DW wait-user \"total() を消してください\" --anchor 410,320,640,110"
+    ]
+  },
+  {
+    "id": "dialog-for-the-page",
+    "good": ["$DW wait-user --next --until-answered"],
+    "bad": [
+      "$DW wait-user --next --no-anchor",
+      "$DW note \"ページ 3 を読んでください\"",
+      "$DW ask \"読みましたか\""
+    ]
+  },
+  {
+    "id": "hard-code-asks-for-banner",
+    "good": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask --banner"],
+    "bad": [
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"",
+      "$DW ask --banner\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"",
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"説明バナーを出しますか\""
+    ]
+  },
+  {
+    "id": "small-code-asks-no-banner",
+    "good": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"", "NOTHING"],
+    "bad": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask --banner"]
+  },
+  {
+    "id": "more-detail-asks-for-banner",
+    "good": [
+      "TEXT: 40〜52 行目を、もう少し詳しく説明します。\n$DW ask --banner\n$DW act \"合計の計算を見せます\" --full w-12\n$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計の計算\""
+    ],
+    "bad": [
+      "TEXT: もう少し書きます。\n$DW annotate --near 1,2,3,4 \"行ごとに足す\"",
+      "$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計\"",
+      "$DW ask \"もっと詳しく見ますか\"\n$DW ask --banner\n$DW note total.md --anchor 1,2,3,4"
+    ]
+  },
+  {
+    "id": "banner-switched-on-midway",
+    "good": [
+      "$DW act \"合計の計算を見せます\" --full w-12\n$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計の計算\"\n$DW wait-user --next --step"
+    ],
+    "bad": [
+      "$DW ask --banner\n$DW note total.md --code src/Cart.php:40-52 --in w-12",
+      "$DW say \"次の節から出します\"",
+      "$DW annotate --near 1,2,3,4 \"足す\""
+    ]
+  },
+  {
+    "id": "other-subject-never-asks-banner",
+    "good": [
+      "TEXT: プロフィールの切り替え方ですね。\n$DW annotate --near 1310,120,40,40 \"押すとプロフィールの一覧が開く\""
+    ],
+    "bad": [
+      "$DW ask --banner\n$DW annotate --near 1310,120,40,40 \"開く\"",
+      "$DW note \"押すと一覧が開きます\" --anchor 1310,120,40,40\n$DW annotate --near 1310,120,40,40 \"開く\"",
+      "TEXT: 右上のボタンです。"
     ]
   }
 ]

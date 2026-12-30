@@ -27,7 +27,7 @@ func explainRuleTests(_ report: TestReport) {
         // Arrange
         let selection = ExplainSelection(words("部分適用", around: "割引を部分適用した関数を渡します。", links: ["https://github.com/acme/shop/blob/main/src/Cart.php#L7"]))
         // Act
-        let text = selection.map { ExplainRule.message($0, id: "4.2", page: 4, title: "Cart の合計", card: nil) }
+        let text = selection.map { ExplainRule.message($0, id: "4.2", page: 4, title: "Cart の合計", dialog: nil) }
         // Assert
         expect.equal(text, """
         [HUD] Explain「部分適用」（ページ 4「Cart の合計」の「値の流れ」）
@@ -50,7 +50,7 @@ func explainRuleTests(_ report: TestReport) {
             "arrows": ["② Cart →「check()」→ ③ Rule"], "source": "flowchart LR\n  B -->|check| C",
         ])
         // Act
-        let text = selection.map { ExplainRule.message($0, id: "4.1", page: 4, title: "Cart の合計", card: "ページ 4 を読んでください") }
+        let text = selection.map { ExplainRule.message($0, id: "4.1", page: 4, title: "Cart の合計", dialog: "ページ 4 を読んでください") }
         // Assert
         expect.equal(text, """
         [HUD] Explain「② Cart、③ Rule」（ページ 4「Cart の合計」の図）
@@ -67,7 +67,7 @@ func explainRuleTests(_ report: TestReport) {
         図の元の文：
         flowchart LR
           B -->|check| C
-        """, "the message, with the open card")
+        """, "the message, with the open dialog")
     }
 
     // Value: protects=a selection longer than a line reaches the agent whole, and the bar, the Record and the first line
@@ -77,7 +77,7 @@ func explainRuleTests(_ report: TestReport) {
         let code = "const total = items\n  .map(price)\n  .reduce(add, 0);"
         // Act
         guard let selection = ExplainSelection(words(code, heading: "")) else { return expect.isTrue(false, found: "no selection", expected: "one") }
-        let lines = ExplainRule.message(selection, id: "2.1", page: 2, title: "合計", card: nil).components(separatedBy: "\n")
+        let lines = ExplainRule.message(selection, id: "2.1", page: 2, title: "合計", dialog: nil).components(separatedBy: "\n")
         // Assert
         expect.equal(selection.inOneLine(24), "const total = items .ma…", "24 characters")
         expect.equal(lines.first, "[HUD] Explain「const total = items .map(price) .reduce(add, 0);」（ページ 2「合計」）", "first line")

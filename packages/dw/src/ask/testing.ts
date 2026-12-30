@@ -5,7 +5,7 @@ import type { StandInHud } from '../testing/hud.ts'
 import { eventually, makeScratch, type Running, type Scratch, type StartOptions } from '../testing/scratch.ts'
 
 /** ask.json as the HUD reads it. */
-export interface CardJson {
+export interface DialogJson {
   id: string
   text: string
   ok: string
@@ -14,58 +14,53 @@ export interface CardJson {
   line: string
   anchor: number[] | null
   read?: boolean
+  grants?: string
   page?: boolean
   code?: string
 }
 
-/** A dw ask or a dw wait-user whose card is on the HUD. */
+/** A dw ask or a dw wait-user whose Dialog is on the HUD. */
 export interface Asking extends Running {
-  card: CardJson
+  dialog: DialogJson
 }
 
-/** A walkthrough of the test's session with a HUD that shows cards and presses nothing. */
-export function cardWalkthrough(): { scratch: Scratch; hud: StandInHud } {
+/** A walkthrough of the test's session with a HUD that shows Dialogs and presses nothing. */
+export function dialogWalkthrough(): { scratch: Scratch; hud: StandInHud } {
   const scratch = makeScratch()
   scratch.own()
   return { scratch, hud: scratch.hud() }
 }
 
-/** The card on the HUD; undefined while there is none. */
-export function cardOf(scratch: Scratch): CardJson | undefined {
+/** The Dialog on the HUD; undefined while there is none. */
+export function dialogOf(scratch: Scratch): DialogJson | undefined {
   const text = scratch.read('ask.json')
-  return text ? (JSON.parse(text) as CardJson) : undefined
+  return text ? (JSON.parse(text) as DialogJson) : undefined
 }
 
-/** Starts `dw` and waits until its own card is on the HUD and it is the waiter of it. */
+/** Starts `dw` and waits until its own Dialog is on the HUD and it is the waiter of it. */
 export async function asking(scratch: Scratch, args: string[], options: StartOptions = {}): Promise<Asking> {
   const before = scratch.read('bridge/ask-started')
   const running = scratch.start(args, options)
   let hasEnded = false
   void running.done.then(() => (hasEnded = true))
-  const card = await eventually(() => {
-    if (hasEnded) throw new Error(`dw ${args.join(' ')} ended without a card: ${running.output()}`)
-    const waits = scratch.read('ask-waiter') === `${running.pid} ${cardOf(scratch)?.id}`
+  const dialog = await eventually(() => {
+    if (hasEnded) throw new Error(`dw ${args.join(' ')} ended without a Dialog: ${running.output()}`)
+    const waits = scratch.read('ask-waiter') === `${running.pid} ${dialogOf(scratch)?.id}`
     // The last thing dw writes before it begins to look for the answer
     const began =
       scratch.env['CLAUDE_CODE_SESSION_ID'] === undefined || scratch.read('bridge/ask-started') !== before
-    return waits && began && cardOf(scratch)
+    return waits && began && dialogOf(scratch)
   })
-  return { ...running, card }
+  return { ...running, dialog }
 }
 
-/** A reading card without a limit whose 次へ runs STEP. */
+/** A Next dialog without a limit whose 次へ runs STEP. */
 export const arm = (scratch: Scratch, step: string[], options?: StartOptions): Promise<Asking> =>
-  asking(
-    scratch,
-    ['wait-user', '--read', TEXT, '--no-anchor', '--until-answered', '--then', ...step],
-    options,
-  )
+  asking(scratch, ['wait-user', '--next', '--no-anchor', '--until-answered', '--then', ...step], options)
 
-/** Arms STEP on the reading card that is open. */
+/** Arms STEP on the Next dialog that is open. */
 export const armAgain = (scratch: Scratch, step: string[], options?: StartOptions): Promise<Asking> =>
   asking(scratch, ['wait-user', '--wait', '--until-answered', '--then', ...step], options)
-
-const TEXT = '読んでください'
 
 /** What dw says first once 次へ was pressed. */
 export const YES = '✅ 次へ: the user answered yes / finished\n'
@@ -80,12 +75,29 @@ export function stepOf(scratch: Scratch, kind: 'note' | 'explain' | 'pause'): st
 }
 
 /**
- * The user presses the first answer of the card, or the second one: the HUD leaves the answer for the waiter and takes the
- * card away.
+ * The user presses the first answer of the Dialog, or the second one: the HUD leaves the answer for the waiter and takes the
+ * Dialog away.
  */
 export function press(scratch: Scratch, { id }: { id: string }, answer: 'ok' | 'no' = 'ok'): void {
   scratch.write(`ask-answer.${id}`, `${id} ${answer}\n`)
   rmSync(scratch.at('ask.json'), { force: true })
+}
+
+/**
+ * The user presses the first answer and the HUD crashes: the answer is on file, and nobody has it. The question is where the
+ * crash left it: on ask.json, where the HUD held it for the press, or gone.
+ */
+export function pressAndCrash(
+  scratch: Scratch,
+  hud: StandInHud,
+  { id }: { id: string },
+  question: 'open' | 'held' | 'gone',
+): void {
+  scratch.write(`ask-answer.${id}.pressed`, `${id} ok`)
+  if (question === 'held') holdDialog(scratch)
+  if (question === 'gone') rmSync(scratch.at('ask.json'))
+  // Last: from here on dw takes the answer, and what is left of the question
+  hud.stop()
 }
 
 /** The user sends a message: a line of the Mirror's inbox. Gives the inbox's size. */
@@ -130,8 +142,8 @@ export const received = (scratch: Scratch): string[] | undefined =>
 export const put = (scratch: Scratch, name: string, text: string): void =>
   writeFileSync(scratch.at(name), text)
 
-/** Takes the card away for the length of one call and puts it back, as a press on another card does. */
-export function holdCard(scratch: Scratch): () => void {
+/** Takes the Dialog away for the length of one call and puts it back, as a press on another Dialog does. */
+export function holdDialog(scratch: Scratch): () => void {
   renameSync(scratch.at('ask.json'), scratch.at('.ask-pressed.json'))
   return () => renameSync(scratch.at('.ask-pressed.json'), scratch.at('ask.json'))
 }

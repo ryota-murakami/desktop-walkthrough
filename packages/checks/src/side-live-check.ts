@@ -17,9 +17,9 @@ comes, that the copy keeps to the format, and that it hands a wish over or looks
 session (claude -p, kept open) with a conversation of about 100,000 tokens loads a scratch copy of this plugin's Bridge and
 takes a walkthrough with a stand-in for dw: no HUD, nothing is drawn. The check writes 20 questions
 (fixtures/side-live/questions.json) into bridge/side-questions.jsonl as the HUD does, in each of four states: idle, and while
-a Bash call runs for a reading card, a command, and a demonstration. It fails when the median of the first words is over
+a Bash call runs for a Next dialog, a command, and a demonstration. It fails when the median of the first words is over
 1.3 s or 95 of 100 over 2.5 s, or when more than one of 20 answers is wrong or out of the format.
-Last come 20 sentences as the microphone writes them down (fixtures/side-live/spoken.json, issue 323), beside a reading card:
+Last come 20 sentences as the microphone writes them down (fixtures/side-live/spoken.json, issue 323), beside a Next dialog:
 it fails when more than one is taken for something else, or when any but a wish to go on presses 次へ.
 
 Every piece is kept with its time (--pieces). In the VM, scripts/hud-acting-check --phase side --pieces <file> plays them
@@ -41,7 +41,7 @@ Exit: 0 all of it held; 1 otherwise; 2 usage.
 
 const NAMES = {
   idle: 'idle',
-  card: 'a reading card is open',
+  card: 'a Next dialog is open',
   command: 'a command runs',
   demonstration: 'a demonstration runs',
 } as const

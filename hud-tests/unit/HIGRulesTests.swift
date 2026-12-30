@@ -1,18 +1,18 @@
 // Unit tests of hud/HIGRules.swift (issue #2, Later HIG additions to the HUD):
 // - Menu bar NSStatusItem state presentation (U245 to U247)
 // - Stop shortcut move, summon-Mirror default, and macOS HIG shortcut conflict detection (U248 to U250)
-// - System notifications for out-of-sight / unanswered Prompt cards, safe backend selection, and verb defaults (U251 to U254)
+// - System notifications for out-of-sight / unanswered Dialogs, safe backend selection, and verb defaults (U251 to U254)
 // - A notification with and without macOS's permission (U690), and the keys of the main menu (U691 and U692)
 // - The surfaces' dark palettes and the Mirror's tint, under Reduce transparency too (U256 and U257)
 // - Optional Liquid Glass gating and dark dimming scrim (U260 to U261)
-// - Parked Prompt card strip click and hand-button reveal state machine (U262 to U265)
-// - The message of a Prompt card answer no dw process waits for, with the pause hint of a reading card (U268 to U270)
-// - Which ask.json makes a reading card: a JSON boolean true only, as dw reads it (U271 to U273)
+// - Parked Dialog strip click and hand-button reveal state machine (U262 to U265)
+// - The message of a Dialog answer no dw process waits for, with the pause hint of a Next dialog (U268 to U270)
+// - Which ask.json makes a Next dialog: a JSON boolean true only, as dw reads it (U271 to U273)
 // - One line appended to a file dw and the Bridge write too: whole, never through a link or into a pipe (U278 to U280)
-// - ask.json taken by rename at a press, a card not pressed put back, a newer card left in place (U281)
-// - Which dw waits for which card, and an answer whose dw is gone taken back (U282 and U283)
-// - The message of a feedback press on a Prompt card (U284)
-// - The Prompt card's row of buttons on one row and on two (U288 and U289)
+// - ask.json taken by rename at a press, a Dialog not pressed put back, a newer Dialog left in place (U281)
+// - Which dw waits for which Dialog, and an answer whose dw is gone taken back (U282 and U283)
+// - The message of a feedback press on a Dialog (U284)
+// - The Dialog's row of buttons on one row and on two (U288 and U289)
 // Each test is named by observable behavior and asserts hard-coded expected values.
 import Foundation
 
@@ -118,15 +118,15 @@ func shortcutConflictRuleTests(_ report: TestReport) {
 }
 
 /// U251 to U254: system notification trigger, urgency, safe backend selection, and verb defaults.
-func askNotificationRuleTests(_ report: TestReport) {
+func dialogNotificationRuleTests(_ report: TestReport) {
     report.test("U251", "default prompt answer label uses verb 続ける instead of OK and falls back on blank strings") { expect in
         // Arrange & Act
-        let missing = AskNotificationRule.resolvedLabel(nil, fallback: AskNotificationRule.defaultOKLabel)
-        let blank = AskNotificationRule.resolvedLabel("   \n ", fallback: AskNotificationRule.defaultOKLabel)
-        let custom = AskNotificationRule.resolvedLabel("  実行する ", fallback: AskNotificationRule.defaultOKLabel)
+        let missing = DialogNotificationRule.resolvedLabel(nil, fallback: DialogNotificationRule.defaultOKLabel)
+        let blank = DialogNotificationRule.resolvedLabel("   \n ", fallback: DialogNotificationRule.defaultOKLabel)
+        let custom = DialogNotificationRule.resolvedLabel("  実行する ", fallback: DialogNotificationRule.defaultOKLabel)
         // Assert
-        expect.equal(AskNotificationRule.defaultOKLabel, "続ける", "default OK label is verb 続ける")
-        expect.equal(AskNotificationRule.defaultNoLabel, "キャンセル", "default No label is キャンセル")
+        expect.equal(DialogNotificationRule.defaultOKLabel, "続ける", "default OK label is verb 続ける")
+        expect.equal(DialogNotificationRule.defaultNoLabel, "キャンセル", "default No label is キャンセル")
         expect.equal(missing, "続ける", "nil falls back to 続ける")
         expect.equal(blank, "続ける", "whitespace falls back to 続ける")
         expect.equal(custom, "実行する", "explicit verb label is trimmed and kept")
@@ -134,8 +134,8 @@ func askNotificationRuleTests(_ report: TestReport) {
 
     report.test("U252", "notification urgency is time-sensitive only when a walkthrough waiter blocks on the answer") { expect in
         // Arrange & Act
-        let blocking = AskNotificationRule.urgency(waiterAlive: true)
-        let idle = AskNotificationRule.urgency(waiterAlive: false)
+        let blocking = DialogNotificationRule.urgency(waiterAlive: true)
+        let idle = DialogNotificationRule.urgency(waiterAlive: false)
         // Assert
         expect.equal(blocking, .timeSensitive, "active waiter uses time-sensitive")
         expect.equal(idle, .active, "no waiter uses active (respects Focus)")
@@ -143,10 +143,10 @@ func askNotificationRuleTests(_ report: TestReport) {
 
     report.test("U253", "standalone StatusHUD binary without .app bundle uses osascript fallback instead of crashing UNUserNotificationCenter") { expect in
         // Arrange & Act
-        let standalone = AskNotificationRule.backend(bundleIdentifier: nil, bundlePathExtension: "")
-        let bareWithId = AskNotificationRule.backend(bundleIdentifier: "dev.dw.hud", bundlePathExtension: "")
-        let appNoId = AskNotificationRule.backend(bundleIdentifier: nil, bundlePathExtension: "app")
-        let bundledApp = AskNotificationRule.backend(bundleIdentifier: "dev.dw.StatusHUD", bundlePathExtension: "app")
+        let standalone = DialogNotificationRule.backend(bundleIdentifier: nil, bundlePathExtension: "")
+        let bareWithId = DialogNotificationRule.backend(bundleIdentifier: "dev.dw.hud", bundlePathExtension: "")
+        let appNoId = DialogNotificationRule.backend(bundleIdentifier: nil, bundlePathExtension: "app")
+        let bundledApp = DialogNotificationRule.backend(bundleIdentifier: "dev.dw.StatusHUD", bundlePathExtension: "app")
         // Assert
         expect.equal(standalone, .osascriptFallback, "unsigned binary without bundle ID uses safe fallback")
         expect.equal(bareWithId, .osascriptFallback, "non-.app executable uses safe fallback")
@@ -154,14 +154,14 @@ func askNotificationRuleTests(_ report: TestReport) {
         expect.equal(bundledApp, .userNotifications, "proper .app bundle with bundle ID uses UNUserNotificationCenter")
     }
 
-    // Value: protects=a waiting card is always notified, also when the question of macOS went unanswered or was refused
+    // Value: protects=a waiting Dialog is always notified, also when the question of macOS went unanswered or was refused
     //   fails_when=the rule gives a refused HUD no notification, or asks again after a refusal
     //   no_claim=that the notifier follows the rule (W494), and what macOS shows
-    report.test("U690", "a waiting card is notified with its buttons once macOS allows it, and without them before that and after a refusal") { expect in
+    report.test("U690", "a waiting Dialog is notified with its buttons once macOS allows it, and without them before that and after a refusal") { expect in
         // Arrange & Act
-        let allowed = AskNotificationRule.delivery(permission: .allowed)
-        let notAsked = AskNotificationRule.delivery(permission: .notAsked)
-        let refused = AskNotificationRule.delivery(permission: .refused)
+        let allowed = DialogNotificationRule.delivery(permission: .allowed)
+        let notAsked = DialogNotificationRule.delivery(permission: .notAsked)
+        let refused = DialogNotificationRule.delivery(permission: .refused)
         // Assert
         expect.equal(allowed, .withButtons, "allowed")
         expect.equal(notAsked, .plainAndAsk, "not asked yet")
@@ -170,82 +170,82 @@ func askNotificationRuleTests(_ report: TestReport) {
 
     report.test("U254", "prompt notification fires at most once per question after 2 s out of sight or 30 s unanswered") { expect in
         // Arrange & Act
-        let transient = AskNotificationRule.shouldNotify(askID: "q1", alreadyNotifiedID: nil, settingOn: true, outOfSightFor: 1.9, unansweredFor: 5.0)
-        let outOfSight = AskNotificationRule.shouldNotify(askID: "q1", alreadyNotifiedID: nil, settingOn: true, outOfSightFor: 2.0, unansweredFor: 5.0)
-        let alreadySent = AskNotificationRule.shouldNotify(askID: "q1", alreadyNotifiedID: "q1", settingOn: true, outOfSightFor: 10.0, unansweredFor: 40.0)
-        let unanswered = AskNotificationRule.shouldNotify(askID: "q2", alreadyNotifiedID: "q1", settingOn: true, outOfSightFor: 0.0, unansweredFor: 30.0)
-        let settingOff = AskNotificationRule.shouldNotify(askID: "q2", alreadyNotifiedID: nil, settingOn: false, outOfSightFor: 10.0, unansweredFor: 60.0)
-        let noQuestion = AskNotificationRule.shouldNotify(askID: "", alreadyNotifiedID: nil, settingOn: true, outOfSightFor: 10.0, unansweredFor: 60.0)
+        let transient = DialogNotificationRule.shouldNotify(dialogID: "q1", alreadyNotifiedID: nil, settingOn: true, outOfSightFor: 1.9, unansweredFor: 5.0)
+        let outOfSight = DialogNotificationRule.shouldNotify(dialogID: "q1", alreadyNotifiedID: nil, settingOn: true, outOfSightFor: 2.0, unansweredFor: 5.0)
+        let alreadySent = DialogNotificationRule.shouldNotify(dialogID: "q1", alreadyNotifiedID: "q1", settingOn: true, outOfSightFor: 10.0, unansweredFor: 40.0)
+        let unanswered = DialogNotificationRule.shouldNotify(dialogID: "q2", alreadyNotifiedID: "q1", settingOn: true, outOfSightFor: 0.0, unansweredFor: 30.0)
+        let settingOff = DialogNotificationRule.shouldNotify(dialogID: "q2", alreadyNotifiedID: nil, settingOn: false, outOfSightFor: 10.0, unansweredFor: 60.0)
+        let noQuestion = DialogNotificationRule.shouldNotify(dialogID: "", alreadyNotifiedID: nil, settingOn: true, outOfSightFor: 10.0, unansweredFor: 60.0)
         // Assert
         expect.equal(transient, false, "brief 1.9 s flicker does not notify")
         expect.equal(outOfSight, true, "2.0 s out of sight triggers notification")
         expect.equal(alreadySent, false, "same question never notifies twice")
         expect.equal(unanswered, true, "30 s unanswered triggers notification for new question")
         expect.equal(settingOff, false, "ask.notify off suppresses notification")
-        expect.equal(noQuestion, false, "empty askID never notifies")
+        expect.equal(noQuestion, false, "empty dialogID never notifies")
     }
 
     report.test("U266", "osascript fallback inserts -- before user text so leading dashes are never parsed as CLI flags") { expect in
         // Arrange
         let script = "on run argv\nend run"
         // Act
-        let args = AskNotificationRule.osascriptArguments(script: script, question: "-e 確認しますか", title: "Claude からの確認", subtitle: "「続ける」／「キャンセル」")
+        let args = DialogNotificationRule.osascriptArguments(script: script, question: "-e 確認しますか", title: "Claude からの確認", subtitle: "「続ける」／「キャンセル」")
         // Assert
         expect.equal(args, ["-e", script, "--", "-e 確認しますか", "Claude からの確認", "「続ける」／「キャンセル」"], "argv separates options with -- before payload")
     }
 }
 
-/// U268 to U270: the message a Prompt card answer sends when no `dw` process waits for it (issue 63).
+/// U268 to U270: the message a Dialog answer sends when no `dw` process waits for it (issue 63).
 func lateAnswerMessageTests(_ report: TestReport) {
-    // Value: protects=issue 63: a 中断 pressed on a reading card after the dw wait ended tells the agent it is a pause,
-    //   so it asks nothing and waits; a reading card whose second answer was renamed with --no says the same;
+    // Value: protects=issue 63: a 中断 pressed on a Next dialog after the dw wait ended tells the agent it is a pause,
+    //   so it asks nothing and waits; a Next dialog whose second answer was renamed with --no says the same;
     //   fails_when=lateAnswerMessage drops or rewords the hint, or adds it only when the label reads 中断;
-    //   no_claim=that answerAsk passes the card's read flag and the pressed answer (W86 in hud-acting-check)
-    report.test("U268", "a late 中断 on a reading card tells the agent to ask nothing and wait for the user's signal") { expect in
+    //   no_claim=that answerDialog passes the Dialog's read flag and the pressed answer (W86 in hud-acting-check)
+    report.test("U268", "a late 中断 on a Next dialog tells the agent to ask nothing and wait for the user's signal") { expect in
         // Arrange
         let question = "🙋 解説 2 を読んでください"
         // Act
-        let paused = AskNotificationRule.lateAnswerMessage(question: question, label: "中断", secondAnswer: true, readingCard: true)
-        let renamed = AskNotificationRule.lateAnswerMessage(question: question, label: "あとで", secondAnswer: true, readingCard: true)
+        let paused = DialogNotificationRule.lateAnswerMessage(question: question, label: "中断", secondAnswer: true, isNext: true)
+        let renamed = DialogNotificationRule.lateAnswerMessage(question: question, label: "あとで", secondAnswer: true, isNext: true)
         // Assert
         expect.equal(paused, "[HUD] 🙋 解説 2 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）",
-                     "message for 中断 on a reading card")
+                     "message for 中断 on a Next dialog")
         expect.equal(renamed, "[HUD] 🙋 解説 2 を読んでください → 「あとで」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）",
-                     "message for a reading card's second answer renamed with --no")
+                     "message for a Next dialog's second answer renamed with --no")
     }
 
-    // Value: protects=issue 63: a late 次へ on a reading card reaches the agent as the plain message it always was;
+    // Value: protects=issue 63: a late 次へ on a Next dialog reaches the agent as the plain message it always was;
     //   fails_when=lateAnswerMessage adds the pause hint to the first answer;
-    //   no_claim=that answerAsk tells the first answer from the second (W86 in hud-acting-check)
-    report.test("U269", "a late 次へ on a reading card reaches the agent as the plain message, without the pause hint") { expect in
+    //   no_claim=that answerDialog tells the first answer from the second (W86 in hud-acting-check)
+    report.test("U269", "a late 次へ on a Next dialog reaches the agent as the plain message, without the pause hint") { expect in
         // Arrange
         let question = "🙋 解説 2 を読んでください"
         // Act
-        let next = AskNotificationRule.lateAnswerMessage(question: question, label: "次へ", secondAnswer: false, readingCard: true)
+        let next = DialogNotificationRule.lateAnswerMessage(question: question, label: "次へ", secondAnswer: false, isNext: true)
         // Assert
-        expect.equal(next, "[HUD] 🙋 解説 2 を読んでください → 「次へ」を押しました", "message for 次へ on a reading card")
+        expect.equal(next, "[HUD] 🙋 解説 2 を読んでください → 「次へ」を押しました", "message for 次へ on a Next dialog")
     }
 
-    // Value: protects=issue 63: the second answer of any card that is not a reading card (dw wait-user without --read,
+    // Value: protects=issue 63: the second answer of any Dialog that is not a Next dialog (dw wait-user without --read,
     //   dw ask) reaches the agent as the plain message, even when its label holds the word 中断;
     //   fails_when=lateAnswerMessage adds the pause hint without the read flag, or keys it on the label's words;
-    //   no_claim=that the HUD reads "read" from ask.json and forgets it with the card (W86 in hud-acting-check)
-    report.test("U270", "a late second answer on a card that is not a reading card reaches the agent as the plain message, without the pause hint") { expect in
+    //   no_claim=that the HUD reads "read" from ask.json and forgets it with the Dialog (W86 in hud-acting-check)
+    report.test("U270", "a late second answer on a Dialog that is not a Next dialog reaches the agent as the plain message, without the pause hint") { expect in
         // Arrange
         let handOver = "🙋 設定を開いてください"
         let approval = "❓ このファイルを消しますか"
         // Act
-        let cannot = AskNotificationRule.lateAnswerMessage(question: handOver, label: "できない・中断", secondAnswer: true, readingCard: false)
-        let cancel = AskNotificationRule.lateAnswerMessage(question: approval, label: "キャンセル", secondAnswer: true, readingCard: false)
+        let cannot = DialogNotificationRule.lateAnswerMessage(question: handOver, label: "できない・中断", secondAnswer: true, isNext: false)
+        let cancel = DialogNotificationRule.lateAnswerMessage(question: approval, label: "キャンセル", secondAnswer: true, isNext: false)
         // Assert
-        expect.equal(cannot, "[HUD] 🙋 設定を開いてください → 「できない・中断」を押しました", "message for できない・中断 on a dw wait-user card")
-        expect.equal(cancel, "[HUD] ❓ このファイルを消しますか → 「キャンセル」を押しました", "message for キャンセル on a dw ask card")
+        expect.equal(cannot, "[HUD] 🙋 設定を開いてください → 「できない・中断」を押しました", "message for できない・中断 on a dw wait-user Dialog")
+        expect.equal(cancel, "[HUD] ❓ このファイルを消しますか → 「キャンセル」を押しました", "message for キャンセル on a dw ask Dialog")
     }
 }
 
-/// The object `JSONSerialization` makes of an `ask.json` text, as `HUD.updateAsk` parses the file.
+/// The object `JSONSerialization` makes of an `ask.json` text, as `HUD.updateDialog` parses the file.
 ///
-/// Why it exists: U271 to U273 feed {@link AskNotificationRule.isReadingCard} the values the HUD gets,
+/// Why it exists: U271 to U273 feed {@link DialogNotificationRule.isNext} the values the HUD gets,
 /// where a JSON `1` and a JSON `true` are both `NSNumber`s; Swift literals would not be.
 ///
 /// @param json - The text of an `ask.json`.
@@ -254,160 +254,160 @@ private func askJSON(_ json: String) -> [String: Any] {
     ((try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]) ?? [:]
 }
 
-/// U271 to U273: which `ask.json` makes a reading card, the same for the HUD as for `dw` (issue 65).
-func readingCardTests(_ report: TestReport) {
-    // Value: protects=issue 65: the card dw wait-user --read writes ("read": true) is a reading card, so a late 中断 on it
+/// U271 to U273: which `ask.json` makes a Next dialog, the same for the HUD as for `dw` (issue 65).
+func nextDialogTests(_ report: TestReport) {
+    // Value: protects=issue 65: the Dialog dw wait-user --next writes ("read": true) is a Next dialog, so a late 中断 on it
     //   carries the pause hint, and "read": false is not one;
-    //   fails_when=isReadingCard rejects a JSON true (a type test that never matches) or reads false as true;
-    //   no_claim=that updateAsk calls it on every parse and forgets the flag with the card (W86 and W88 in hud-acting-check)
-    report.test("U271", "a card whose ask.json says \"read\": true is a reading card, and one that says \"read\": false is not") { expect in
+    //   fails_when=isNext rejects a JSON true (a type test that never matches) or reads false as true;
+    //   no_claim=that updateDialog calls it on every parse and forgets the flag with the Dialog (W86 and W88 in hud-acting-check)
+    report.test("U271", "a Dialog whose ask.json says \"read\": true is a Next dialog, and one that says \"read\": false is not") { expect in
         // Arrange
         let reading = askJSON(#"{"id":"r-1","read":true,"text":"解説 2 を読んでください"}"#)
         let notReading = askJSON(#"{"id":"r-2","read":false,"text":"解説 2 を読んでください"}"#)
         // Act
-        let readingIsReadingCard = AskNotificationRule.isReadingCard(read: reading["read"])
-        let notReadingIsReadingCard = AskNotificationRule.isReadingCard(read: notReading["read"])
+        let readingIsNext = DialogNotificationRule.isNext(read: reading["read"])
+        let notReadingIsNext = DialogNotificationRule.isNext(read: notReading["read"])
         // Assert
-        expect.equal(readingIsReadingCard, true, "reading card for \"read\": true")
-        expect.equal(notReadingIsReadingCard, false, "reading card for \"read\": false")
+        expect.equal(readingIsNext, true, "Next dialog for \"read\": true")
+        expect.equal(notReadingIsNext, false, "Next dialog for \"read\": false")
     }
 
     // Value: protects=issue 65: "read": 1 or 1.0, which JSONSerialization hands over as an NSNumber that as? Bool reads as
-    //   true, makes no reading card, as dw wait-user --wait reads it (packages/dw/src/ask), so the HUD adds no pause hint
+    //   true, makes no Next dialog, as dw wait-user --wait reads it (packages/dw/src/ask), so the HUD adds no pause hint
     //   that the waiting dw would not print;
-    //   fails_when=isReadingCard casts with as? Bool or reads the number's value;
+    //   fails_when=isNext casts with as? Bool or reads the number's value;
     //   no_claim=that a writer emits a number (dw ask writes true or no key)
-    report.test("U272", "a card whose ask.json says \"read\": 1 or 1.0 is not a reading card, as dw wait-user --wait reads it") { expect in
+    report.test("U272", "a Dialog whose ask.json says \"read\": 1 or 1.0 is not a Next dialog, as dw wait-user --wait reads it") { expect in
         // Arrange
         let one = askJSON(#"{"id":"r-3","read":1,"text":"解説 2 を読んでください"}"#)
         let onePointZero = askJSON(#"{"id":"r-4","read":1.0,"text":"解説 2 を読んでください"}"#)
         // Act
-        let oneIsReadingCard = AskNotificationRule.isReadingCard(read: one["read"])
-        let onePointZeroIsReadingCard = AskNotificationRule.isReadingCard(read: onePointZero["read"])
+        let oneIsNext = DialogNotificationRule.isNext(read: one["read"])
+        let onePointZeroIsNext = DialogNotificationRule.isNext(read: onePointZero["read"])
         // Assert
-        expect.equal(oneIsReadingCard, false, "reading card for \"read\": 1")
-        expect.equal(onePointZeroIsReadingCard, false, "reading card for \"read\": 1.0")
+        expect.equal(oneIsNext, false, "Next dialog for \"read\": 1")
+        expect.equal(onePointZeroIsNext, false, "Next dialog for \"read\": 1.0")
     }
 
-    // Value: protects=issue 65: "read" as the string "true", as null, or no "read" at all makes no reading card, as dw
+    // Value: protects=issue 65: "read" as the string "true", as null, or no "read" at all makes no Next dialog, as dw
     //   wait-user --wait reads it;
-    //   fails_when=isReadingCard reads the words of a string, or takes null or a missing key for true;
+    //   fails_when=isNext reads the words of a string, or takes null or a missing key for true;
     //   no_claim=that a writer emits a string or null (dw ask writes true or no key);
-    //   detail=a card whose `ask.json` says `"read": "true"` or `null`, or has no `"read"`, is not a reading card
-    report.test("U273", "a card whose ask.json says \"read\": \"true\" or null, or has no \"read\", is not a reading card") { expect in
+    //   detail=a Dialog whose `ask.json` says `"read": "true"` or `null`, or has no `"read"`, is not a Next dialog
+    report.test("U273", "a Dialog whose ask.json says \"read\": \"true\" or null, or has no \"read\", is not a Next dialog") { expect in
         // Arrange
         let text = askJSON(#"{"id":"r-5","read":"true","text":"解説 2 を読んでください"}"#)
         let null = askJSON(#"{"id":"r-6","read":null,"text":"解説 2 を読んでください"}"#)
         let missing = askJSON(#"{"id":"r-7","text":"設定を開いてください"}"#)
         // Act
-        let textIsReadingCard = AskNotificationRule.isReadingCard(read: text["read"])
-        let nullIsReadingCard = AskNotificationRule.isReadingCard(read: null["read"])
-        let missingIsReadingCard = AskNotificationRule.isReadingCard(read: missing["read"])
+        let textIsNext = DialogNotificationRule.isNext(read: text["read"])
+        let nullIsNext = DialogNotificationRule.isNext(read: null["read"])
+        let missingIsNext = DialogNotificationRule.isNext(read: missing["read"])
         // Assert
-        expect.equal(textIsReadingCard, false, "reading card for \"read\": \"true\"")
-        expect.equal(nullIsReadingCard, false, "reading card for \"read\": null")
-        expect.equal(missingIsReadingCard, false, "reading card without \"read\"")
+        expect.equal(textIsNext, false, "Next dialog for \"read\": \"true\"")
+        expect.equal(nullIsNext, false, "Next dialog for \"read\": null")
+        expect.equal(missingIsNext, false, "Next dialog without \"read\"")
     }
 }
 
-/// U274 to U277: where a press on a Prompt card goes once `dw` may have replaced the card (issue 68), the journal
-/// line of an answer that went to the inbox, and what a press on a replaced card leaves out.
+/// U274 to U277: where a press on a Dialog goes once `dw` may have replaced the Dialog (issue 68), the journal
+/// line of an answer that went to the inbox, and what a press on a replaced Dialog leaves out.
 func answerRouteTests(_ report: TestReport) {
-    // Value: protects=after a press on a card dw had replaced, a press within one double-click interval is passed over,
-    //   so the second click of a double click is no answer to the card that opened in its place; a press after the
-    //   interval, and any press when the last one was on the open card, counts;
-    //   fails_when=ignoresPress stops reading the time since the press on the replaced card, passes presses over with
+    // Value: protects=after a press on a Dialog dw had replaced, a press within one double-click interval is passed over,
+    //   so the second click of a double click is no answer to the Dialog that opened in its place; a press after the
+    //   interval, and any press when the last one was on the open Dialog, counts;
+    //   fails_when=ignoresPress stops reading the time since the press on the replaced Dialog, passes presses over with
     //   no such press before, or takes the end of the interval for inside it;
-    //   why_new=the new card opens at once under the pointer since issue 68 (it was removed before), found by the
+    //   why_new=the new Dialog opens at once under the pointer since issue 68 (it was removed before), found by the
     //   adversarial review of /gstack-ship;
     //   seam=none;
-    //   no_claim=that answerAsk asks the rule first (W90 in hud-acting-check)
-    report.test("U276", "the second click of a double click on a replaced Prompt card is no answer to the card that opens in its place") { expect in
+    //   no_claim=that answerDialog asks the rule first (W90 in hud-acting-check)
+    report.test("U276", "the second click of a double click on a replaced Dialog is no answer to the Dialog that opens in its place") { expect in
         // Arrange
         let pressed = Date(timeIntervalSince1970: 1_000)
         // Act
-        let secondClick = AskNotificationRule.ignoresPress(at: pressed.addingTimeInterval(0.2), afterPressOnReplacedCardAt: pressed, doubleClickInterval: 0.5)
-        let atTheInterval = AskNotificationRule.ignoresPress(at: pressed.addingTimeInterval(0.5), afterPressOnReplacedCardAt: pressed, doubleClickInterval: 0.5)
-        let later = AskNotificationRule.ignoresPress(at: pressed.addingTimeInterval(2), afterPressOnReplacedCardAt: pressed, doubleClickInterval: 0.5)
-        let noReplacedPress = AskNotificationRule.ignoresPress(at: pressed, afterPressOnReplacedCardAt: nil, doubleClickInterval: 0.5)
+        let secondClick = DialogNotificationRule.ignoresPress(at: pressed.addingTimeInterval(0.2), afterPressOnReplacedDialogAt: pressed, doubleClickInterval: 0.5)
+        let atTheInterval = DialogNotificationRule.ignoresPress(at: pressed.addingTimeInterval(0.5), afterPressOnReplacedDialogAt: pressed, doubleClickInterval: 0.5)
+        let later = DialogNotificationRule.ignoresPress(at: pressed.addingTimeInterval(2), afterPressOnReplacedDialogAt: pressed, doubleClickInterval: 0.5)
+        let noReplacedPress = DialogNotificationRule.ignoresPress(at: pressed, afterPressOnReplacedDialogAt: nil, doubleClickInterval: 0.5)
         // Assert
-        expect.equal(secondClick, true, "a press 0.2 s after a press on a replaced card is passed over")
+        expect.equal(secondClick, true, "a press 0.2 s after a press on a replaced Dialog is passed over")
         expect.equal(atTheInterval, false, "a press exactly one double-click interval later counts")
         expect.equal(later, false, "a press 2 s later counts")
-        expect.equal(noReplacedPress, false, "a press with no press on a replaced card before it counts")
+        expect.equal(noReplacedPress, false, "a press with no press on a replaced Dialog before it counts")
     }
 
-    // Value: protects=the first answer of a card clears the page in front, except on a card dw has replaced, whose page
+    // Value: protects=the first answer of a Dialog clears the page in front, except on a Dialog dw has replaced, whose page
     //   may no longer be the one in front; the second answer clears nothing;
-    //   fails_when=celebratesClear lets a press on a replaced card clear the page in front (it would be marked read for
-    //   a press that was about the page before), or stops clearing on the open card;
-    //   why_new=answerAsk cleared before it knew the route, found by the Codex review of /gstack-ship;
+    //   fails_when=celebratesClear lets a press on a replaced Dialog clear the page in front (it would be marked read for
+    //   a press that was about the page before), or stops clearing on the open Dialog;
+    //   why_new=answerDialog cleared before it knew the route, found by the Codex review of /gstack-ship;
     //   seam=none;
     //   no_claim=what celebrateClear draws and writes (it needs a page in front)
-    report.test("U277", "the first answer on a Prompt card dw has replaced does not mark the page in front as read") { expect in
+    report.test("U277", "the first answer on a Dialog dw has replaced does not mark the page in front as read") { expect in
         // Act
-        let openCard = AskNotificationRule.celebratesClear(firstAnswer: true, route: .answer)
-        let lateOnOpenCard = AskNotificationRule.celebratesClear(firstAnswer: true, route: .lateAnswer)
-        let replacedCard = AskNotificationRule.celebratesClear(firstAnswer: true, route: .lateAnswerToReplacedCard)
-        let secondAnswer = AskNotificationRule.celebratesClear(firstAnswer: false, route: .answer)
+        let openDialog = DialogNotificationRule.celebratesClear(firstAnswer: true, route: .answer)
+        let lateOnOpenDialog = DialogNotificationRule.celebratesClear(firstAnswer: true, route: .lateAnswer)
+        let replacedDialog = DialogNotificationRule.celebratesClear(firstAnswer: true, route: .lateAnswerToReplacedDialog)
+        let secondAnswer = DialogNotificationRule.celebratesClear(firstAnswer: false, route: .answer)
         // Assert
-        expect.equal(openCard, true, "first answer on the open card, dw waiting")
-        expect.equal(lateOnOpenCard, true, "first answer on the open card, no dw waiting")
-        expect.equal(replacedCard, false, "first answer on a card dw replaced")
-        expect.equal(secondAnswer, false, "second answer on the open card")
+        expect.equal(openDialog, true, "first answer on the open Dialog, dw waiting")
+        expect.equal(lateOnOpenDialog, true, "first answer on the open Dialog, no dw waiting")
+        expect.equal(replacedDialog, false, "first answer on a Dialog dw replaced")
+        expect.equal(secondAnswer, false, "second answer on the open Dialog")
     }
 
     // Value: protects=the Walkthrough Record's journal line of an answer that went to the inbox: a late answer to the
-    //   open card keeps the plain line; a press on a card dw replaced or withdrew names the question it answers and says
+    //   open Dialog keeps the plain line; a press on a Dialog dw replaced or withdrew names the question it answers and says
     //   which of the two happened;
-    //   fails_when=lateAnswerJournalLine drops the question of a replaced or withdrawn card (the line then reads as the
+    //   fails_when=lateAnswerJournalLine drops the question of a replaced or withdrawn Dialog (the line then reads as the
     //   answer to the next question in the journal), mixes up replaced and withdrawn, or adds the question to a plain
     //   late answer;
-    //   why_new=the line named no question and said replaced for a withdrawn card, found by the review of /gstack-ship;
+    //   why_new=the line named no question and said replaced for a withdrawn Dialog, found by the review of /gstack-ship;
     //   seam=none;
-    //   no_claim=that answerAsk appends the line to journal.md (the acting check sets no record folder)
-    report.test("U275", "the journal line of a late answer names the question pressed when the card was replaced or withdrawn, and says which") { expect in
+    //   no_claim=that answerDialog appends the line to journal.md (the acting check sets no record folder)
+    report.test("U275", "the journal line of a late answer names the question pressed when the Dialog was replaced or withdrawn, and says which") { expect in
         // Act
-        let late = AskNotificationRule.lateAnswerJournalLine(question: "❓ このファイルを消しますか", label: "続ける",
-                                                             route: .lateAnswer, replacedByAnotherCard: false)
-        let replaced = AskNotificationRule.lateAnswerJournalLine(question: "❓ このファイルを消しますか", label: "続ける",
-                                                                 route: .lateAnswerToReplacedCard, replacedByAnotherCard: true)
-        let withdrawn = AskNotificationRule.lateAnswerJournalLine(question: "🙋 設定を開いてください", label: "できない・中断",
-                                                                  route: .lateAnswerToReplacedCard, replacedByAnotherCard: false)
+        let late = DialogNotificationRule.lateAnswerJournalLine(question: "❓ このファイルを消しますか", label: "続ける",
+                                                             route: .lateAnswer, replacedByAnotherDialog: false)
+        let replaced = DialogNotificationRule.lateAnswerJournalLine(question: "❓ このファイルを消しますか", label: "続ける",
+                                                                 route: .lateAnswerToReplacedDialog, replacedByAnotherDialog: true)
+        let withdrawn = DialogNotificationRule.lateAnswerJournalLine(question: "🙋 設定を開いてください", label: "できない・中断",
+                                                                  route: .lateAnswerToReplacedDialog, replacedByAnotherDialog: false)
         // Assert
-        expect.equal(late, "  → 「続ける」（待ち受けが無かったので、メッセージで届けた）", "journal line of a late answer to the open card")
+        expect.equal(late, "  → 「続ける」（待ち受けが無かったので、メッセージで届けた）", "journal line of a late answer to the open Dialog")
         expect.equal(replaced, "  → 「続ける」（「❓ このファイルを消しますか」への答え。確認が差し替わっていたので、メッセージで届けた）",
-                     "journal line of a press on a card dw replaced")
+                     "journal line of a press on a Dialog dw replaced")
         expect.equal(withdrawn, "  → 「できない・中断」（「🙋 設定を開いてください」への答え。確認が取り下げられていたので、メッセージで届けた）",
-                     "journal line of a press on a card dw withdrew")
+                     "journal line of a press on a Dialog dw withdrew")
     }
 
-    // Value: protects=issue 68: a press on a card whose ask.json dw has rewritten with another id, or removed, goes to the
+    // Value: protects=issue 68: a press on a Dialog whose ask.json dw has rewritten with another id, or removed, goes to the
     //   inbox and keeps ask.json, even while a dw process waits, and with none waiting yet (dw truncates ask.json before it
-    //   writes the next card and publishes ask-waiter after); a press on the card ask.json still holds goes to ask-answer
+    //   writes the next Dialog and publishes ask-waiter after); a press on the Dialog ask.json still holds goes to ask-answer
     //   with a waiter and to the inbox without one, and its ask.json goes;
-    //   fails_when=answerRoute ignores the id in ask.json, takes a missing ask.json for the card pressed, hands a missing
-    //   ask.json with no waiter to the route that removes ask.json (the card dw is writing goes), or stops telling a live
+    //   fails_when=answerRoute ignores the id in ask.json, takes a missing ask.json for the Dialog pressed, hands a missing
+    //   ask.json with no waiter to the route that removes ask.json (the Dialog dw is writing goes), or stops telling a live
     //   waiter from none;
     //   why_new=the row of a missing ask.json with no waiter, written by the coverage audit of /gstack-ship: the rows
     //   before it put a waiter with the missing id, so none reaches that pair;
     //   seam=none;
-    //   no_claim=that answerAsk reads ask.json at the press and follows the route (W90 in hud-acting-check)
-    report.test("U274", "a press on a Prompt card that dw has replaced or withdrawn goes to the inbox and keeps ask.json, even with dw waiting") { expect in
+    //   no_claim=that answerDialog reads ask.json at the press and follows the route (W90 in hud-acting-check)
+    report.test("U274", "a press on a Dialog that dw has replaced or withdrawn goes to the inbox and keeps ask.json, even with dw waiting") { expect in
         // Act
-        let replacedWithWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "2-2", waiterAlive: true)
-        let replacedWithoutWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "2-2", waiterAlive: false)
-        let withdrawnWithWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: nil, waiterAlive: true)
-        let withdrawnWithoutWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: nil, waiterAlive: false)
-        let sameWithWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "1-1", waiterAlive: true)
-        let sameWithoutWaiter = AskNotificationRule.answerRoute(cardID: "1-1", idInAskJSON: "1-1", waiterAlive: false)
+        let replacedWithWaiter = DialogNotificationRule.answerRoute(dialogID: "1-1", idInAskJSON: "2-2", waiterAlive: true)
+        let replacedWithoutWaiter = DialogNotificationRule.answerRoute(dialogID: "1-1", idInAskJSON: "2-2", waiterAlive: false)
+        let withdrawnWithWaiter = DialogNotificationRule.answerRoute(dialogID: "1-1", idInAskJSON: nil, waiterAlive: true)
+        let withdrawnWithoutWaiter = DialogNotificationRule.answerRoute(dialogID: "1-1", idInAskJSON: nil, waiterAlive: false)
+        let sameWithWaiter = DialogNotificationRule.answerRoute(dialogID: "1-1", idInAskJSON: "1-1", waiterAlive: true)
+        let sameWithoutWaiter = DialogNotificationRule.answerRoute(dialogID: "1-1", idInAskJSON: "1-1", waiterAlive: false)
         // Assert
-        expect.equal(replacedWithWaiter, .lateAnswerToReplacedCard, "route for a card replaced in ask.json, with dw waiting")
-        expect.equal(replacedWithoutWaiter, .lateAnswerToReplacedCard, "route for a card replaced in ask.json, with no dw waiting")
-        expect.equal(withdrawnWithWaiter, .lateAnswerToReplacedCard, "route for a card whose ask.json is gone, with dw waiting")
-        expect.equal(withdrawnWithoutWaiter, .lateAnswerToReplacedCard, "route for a card whose ask.json is gone, with no dw waiting")
-        expect.equal(sameWithWaiter, .answer, "route for the card ask.json still holds, with dw waiting")
-        expect.equal(sameWithoutWaiter, .lateAnswer, "route for the card ask.json still holds, with no dw waiting")
+        expect.equal(replacedWithWaiter, .lateAnswerToReplacedDialog, "route for a Dialog replaced in ask.json, with dw waiting")
+        expect.equal(replacedWithoutWaiter, .lateAnswerToReplacedDialog, "route for a Dialog replaced in ask.json, with no dw waiting")
+        expect.equal(withdrawnWithWaiter, .lateAnswerToReplacedDialog, "route for a Dialog whose ask.json is gone, with dw waiting")
+        expect.equal(withdrawnWithoutWaiter, .lateAnswerToReplacedDialog, "route for a Dialog whose ask.json is gone, with no dw waiting")
+        expect.equal(sameWithWaiter, .answer, "route for the Dialog ask.json still holds, with dw waiting")
+        expect.equal(sameWithoutWaiter, .lateAnswer, "route for the Dialog ask.json still holds, with no dw waiting")
     }
 }
 
@@ -419,15 +419,15 @@ func appearanceRuleTests(_ report: TestReport) {
         let note = AppearanceRule.noteBackground
         let settings = AppearanceRule.settingsBackground(reduceTransparency: false)
         let settingsOpaque = AppearanceRule.settingsBackground(reduceTransparency: true)
-        let ask = AppearanceRule.askBackground(reduceTransparency: false)
-        let askOpaque = AppearanceRule.askBackground(reduceTransparency: true)
+        let ask = AppearanceRule.dialogBackground(reduceTransparency: false)
+        let askOpaque = AppearanceRule.dialogBackground(reduceTransparency: true)
         // Assert
         expect.equal(explainer, .white(0.07), "explainer background")
         expect.equal(note, .white(0.09), "note background")
         expect.equal(settings, .white(0.09, alpha: 0.97), "translucent settings background")
         expect.equal(settingsOpaque, .white(0.09, alpha: 1.0), "opaque settings background under Reduce transparency")
-        expect.equal(ask, .white(0.08, alpha: 0.96), "prompt card background")
-        expect.equal(askOpaque, .white(0.08, alpha: 1.0), "opaque prompt card background under Reduce transparency")
+        expect.equal(ask, .white(0.08, alpha: 0.96), "Dialog background")
+        expect.equal(askOpaque, .white(0.08, alpha: 1.0), "opaque Dialog background under Reduce transparency")
     }
 
     report.test("U257", "the Mirror's tint is dark at the chosen opacity, and opaque under Reduce transparency") { expect in
@@ -473,85 +473,85 @@ func liquidGlassRuleTests(_ report: TestReport) {
     }
 }
 
-/// U262 to U265: parked Prompt card strip click and hand-button reveal state machine.
+/// U262 to U265: parked Dialog strip click and hand-button reveal state machine.
 func parkedPromptRuleTests(_ report: TestReport) {
-    report.test("U262", "a parked prompt card counts as shown in full only when hovered or pinned open") { expect in
+    report.test("U262", "a parked Dialog counts as shown in full only when hovered or pinned open") { expect in
         // Arrange & Act & Assert
-        expect.equal(ParkedPromptRule.isShownInFull(parked: false, hoverRevealed: false, pinnedOpen: false), true, "unparked card is always shown in full")
-        expect.equal(ParkedPromptRule.isShownInFull(parked: true, hoverRevealed: false, pinnedOpen: false), false, "parked collapsed strip is not shown in full")
-        expect.equal(ParkedPromptRule.isShownInFull(parked: true, hoverRevealed: true, pinnedOpen: false), true, "hover-revealed parked card is shown in full")
-        expect.equal(ParkedPromptRule.isShownInFull(parked: true, hoverRevealed: false, pinnedOpen: true), true, "click-pinned parked card is shown in full")
+        expect.equal(ParkedDialogRule.isShownInFull(parked: false, hoverRevealed: false, pinnedOpen: false), true, "unparked Dialog is always shown in full")
+        expect.equal(ParkedDialogRule.isShownInFull(parked: true, hoverRevealed: false, pinnedOpen: false), false, "parked collapsed strip is not shown in full")
+        expect.equal(ParkedDialogRule.isShownInFull(parked: true, hoverRevealed: true, pinnedOpen: false), true, "hover-revealed parked Dialog is shown in full")
+        expect.equal(ParkedDialogRule.isShownInFull(parked: true, hoverRevealed: false, pinnedOpen: true), true, "click-pinned parked Dialog is shown in full")
     }
 
-    report.test("U263", "hand button opens a parked collapsed strip in full and collapses a pinned parked card back to its strip") { expect in
+    report.test("U263", "Dialog button opens a parked collapsed strip in full and collapses a pinned parked Dialog back to its strip") { expect in
         // Arrange & Act
-        let openAction = ParkedPromptRule.handButtonAction(
+        let openAction = ParkedDialogRule.handButtonAction(
             visibleOnActiveSpace: true, tucked: false, parked: true,
             shownInFull: false, summoned: false, stageElsewhere: false
         )
-        let collapseAction = ParkedPromptRule.handButtonAction(
+        let collapseAction = ParkedDialogRule.handButtonAction(
             visibleOnActiveSpace: true, tucked: false, parked: true,
             shownInFull: true, summoned: false, stageElsewhere: false
         )
         // Assert
-        expect.equal(openAction, .revealParked, "pressing hand button on collapsed parked strip reveals card")
-        expect.equal(collapseAction, .collapseParked, "pressing hand button on expanded parked card collapses back to strip")
+        expect.equal(openAction, .revealParked, "pressing Dialog button on collapsed parked strip reveals Dialog")
+        expect.equal(collapseAction, .collapseParked, "pressing Dialog button on expanded parked Dialog collapses back to strip")
     }
 
-    report.test("U264", "hand button summons an out-of-sight card and pins it open when parked, or returns a summoned card to its stage") { expect in
+    report.test("U264", "Dialog button summons an out-of-sight Dialog and pins it open when parked, or returns a summoned Dialog to its stage") { expect in
         // Arrange & Act
-        let showParkedHidden = ParkedPromptRule.handButtonAction(
+        let showParkedHidden = ParkedDialogRule.handButtonAction(
             visibleOnActiveSpace: false, tucked: false, parked: true,
             shownInFull: false, summoned: false, stageElsewhere: true
         )
-        let raiseTucked = ParkedPromptRule.handButtonAction(
+        let raiseTucked = ParkedDialogRule.handButtonAction(
             visibleOnActiveSpace: true, tucked: true, parked: false,
             shownInFull: true, summoned: false, stageElsewhere: false
         )
-        let returnStage = ParkedPromptRule.handButtonAction(
+        let returnStage = ParkedDialogRule.handButtonAction(
             visibleOnActiveSpace: true, tucked: false, parked: true,
             shownInFull: true, summoned: true, stageElsewhere: true
         )
-        let putAwayNormal = ParkedPromptRule.handButtonAction(
+        let putAwayNormal = ParkedDialogRule.handButtonAction(
             visibleOnActiveSpace: true, tucked: false, parked: false,
             shownInFull: true, summoned: false, stageElsewhere: false
         )
         // Assert
-        expect.equal(showParkedHidden, .show(summon: true, pinOpen: true), "summons from other Space and pins parked card open")
-        expect.equal(raiseTucked, .show(summon: false, pinOpen: false), "raises tucked card above Explainer")
-        expect.equal(returnStage, .returnToStage, "returns summoned card to its stage Space")
-        expect.equal(putAwayNormal, .putAway, "puts away ordinary on-screen card")
+        expect.equal(showParkedHidden, .show(summon: true, pinOpen: true), "summons from other Space and pins parked Dialog open")
+        expect.equal(raiseTucked, .show(summon: false, pinOpen: false), "raises tucked Dialog above Explainer")
+        expect.equal(returnStage, .returnToStage, "returns summoned Dialog to its stage Space")
+        expect.equal(putAwayNormal, .putAway, "puts away ordinary on-screen Dialog")
     }
 
-    report.test("U265", "hover leave keeps a click-pinned parked card open while unpinned hover waits until pointer leaves the strip once") { expect in
+    report.test("U265", "hover leave keeps a click-pinned parked Dialog open while unpinned hover waits until pointer leaves the strip once") { expect in
         // Arrange & Act
-        let pinnedAway = ParkedPromptRule.nextHoverState(
+        let pinnedAway = ParkedDialogRule.nextHoverState(
             parked: true, pinnedOpen: true, hoverRevealed: true, revealArmed: true,
-            onStrip: false, onExpandedCard: false
+            onStrip: false, onExpandedDialog: false
         )
-        let rightAfterPark = ParkedPromptRule.nextHoverState(
+        let rightAfterPark = ParkedDialogRule.nextHoverState(
             parked: true, pinnedOpen: false, hoverRevealed: false, revealArmed: false,
-            onStrip: true, onExpandedCard: true
+            onStrip: true, onExpandedDialog: true
         )
-        let pointerLeft = ParkedPromptRule.nextHoverState(
+        let pointerLeft = ParkedDialogRule.nextHoverState(
             parked: true, pinnedOpen: false, hoverRevealed: false, revealArmed: false,
-            onStrip: false, onExpandedCard: false
+            onStrip: false, onExpandedDialog: false
         )
-        let pointerReturned = ParkedPromptRule.nextHoverState(
+        let pointerReturned = ParkedDialogRule.nextHoverState(
             parked: true, pinnedOpen: false, hoverRevealed: false, revealArmed: true,
-            onStrip: true, onExpandedCard: true
+            onStrip: true, onExpandedDialog: true
         )
-        let unpinnedLeft = ParkedPromptRule.nextHoverState(
+        let unpinnedLeft = ParkedDialogRule.nextHoverState(
             parked: true, pinnedOpen: false, hoverRevealed: true, revealArmed: true,
-            onStrip: false, onExpandedCard: false
+            onStrip: false, onExpandedDialog: false
         )
         // Assert
-        expect.equal(pinnedAway.hoverRevealed, true, "pinned card stays open when pointer moves away")
+        expect.equal(pinnedAway.hoverRevealed, true, "pinned Dialog stays open when pointer moves away")
         expect.equal(rightAfterPark.hoverRevealed, false, "unarmed hover does not jump open immediately after parking")
         expect.equal(rightAfterPark.revealArmed, false, "remains unarmed while pointer still rests on strip")
         expect.equal(pointerLeft.revealArmed, true, "arms hover once pointer leaves strip")
-        expect.equal(pointerReturned.hoverRevealed, true, "armed hover reveals card on strip entry")
-        expect.equal(unpinnedLeft.hoverRevealed, false, "unpinned hover collapses when pointer leaves expanded card")
+        expect.equal(pointerReturned.hoverRevealed, true, "armed hover reveals Dialog on strip entry")
+        expect.equal(unpinnedLeft.hoverRevealed, false, "unpinned hover collapses when pointer leaves expanded Dialog")
     }
 }
 
@@ -687,7 +687,7 @@ func sharedFileTests(_ report: TestReport) {
     //   Bridge: the part is ended first, so the new line is a line of its own, and a file that ends with a newline (or
     //   is empty) gets no empty line;
     //   fails_when=SharedFile.append writes the line right after the part: the Bridge reads one invalid line
-    //   and skips it, while the HUD says the press was sent and closes the card;
+    //   and skips it, while the HUD says the press was sent and closes the Dialog;
     //   seam=an inbox whose last line has no newline, as a short write leaves it; the file's bytes read back;
     //   no_claim=that a short write happens (a full disk is not made here), and how the Bridge reads the lines
     //   (hooks/register.test.ts)
@@ -720,29 +720,29 @@ func sharedFileTests(_ report: TestReport) {
     // Value: protects=issue 80: a line the HUD writes into the walkthrough's timing log is a time in milliseconds, an
     //   event of a closed list and a detail of a closed list: a title, a question or a message cannot be given as a
     //   detail at all (the detail is a type, not a string), so the log, which goes into the Walkthrough Record, holds
-    //   no text; and a press on a card is one of four details, of which "ok read" alone starts "次へ → the next Note";
+    //   no text; and a press on a Dialog is one of four details, of which "ok read" alone starts "次へ → the next Note";
     //   fails_when=the time is in seconds or not rounded (dw timing sorts by milliseconds), an event or a detail is
     //   spelled otherwise than dw's timingLines lets through (the line would be dropped), or 中断 on a
-    //   reading card is written as "ok read";
+    //   Next dialog is written as "ok read";
     //   seam=the rule alone; no_claim=that the HUD calls it where the user sees a thing (the bench in the VM), and
     //   dw's and the Bridge's own lines (packages/dw, hooks/register.test.ts)
     report.test("U321", "a line of the timing log is a time in milliseconds, an event and a detail of closed lists") { expect in
         // Arrange
         let at = Date(timeIntervalSince1970: 1_797_340_000.1234)
         // Act
-        let press = TimingRule.line(.cardPress, detail: .press(isFirstAnswer: true, isReadingCard: true), at: at)
+        let press = TimingRule.line(.dialogPress, detail: .press(isFirstAnswer: true, isNext: true), at: at)
         let shown = TimingRule.line(.hudShown, detail: .none, at: at)
         let kept = TimingRule.line(.noteShown, detail: .keep, at: at)
         let presses = [(true, true), (false, true), (true, false), (false, false)]
-            .map { TimingDetail.press(isFirstAnswer: $0.0, isReadingCard: $0.1).rawValue }
+            .map { TimingDetail.press(isFirstAnswer: $0.0, isNext: $0.1).rawValue }
         // Assert
-        expect.equal(press, "1797340000123\tcard.press\tok read\n", "a press of 次へ on a reading card")
+        expect.equal(press, "1797340000123\tcard.press\tok read\n", "a press of 次へ on a Next dialog")
         expect.equal(shown, "1797340000123\thud.shown\t\n", "the bar's first drawing")
         expect.equal(kept, "1797340000123\tnote.shown\tkeep\n", "a kept answer on screen")
         expect.equal(presses, ["ok read", "no read", "ok card", "no card"], "the four presses")
-        expect.equal([TimingEvent.hudShown, .noteShown, .cardPress, .mirrorSent].map(\.rawValue),
+        expect.equal([TimingEvent.hudShown, .noteShown, .dialogPress, .mirrorSent].map(\.rawValue),
                      ["hud.shown", "note.shown", "card.press", "mirror.sent"], "the events the HUD writes")
-        expect.equal([TimingDetail.none, .keep, .okRead, .noRead, .okCard, .noCard].map(\.rawValue),
+        expect.equal([TimingDetail.none, .keep, .okRead, .noRead, .okDialog, .noDialog].map(\.rawValue),
                      ["", "keep", "ok read", "no read", "ok card", "no card"], "the details the HUD writes")
     }
 
@@ -857,17 +857,17 @@ func sharedFileTests(_ report: TestReport) {
     }
 }
 
-/// U281: `ask.json` taken by rename at a press, and a card that was not pressed put back (issue 71).
-func askHandoverTests(_ report: TestReport) {
-    // Value: protects=issue 71, point 6: a press takes ask.json whole by rename, so a card dw writes after it lands
-    //   beside what the HUD holds instead of being read and then removed; a card that was not pressed goes back byte for
-    //   byte; when a newer card already stands at ask.json, the held one is dropped and the newer one stays;
-    //   fails_when=take reads ask.json and leaves it in place (a card written next is removed with it), take reports a
-    //   card when none was there, putBack overwrites a newer card (a plain rename) or leaves the held file behind;
+/// U281: `ask.json` taken by rename at a press, and a Dialog that was not pressed put back (issue 71).
+func dialogHandoverTests(_ report: TestReport) {
+    // Value: protects=issue 71, point 6: a press takes ask.json whole by rename, so a Dialog dw writes after it lands
+    //   beside what the HUD holds instead of being read and then removed; a Dialog that was not pressed goes back byte for
+    //   byte; when a newer Dialog already stands at ask.json, the held one is dropped and the newer one stays;
+    //   fails_when=take reads ask.json and leaves it in place (a Dialog written next is removed with it), take reports a
+    //   Dialog when none was there, putBack overwrites a newer Dialog (a plain rename) or leaves the held file behind;
     //   seam=ask.json and the held name in a scratch folder, read back after each step;
-    //   no_claim=that answerAsk takes ask.json before it decides the route (W90 and W93 in hud-acting-check); a card dw
-    //   writes in the instant between take and putBack (the newer-card case stands in for it)
-    report.test("U281", "a press takes ask.json whole, puts back a card it did not press byte for byte, and lets a newer card win") { expect in
+    //   no_claim=that answerDialog takes ask.json before it decides the route (W90 and W93 in hud-acting-check); a Dialog dw
+    //   writes in the instant between take and putBack (the newer-dialog case stands in for it)
+    report.test("U281", "a press takes ask.json whole, puts back a Dialog it did not press byte for byte, and lets a newer Dialog win") { expect in
         // Arrange
         let folder = scratchFolder("u281")
         defer { try? FileManager.default.removeItem(atPath: folder) }
@@ -876,62 +876,62 @@ func askHandoverTests(_ report: TestReport) {
         let older = #"{"id":"1-1","text":"このファイルを消しますか"}"#
         let newer = #"{"id":"2-2","text":"この変更を送りますか"}"#
         // Act: nothing to take
-        let none = AskHandover.take(ask, holdingAt: held)
-        // Act: a card taken and put back
+        let none = DialogHandover.take(ask, holdingAt: held)
+        // Act: a Dialog taken and put back
         try? older.write(toFile: ask, atomically: true, encoding: .utf8)
-        let taken = AskHandover.take(ask, holdingAt: held)
+        let taken = DialogHandover.take(ask, holdingAt: held)
         let askWhileHeld = FileManager.default.fileExists(atPath: ask)
-        let backAlone = taken.map { AskHandover.putBack($0, to: ask) }
+        let backAlone = taken.map { DialogHandover.putBack($0, to: ask) }
         let askAfterPutBack = try? String(contentsOfFile: ask, encoding: .utf8)
         let heldAfterPutBack = FileManager.default.fileExists(atPath: held)
-        // Act: a card taken while a newer one is written at ask.json
-        let takenAgain = AskHandover.take(ask, holdingAt: held)
+        // Act: a Dialog taken while a newer one is written at ask.json
+        let takenAgain = DialogHandover.take(ask, holdingAt: held)
         try? newer.write(toFile: ask, atomically: true, encoding: .utf8)
-        let backOverNewer = takenAgain.map { AskHandover.putBack($0, to: ask) }
+        let backOverNewer = takenAgain.map { DialogHandover.putBack($0, to: ask) }
         let askAfterNewer = try? String(contentsOfFile: ask, encoding: .utf8)
         let heldAfterNewer = FileManager.default.fileExists(atPath: held)
         // Act: an empty ask.json, as a writer cut short leaves it
         try? "".write(toFile: ask, atomically: true, encoding: .utf8)
-        let empty = AskHandover.take(ask, holdingAt: held)
+        let empty = DialogHandover.take(ask, holdingAt: held)
         // Assert
-        expect.equal(none, nil, "the card taken when there is no ask.json")
-        expect.equal(taken, HeldCard(path: held, id: "1-1"), "the card taken from ask.json")
-        expect.equal(askWhileHeld, false, "ask.json there while the card is held")
-        expect.equal(backAlone, true, "put back with no card at ask.json")
-        expect.equal(askAfterPutBack, older, "ask.json after the card was put back")
-        expect.equal(heldAfterPutBack, false, "the held file after the card was put back")
-        expect.equal(backOverNewer, false, "put back with a newer card at ask.json")
-        expect.equal(askAfterNewer, newer, "ask.json after a put-back met a newer card")
-        expect.equal(heldAfterNewer, false, "the held file after a put-back met a newer card")
-        expect.equal(empty, HeldCard(path: held, id: nil), "the card taken from an empty ask.json")
+        expect.equal(none, nil, "the Dialog taken when there is no ask.json")
+        expect.equal(taken, HeldDialog(path: held, id: "1-1"), "the Dialog taken from ask.json")
+        expect.equal(askWhileHeld, false, "ask.json there while the Dialog is held")
+        expect.equal(backAlone, true, "put back with no Dialog at ask.json")
+        expect.equal(askAfterPutBack, older, "ask.json after the Dialog was put back")
+        expect.equal(heldAfterPutBack, false, "the held file after the Dialog was put back")
+        expect.equal(backOverNewer, false, "put back with a newer Dialog at ask.json")
+        expect.equal(askAfterNewer, newer, "ask.json after a put-back met a newer Dialog")
+        expect.equal(heldAfterNewer, false, "the held file after a put-back met a newer Dialog")
+        expect.equal(empty, HeldDialog(path: held, id: nil), "the Dialog taken from an empty ask.json")
     }
 }
 
-/// U282 and U283: which `dw` waits for which card, and what becomes of an answer written for one (issue 71).
-func askWaiterTests(_ report: TestReport) {
-    // Value: protects=issue 71: ask-waiter counts for the card it names only: "<pid> <card id>" gives both, and a pid
-    //   alone (as dw wrote it before), a pid that is no number, a line without a card or an empty file give no waiter,
-    //   so the HUD never hands one card's answer to the dw of another;
-    //   fails_when=waiter reads a pid alone as a waiter of any card, or drops the card id;
+/// U282 and U283: which `dw` waits for which Dialog, and what becomes of an answer written for one (issue 71).
+func dialogWaiterTests(_ report: TestReport) {
+    // Value: protects=issue 71: ask-waiter counts for the Dialog it names only: "<pid> <Dialog id>" gives both, and a pid
+    //   alone (as dw wrote it before), a pid that is no number, a line without a Dialog or an empty file give no waiter,
+    //   so the HUD never hands one Dialog's answer to the dw of another;
+    //   fails_when=waiter reads a pid alone as a waiter of any Dialog, or drops the Dialog id;
     //   seam=none;
-    //   no_claim=that the pid lives (HUD.askWaiterAlive(for:) asks kill(pid, 0)); dw's side (packages/dw)
-    report.test("U282", "ask-waiter names the dw and the card it waits for, and anything else is no waiter") { expect in
+    //   no_claim=that the pid lives (HUD.dialogWaiterAlive(for:) asks kill(pid, 0)); dw's side (packages/dw)
+    report.test("U282", "ask-waiter names the dw and the Dialog it waits for, and anything else is no waiter") { expect in
         // Act
-        let named = AskNotificationRule.waiter(contents: "4242 1765780800-4242")
-        let withNewline = AskNotificationRule.waiter(contents: "4242 1765780800-4242\n")
-        let pidAlone = AskNotificationRule.waiter(contents: "4242")
-        let notANumber = AskNotificationRule.waiter(contents: "abc 1765780800-4242")
-        let empty = AskNotificationRule.waiter(contents: "")
+        let named = DialogNotificationRule.waiter(contents: "4242 1765780800-4242")
+        let withNewline = DialogNotificationRule.waiter(contents: "4242 1765780800-4242\n")
+        let pidAlone = DialogNotificationRule.waiter(contents: "4242")
+        let notANumber = DialogNotificationRule.waiter(contents: "abc 1765780800-4242")
+        let empty = DialogNotificationRule.waiter(contents: "")
         // Assert
-        expect.equal(named.map { "\($0.pid) \($0.cardID)" }, "4242 1765780800-4242", "the waiter of \"4242 1765780800-4242\"")
-        expect.equal(withNewline.map { "\($0.pid) \($0.cardID)" }, "4242 1765780800-4242", "the waiter of the same line with a newline")
-        expect.equal(pidAlone.map { "\($0.pid) \($0.cardID)" }, nil, "the waiter of a pid alone")
-        expect.equal(notANumber.map { "\($0.pid) \($0.cardID)" }, nil, "the waiter of a pid that is no number")
-        expect.equal(empty.map { "\($0.pid) \($0.cardID)" }, nil, "the waiter of an empty file")
+        expect.equal(named.map { "\($0.pid) \($0.dialogID)" }, "4242 1765780800-4242", "the waiter of \"4242 1765780800-4242\"")
+        expect.equal(withNewline.map { "\($0.pid) \($0.dialogID)" }, "4242 1765780800-4242", "the waiter of the same line with a newline")
+        expect.equal(pidAlone.map { "\($0.pid) \($0.dialogID)" }, nil, "the waiter of a pid alone")
+        expect.equal(notANumber.map { "\($0.pid) \($0.dialogID)" }, nil, "the waiter of a pid that is no number")
+        expect.equal(empty.map { "\($0.pid) \($0.dialogID)" }, nil, "the waiter of an empty file")
     }
 
     // Value: protects=issue 71, point 1: an answer the HUD wrote for a waiting dw is delivered once: gone means dw took
-    //   it; there with its dw still waiting means look again; there with no dw waiting for that card means the HUD takes
+    //   it; there with its dw still waiting means look again; there with no dw waiting for that Dialog means the HUD takes
     //   it back and sends it as a late answer;
     //   fails_when=answerFollowUp waits for good on an answer whose dw is gone (the press is lost), or takes back an
     //   answer dw already took or still waits for (it would be delivered twice);
@@ -939,156 +939,156 @@ func askWaiterTests(_ report: TestReport) {
     //   no_claim=the race between the HUD's removal and dw's rename (W94 in hud-acting-check, and packages/dw)
     report.test("U283", "an answer whose dw is gone is taken back, one dw took is done, and one dw still waits for stays") { expect in
         // Act
-        let taken = AskNotificationRule.answerFollowUp(answerFileExists: false, waiterAliveForCard: false)
-        let takenWhileWaiting = AskNotificationRule.answerFollowUp(answerFileExists: false, waiterAliveForCard: true)
-        let waiting = AskNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForCard: true)
-        let left = AskNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForCard: false)
+        let taken = DialogNotificationRule.answerFollowUp(answerFileExists: false, waiterAliveForDialog: false)
+        let takenWhileWaiting = DialogNotificationRule.answerFollowUp(answerFileExists: false, waiterAliveForDialog: true)
+        let waiting = DialogNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForDialog: true)
+        let left = DialogNotificationRule.answerFollowUp(answerFileExists: true, waiterAliveForDialog: false)
         // Assert
         expect.equal(taken, .taken, "an answer file gone, no waiter")
         expect.equal(takenWhileWaiting, .taken, "an answer file gone, its dw still alive")
         expect.equal(waiting, .waiting, "an answer file there, its dw waiting")
-        expect.equal(left, .takeBack, "an answer file there, no dw waiting for its card")
+        expect.equal(left, .takeBack, "an answer file there, no dw waiting for its Dialog")
     }
 
     // Value: protects=issue 83, only the current answer may replace its status on the bar
-    //   fails_when=an older answer overwrites a typed Prompt or another card with the same label
+    //   fails_when=an older answer overwrites a typed Prompt or another Dialog with the same label
     //   seam=the input id the HUD checks before updating the bar
     //   no_claim=the file handoff to dw;
-    //   detail=a late answer may change the Status bar only while its card id still owns the line
+    //   detail=a late answer may change the Status bar only while its Dialog id still owns the line
     report.test("U443", "an older answer that settles leaves a newer Prompt's not-sent line") { expect in
         // Arrange
-        let answer = AskNotificationRule.InputID.answer("card")
-        let prompt = AskNotificationRule.InputID.press(1)
+        let answer = DialogNotificationRule.InputID.answer("card")
+        let prompt = DialogNotificationRule.InputID.press(1)
         // Act
         let same = answer.belongsToAnswer("card")
         let other = answer.belongsToAnswer("other")
         let typed = prompt.belongsToAnswer("card")
         // Assert
-        expect.equal(same, true, "the same card updates its line")
-        expect.equal(other, false, "a different card keeps its line")
+        expect.equal(same, true, "the same Dialog updates its line")
+        expect.equal(other, false, "a different Dialog keeps its line")
         expect.equal(typed, false, "a typed Prompt keeps its line")
     }
 }
 
-/// U284: the message of a feedback press on a Prompt card.
+/// U284: the message of a feedback press on a Dialog.
 func feedbackMessageTests(_ report: TestReport) {
-    // Value: protects=a press of a feedback button reaches the agent as one line that names the button and the card, and says
-    //   that the card is still open;
+    // Value: protects=a press of a feedback button reaches the agent as one line that names the button and the Dialog, and says
+    //   that the Dialog is still open;
     //   fails_when=feedbackMessage drops the label or the question, or a press reads as an answer;
     //   seam=none;
-    //   no_claim=that askExtraTapped sends this text (W96 in hud-acting-check)
-    report.test("U284", "a feedback press sends one line with the button's words and the card that stays open") { expect in
+    //   no_claim=that dialogExtraTapped sends this text (W96 in hud-acting-check)
+    report.test("U284", "a feedback press sends one line with the button's words and the Dialog that stays open") { expect in
         // Act
-        let reading = AskNotificationRule.feedbackMessage(question: "🙋 ページ 4 を読んでください", label: "読んでいます")
+        let reading = DialogNotificationRule.feedbackMessage(question: "🙋 ページ 4 を読んでください", label: "読んでいます")
         // Assert
-        expect.equal(reading, "[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）", "message of 読んでいます on a reading card")
+        expect.equal(reading, "[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）", "message of 読んでいます on a Next dialog")
     }
 }
 
-/// U288 and U289: where the buttons of a Prompt card go along their row (issue 74).
-func promptCardLayoutTests(_ report: TestReport) {
-    // Value: protects=issue 74: on a card of two rows the feedback buttons stand at the left edge of the text and the
-    //   answers at the right edge, at least 20 pt apart, and the row asks for that much width; a card made wider by its
+/// U288 and U289: where the buttons of a Dialog go along their row (issue 74).
+func dialogLayoutTests(_ report: TestReport) {
+    // Value: protects=issue 74: on a Dialog of two rows the feedback buttons stand at the left edge of the text and the
+    //   answers at the right edge, at least 20 pt apart, and the row asks for that much width; a Dialog made wider by its
     //   question keeps the answers at the right and the gap grows;
     //   fails_when=buttonXs keeps the feedback buttons beside the answers on two rows, or buttonRowWidth leaves less than
     //   20 pt between them;
-    //   seam=widths of a card's buttons as numbers (two feedback buttons of 112 and 104, 中断 96, 次へ 84);
+    //   seam=widths of a Dialog's buttons as numbers (two feedback buttons of 112 and 104, 中断 96, 次へ 84);
     //   no_claim=the widths AppKit gives the real buttons, and the picture (W98 in hud-acting-check, and its capture)
     report.test("U288", "on two rows the feedback buttons stand under the text's left edge and the answers at the right, at least 20 pt apart") { expect in
         // Arrange
         let feedback = 112.0 + 6 + 104, no = 96.0, ok = 84.0, gap = 8.0, textX = 58.0, pad = 14.0
         // Act
-        let rowWidth = PromptCardLayoutRule.buttonRowWidth(feedbackWidth: feedback, noWidth: no, okWidth: ok, gap: gap, twoRows: true)
-        let tight = PromptCardLayoutRule.buttonXs(cardWidth: textX + rowWidth + pad, textX: textX, pad: pad, gap: gap,
+        let rowWidth = DialogLayoutRule.buttonRowWidth(feedbackWidth: feedback, noWidth: no, okWidth: ok, gap: gap, twoRows: true)
+        let tight = DialogLayoutRule.buttonXs(dialogWidth: textX + rowWidth + pad, textX: textX, pad: pad, gap: gap,
                                                   feedbackWidth: feedback, noWidth: no, okWidth: ok, twoRows: true)
-        let wide = PromptCardLayoutRule.buttonXs(cardWidth: 620, textX: textX, pad: pad, gap: gap,
+        let wide = DialogLayoutRule.buttonXs(dialogWidth: 620, textX: textX, pad: pad, gap: gap,
                                                  feedbackWidth: feedback, noWidth: no, okWidth: ok, twoRows: true)
         // Assert
         expect.equal(rowWidth, 222 + 20 + 96 + 8 + 84, "the width of the row of two-row buttons")
-        expect.equal("\(tight.feedback) \(tight.no) \(tight.ok)", "58.0 300.0 404.0", "x of the feedback buttons, 中断 and 次へ on the narrowest card")
-        expect.equal(tight.no - (tight.feedback + feedback), 20, "space between the feedback buttons and 中断 on the narrowest card")
-        expect.equal("\(wide.feedback) \(wide.no) \(wide.ok)", "58.0 418.0 522.0", "x of the feedback buttons, 中断 and 次へ on a card 620 pt wide")
+        expect.equal("\(tight.feedback) \(tight.no) \(tight.ok)", "58.0 300.0 404.0", "x of the feedback buttons, 中断 and 次へ on the narrowest Dialog")
+        expect.equal(tight.no - (tight.feedback + feedback), 20, "space between the feedback buttons and 中断 on the narrowest Dialog")
+        expect.equal("\(wide.feedback) \(wide.no) \(wide.ok)", "58.0 418.0 522.0", "x of the feedback buttons, 中断 and 次へ on a Dialog 620 pt wide")
     }
 
-    // Value: protects=issue 74: a card of one row keeps the order it had: the feedback buttons right before the answers,
-    //   12 pt from them, all at the right; a card without feedback buttons has its answers alone;
-    //   fails_when=the rule moves the feedback buttons of a one-row card to the left, or counts a gap for buttons it does
+    // Value: protects=issue 74: a Dialog of one row keeps the order it had: the feedback buttons right before the answers,
+    //   12 pt from them, all at the right; a Dialog without feedback buttons has its answers alone;
+    //   fails_when=the rule moves the feedback buttons of a one-row Dialog to the left, or counts a gap for buttons it does
     //   not have;
     //   seam=widths as numbers;
-    //   no_claim=when a card takes one row (HUD.layoutAsk compares the row with the widest card, 620 pt)
-    report.test("U289", "on one row the feedback buttons stay right before the answers, and a card without them has its answers alone") { expect in
+    //   no_claim=when a Dialog takes one row (Dialog.layout compares the row with the widest Dialog, 620 pt)
+    report.test("U289", "on one row the feedback buttons stay right before the answers, and a Dialog without them has its answers alone") { expect in
         // Arrange
         let feedback = 112.0, no = 96.0, ok = 84.0, gap = 8.0
         // Act
-        let rowWidth = PromptCardLayoutRule.buttonRowWidth(feedbackWidth: feedback, noWidth: no, okWidth: ok, gap: gap, twoRows: false)
-        let oneRow = PromptCardLayoutRule.buttonXs(cardWidth: 500, textX: 58, pad: 14, gap: gap,
+        let rowWidth = DialogLayoutRule.buttonRowWidth(feedbackWidth: feedback, noWidth: no, okWidth: ok, gap: gap, twoRows: false)
+        let oneRow = DialogLayoutRule.buttonXs(dialogWidth: 500, textX: 58, pad: 14, gap: gap,
                                                    feedbackWidth: feedback, noWidth: no, okWidth: ok, twoRows: false)
-        let answersOnly = PromptCardLayoutRule.buttonRowWidth(feedbackWidth: 0, noWidth: no, okWidth: ok, gap: gap, twoRows: true)
+        let answersOnly = DialogLayoutRule.buttonRowWidth(feedbackWidth: 0, noWidth: no, okWidth: ok, gap: gap, twoRows: true)
         // Assert
-        expect.equal(rowWidth, 112 + 12 + 96 + 8 + 84, "the width of a one-row card's buttons")
+        expect.equal(rowWidth, 112 + 12 + 96 + 8 + 84, "the width of a one-row Dialog's buttons")
         expect.equal("\(oneRow.feedback) \(oneRow.no) \(oneRow.ok)", "174.0 298.0 402.0", "x of the feedback buttons, the second and the first answer on one row")
         expect.equal(answersOnly, 96 + 8 + 84, "the width of a row without feedback buttons")
     }
 }
 
-/// U325 to U327: where the Prompt card of an open question shows, and the hand button's look (`AskStageRule`).
-func askStageRuleTests(_ report: TestReport) {
-    // Value: protects=issue 84, the card over the user's chat on one desktop while its page was on another: a question
+/// U325 to U327: where the Dialog of an open question shows, and the Dialog button's look (`DialogStageRule`).
+func dialogStageRuleTests(_ report: TestReport) {
+    // Value: protects=issue 84, the Dialog over the user's chat on one desktop while its page was on another: a question
     //   belongs with its open Note first, then with the Explainer's page, and stands alone only with neither open;
     //   fails_when=the stage is the active desktop again (nil with a page open), or the page wins over the Note beside it;
-    //   why_new=HUD.askStage read the panels itself and no case had a card with a Note or a page open on another desktop;
-    //   seam=whether each panel is on screen, as HUD.askStage hands it over;
-    //   no_claim=which desktop a window is on (the window server's), and the card's frame
-    report.test("U325", "an open question's card belongs with the open Note before the Explainer's page, and stands alone with neither") { expect in
+    //   why_new=HUD.dialogStage read the panels itself and no case had a Dialog with a Note or a page open on another desktop;
+    //   seam=whether each panel is on screen, as HUD.dialogStage hands it over;
+    //   no_claim=which desktop a window is on (the window server's), and the Dialog's frame
+    report.test("U325", "an open question's Dialog belongs with the open Note before the Explainer's page, and stands alone with neither") { expect in
         // Arrange & Act & Assert
-        expect.equal(AskStageRule.stage(noteOpen: true, pageOpen: true), .note, "the stage with a Note and a page open")
-        expect.equal(AskStageRule.stage(noteOpen: false, pageOpen: true), .page, "the stage with a page open")
-        expect.equal(AskStageRule.stage(noteOpen: true, pageOpen: false), .note, "the stage with a Note open")
-        expect.equal(AskStageRule.stage(noteOpen: false, pageOpen: false), nil, "the stage with neither open")
+        expect.equal(DialogStageRule.stage(noteOpen: true, pageOpen: true), .note, "the stage with a Note and a page open")
+        expect.equal(DialogStageRule.stage(noteOpen: false, pageOpen: true), .page, "the stage with a page open")
+        expect.equal(DialogStageRule.stage(noteOpen: true, pageOpen: false), .note, "the stage with a Note open")
+        expect.equal(DialogStageRule.stage(noteOpen: false, pageOpen: false), nil, "the stage with neither open")
     }
 
-    // Value: protects=issue 84, the same incident: a card whose Note or page is open on another desktop waits there and
-    //   leaves the desktop the user is on clear, unless the hand button called it here; a card put away shows nowhere;
-    //   a card with its stage here or with no stage shows here;
-    //   fails_when=updateAsk orders the card in on the active desktop while its page is on another (the incident), or a
-    //   card the user called with the hand button goes back to waiting;
-    //   seam=the three flags HUD.updateAsk hands over;
+    // Value: protects=issue 84, the same incident: a Dialog whose Note or page is open on another desktop waits there and
+    //   leaves the desktop the user is on clear, unless the Dialog button called it here; a Dialog put away shows nowhere;
+    //   a Dialog with its stage here or with no stage shows here;
+    //   fails_when=updateDialog orders the Dialog in on the active desktop while its page is on another (the incident), or a
+    //   Dialog the user called with the Dialog button goes back to waiting;
+    //   seam=the three flags HUD.updateDialog hands over;
     //   no_claim=the orderOut and orderFrontRegardless calls themselves
-    report.test("U326", "a card whose Note or page is open on another desktop waits there unless the hand button called it, and a card put away shows nowhere") { expect in
+    report.test("U326", "a Dialog whose Note or page is open on another desktop waits there unless the Dialog button called it, and a Dialog put away shows nowhere") { expect in
         // Arrange & Act & Assert
-        expect.equal(AskStageRule.showing(putAway: false, summoned: false, stageOnAnotherSpace: true), .waitsWithStage, "its page on another desktop")
-        expect.equal(AskStageRule.showing(putAway: false, summoned: true, stageOnAnotherSpace: true), .shown, "its page on another desktop, called here with the hand button")
-        expect.equal(AskStageRule.showing(putAway: false, summoned: false, stageOnAnotherSpace: false), .shown, "its page here, or no page")
-        expect.equal(AskStageRule.showing(putAway: true, summoned: true, stageOnAnotherSpace: true), .putAway, "put away with the hand button")
-        expect.equal(AskStageRule.showing(putAway: true, summoned: false, stageOnAnotherSpace: false), .putAway, "put away with its page here")
+        expect.equal(DialogStageRule.showing(putAway: false, summoned: false, stageOnAnotherSpace: true), .waitsWithStage, "its page on another desktop")
+        expect.equal(DialogStageRule.showing(putAway: false, summoned: true, stageOnAnotherSpace: true), .shown, "its page on another desktop, called here with the Dialog button")
+        expect.equal(DialogStageRule.showing(putAway: false, summoned: false, stageOnAnotherSpace: false), .shown, "its page here, or no page")
+        expect.equal(DialogStageRule.showing(putAway: true, summoned: true, stageOnAnotherSpace: true), .putAway, "put away with the Dialog button")
+        expect.equal(DialogStageRule.showing(putAway: true, summoned: false, stageOnAnotherSpace: false), .putAway, "put away with its page here")
     }
 
-    // Value: protects=issue 84, the hand button orange where the card was not and grey where it was: the button is lit
-    //   only while the card is before the user in full, and carries the dot while the question waits on another desktop,
+    // Value: protects=issue 84, the Dialog button orange where the Dialog was not and grey where it was: the button is lit
+    //   only while the Dialog is before the user in full, and carries the dot while the question waits on another desktop,
     //   behind the Explainer, collapsed to its parked strip, hidden with the HUD or put away;
-    //   fails_when=the look is inverted again (lit while out of sight), or a card on another desktop counts as in sight;
-    //   seam=the flags HUD.askInSight hands over;
+    //   fails_when=the look is inverted again (lit while out of sight), or a Dialog on another desktop counts as in sight;
+    //   seam=the flags HUD.dialogInSight hands over;
     //   no_claim=the button's drawing (W125 reads the running bar's button)
-    report.test("U327", "the hand button is lit only while the card is before the user in full, and carries a dot while the question waits out of sight") { expect in
+    report.test("U327", "the Dialog button is lit only while the Dialog is before the user in full, and carries a dot while the question waits out of sight") { expect in
         // Arrange
         func inSight(hidden: Bool = false, visible: Bool = true, here: Bool = true, tucked: Bool = false, full: Bool = true) -> Bool {
-            AskStageRule.inSight(questionOpen: true, hudHidden: hidden, cardVisible: visible, cardOnActiveSpace: here, tucked: tucked, shownInFull: full)
+            DialogStageRule.inSight(questionOpen: true, hudHidden: hidden, dialogVisible: visible, dialogOnActiveSpace: here, tucked: tucked, shownInFull: full)
         }
         // Act
         let before = inSight()
         let elsewhere = inSight(here: false)
         // Assert
-        expect.equal(before, true, "a card on this desktop in full")
-        expect.equal(elsewhere, false, "a card on another desktop")
-        expect.equal(inSight(tucked: true), false, "a card behind the Explainer")
-        expect.equal(inSight(full: false), false, "a parked card showing its strip")
-        expect.equal(inSight(hidden: true), false, "a card while the HUD is hidden")
-        expect.equal(inSight(visible: false, here: false), false, "a card put away")
-        expect.equal(AskStageRule.inSight(questionOpen: false, hudHidden: false, cardVisible: true, cardOnActiveSpace: true, tucked: false, shownInFull: true),
+        expect.equal(before, true, "a Dialog on this desktop in full")
+        expect.equal(elsewhere, false, "a Dialog on another desktop")
+        expect.equal(inSight(tucked: true), false, "a Dialog behind the Explainer")
+        expect.equal(inSight(full: false), false, "a parked Dialog showing its strip")
+        expect.equal(inSight(hidden: true), false, "a Dialog while the HUD is hidden")
+        expect.equal(inSight(visible: false, here: false), false, "a Dialog put away")
+        expect.equal(DialogStageRule.inSight(questionOpen: false, hudHidden: false, dialogVisible: true, dialogOnActiveSpace: true, tucked: false, shownInFull: true),
                      false, "no question open")
-        let lit = AskStageRule.handButton(inSight: before), waiting = AskStageRule.handButton(inSight: elsewhere)
-        expect.equal("\(lit.lit) \(lit.dot)", "true false", "lit and dot of the hand button with the card before the user")
-        expect.equal("\(waiting.lit) \(waiting.dot)", "false true", "lit and dot of the hand button with the card on another desktop")
+        let lit = DialogStageRule.handButton(inSight: before), waiting = DialogStageRule.handButton(inSight: elsewhere)
+        expect.equal("\(lit.lit) \(lit.dot)", "true false", "lit and dot of the Dialog button with the Dialog before the user")
+        expect.equal("\(waiting.lit) \(waiting.dot)", "false true", "lit and dot of the Dialog button with the Dialog on another desktop")
     }
 }
 
@@ -1179,7 +1179,7 @@ func statusLineRuleTests(_ report: TestReport) {
             // Act
             let line = StatusLineRule.line(mode: "running", notDelivered: failure,
                 pending: ("text.bubble.fill", progress), layoutNotice: nil, noteNotice: nil,
-                cardLine: nil, statusText: "前の手順", statusWritten: nil, now: Date(), flowText: nil, typingSentence: "")
+                dialogLine: nil, statusText: "前の手順", statusWritten: nil, now: Date(), flowText: nil, typingSentence: "")
             // Assert
             expect.equal(line, StatusLineChoice(symbol: "exclamationmark.triangle.fill", sentence: "送れませんでした", mark: nil), progress)
         }
@@ -1194,24 +1194,24 @@ func statusLineRuleTests(_ report: TestReport) {
         // Act
         let warning = StatusLineRule.line(mode: "running", notDelivered: nil, pending: progress,
             layoutNotice: "前の配置に戻せませんでした", layoutSymbol: "exclamationmark.triangle.fill",
-            noteNotice: nil, cardLine: nil, statusText: "", statusWritten: nil, now: Date(), flowText: nil, typingSentence: "")
+            noteNotice: nil, dialogLine: nil, statusText: "", statusWritten: nil, now: Date(), flowText: nil, typingSentence: "")
         let ordinary = StatusLineRule.line(mode: "running", notDelivered: nil, pending: progress,
-            layoutNotice: "解除しました", noteNotice: nil, cardLine: nil, statusText: "", statusWritten: nil,
+            layoutNotice: "解除しました", noteNotice: nil, dialogLine: nil, statusText: "", statusWritten: nil,
             now: Date(), flowText: nil, typingSentence: "")
         // Assert
         expect.equal(warning, StatusLineChoice(symbol: "exclamationmark.triangle.fill", sentence: "前の配置に戻せませんでした", mark: nil), "failure")
         expect.equal(ordinary.sentence, "回答が届きました", "ordinary notice")
     }
 
-    // Value: protects=issue 132, a sentence staying as if it were current, and issue 124's card: the bar shows the
-    //   open card's line and returns to status.txt when no card is open; a sentence from status.txt carries
-    //   （N 分前） from 120 s, and a card, a notice, the typing line, a Stop line and a not-delivered line carry none;
-    //   fails_when=the mark appears before 120 s or on a card, Stop loses to the card or to an old sentence, or an
+    // Value: protects=issue 132, a sentence staying as if it were current, and issue 124's Dialog: the bar shows the
+    //   open Dialog's line and returns to status.txt when no Dialog is open; a sentence from status.txt carries
+    //   （N 分前） from 120 s, and a Dialog, a notice, the typing line, a Stop line and a not-delivered line carry none;
+    //   fails_when=the mark appears before 120 s or on a Dialog, Stop loses to the Dialog or to an old sentence, or an
     //   input that was not delivered loses to the typing line;
     //   why_new=the choice lived in HUD.refresh;
     //   seam=the values HUD.refresh reads; it shows the sentence and the mark returned;
     //   no_claim=the label's drawing of the mark (the acting check)
-    report.test("U373", "a sentence from status.txt carries （N 分前） from 120 s, and a card, a notice, Stop and a not-delivered line carry none") { expect in
+    report.test("U373", "a sentence from status.txt carries （N 分前） from 120 s, and a Dialog, a notice, Stop and a not-delivered line carry none") { expect in
         // Arrange
         let written = Date(timeIntervalSince1970: 1_000)
         let stop = "停止しました。ミラーの入力欄からメッセージを送ると再開します"
@@ -1222,35 +1222,35 @@ func statusLineRuleTests(_ report: TestReport) {
         let at300 = StatusLineRule.age(written: written, now: written.addingTimeInterval(300))
         let future = StatusLineRule.age(written: written, now: written.addingTimeInterval(-1))
         let aged = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                       cardLine: nil, statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
-        let card = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                       cardLine: "❓ 確認待ち：見えますか", statusText: "A", statusWritten: written,
+                                       dialogLine: nil, statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
+        let dialog = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
+                                       dialogLine: "❓ 確認待ち：見えますか", statusText: "A", statusWritten: written,
                                        now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
         let notice = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: "配置しました", noteNotice: nil,
-                                         cardLine: "card", statusText: "A", statusWritten: written, now: written, flowText: nil, typingSentence: "入力中")
+                                         dialogLine: "card", statusText: "A", statusWritten: written, now: written, flowText: nil, typingSentence: "入力中")
         let stopped = StatusLineRule.line(mode: "stopped", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                          cardLine: "card", statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
+                                          dialogLine: "card", statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
         let stoppedUndelivered = StatusLineRule.line(mode: "stopped", notDelivered: notDelivered, pending: nil, layoutNotice: nil,
-                                                     noteNotice: nil, cardLine: "card", statusText: "A", statusWritten: written,
+                                                     noteNotice: nil, dialogLine: "card", statusText: "A", statusWritten: written,
                                                      now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
         let typingUndelivered = StatusLineRule.line(mode: "typing", notDelivered: notDelivered, pending: nil, layoutNotice: "配置しました",
-                                                    noteNotice: nil, cardLine: "card", statusText: "A", statusWritten: written,
+                                                    noteNotice: nil, dialogLine: "card", statusText: "A", statusWritten: written,
                                                     now: written, flowText: nil, typingSentence: "入力中")
         let typing = StatusLineRule.line(mode: "typing", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                         cardLine: nil, statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
+                                         dialogLine: nil, statusText: "A", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
         let empty = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                        cardLine: nil, statusText: "", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
+                                        dialogLine: nil, statusText: "", statusWritten: written, now: written.addingTimeInterval(300), flowText: nil, typingSentence: "入力中")
         // Assert
         expect.equal(at119, nil, "119 s")
         expect.equal(at120, "（2 分前）", "120 s")
         expect.equal(at300, "（5 分前）", "300 s")
         expect.equal(future, nil, "a time in the future")
         expect.equal(aged, StatusLineChoice(symbol: nil, sentence: "A", mark: "（5 分前）"), "a sentence from status.txt")
-        expect.equal(card.sentence, "❓ 確認待ち：見えますか", "an open card")
-        expect.equal(card.mark, nil, "a card's line carries no mark")
-        expect.equal(notice.sentence, "配置しました", "a notice stands in front of the card")
+        expect.equal(dialog.sentence, "❓ 確認待ち：見えますか", "an open Dialog")
+        expect.equal(dialog.mark, nil, "a Dialog's line carries no mark")
+        expect.equal(notice.sentence, "配置しました", "a notice stands in front of the Dialog")
         expect.equal(notice.mark, nil, "a notice carries no mark")
-        expect.equal(stopped.sentence, stop, "Stop stands in front of the card and of an old sentence")
+        expect.equal(stopped.sentence, stop, "Stop stands in front of the Dialog and of an old sentence")
         expect.equal(stopped.mark, nil, "a Stop line carries no mark")
         expect.equal(stoppedUndelivered.sentence, notDelivered.sentence, "an input that was not delivered stands in front of Stop")
         expect.equal(typingUndelivered.sentence, notDelivered.sentence, "an input that was not delivered stands in front of the typing line")
@@ -1270,17 +1270,17 @@ func statusLineRuleTests(_ report: TestReport) {
         let written = Date(timeIntervalSince1970: 1_000)
         let flow = "【A】 x → y"
         let at119 = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                        cardLine: nil, statusText: "A", statusWritten: written,
+                                        dialogLine: nil, statusText: "A", statusWritten: written,
                                         now: written.addingTimeInterval(119), flowText: flow, typingSentence: "入力中")
         let at120 = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                        cardLine: nil, statusText: "A", statusWritten: written,
+                                        dialogLine: nil, statusText: "A", statusWritten: written,
                                         now: written.addingTimeInterval(120), flowText: flow, typingSentence: "入力中")
         let noFlow = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                         cardLine: nil, statusText: "A", statusWritten: written,
+                                         dialogLine: nil, statusText: "A", statusWritten: written,
                                          now: written.addingTimeInterval(120), flowText: nil, typingSentence: "入力中")
         // A recent but empty status must not blank the flow before a complete sentence arrives.
         let blank = StatusLineRule.line(mode: "running", notDelivered: nil, pending: nil, layoutNotice: nil, noteNotice: nil,
-                                        cardLine: nil, statusText: "", statusWritten: written,
+                                        dialogLine: nil, statusText: "", statusWritten: written,
                                         now: written, flowText: flow, typingSentence: "入力中")
         expect.equal(blank, StatusLineChoice(symbol: nil, sentence: "【A】 x → y", mark: nil), "fresh empty status")
         expect.equal(at119, StatusLineChoice(symbol: nil, sentence: "A", mark: nil), "119 s, the sentence stays")

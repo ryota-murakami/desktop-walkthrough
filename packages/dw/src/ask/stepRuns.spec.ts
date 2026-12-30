@@ -4,7 +4,7 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 
 import type { Scratch, StartOptions } from '../testing/scratch.ts'
-import { arm, cardWalkthrough, press, received, stepIs, YES } from './testing.ts'
+import { arm, dialogWalkthrough, press, received, stepIs, YES } from './testing.ts'
 
 /** A GitHub blob URL at a full commit. */
 const BLOB = 'https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts'
@@ -21,7 +21,7 @@ const FILES: Record<string, string> = {
 }
 
 function withFiles(): { scratch: Scratch; inFolder: (text: string) => string } {
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   for (const [name, text] of Object.entries(FILES)) scratch.writeAt(path.join(scratch.folder, name), text)
   return { scratch, inFolder: (text) => text.replaceAll('DIR', scratch.folder) }
 }
@@ -52,7 +52,7 @@ const RUNS: [string, 0, string[]][] = [
 ]
 
 // Value: protects=issues 80 and 172: 次へ runs the one command that was prepared, with its words as they were given
-//   fails_when=the check before the card refuses a step that is right, or a word is lost on the way
+//   fails_when=the check before the Dialog refuses a step that is right, or a word is lost on the way
 //   seam=a stand-in runs the step; no_claim=what the step shows
 test.each(RUNS)('wait-user --then: %s (exit %i)', async (_name, wanted, words) => {
   // Arrange
@@ -60,8 +60,8 @@ test.each(RUNS)('wait-user --then: %s (exit %i)', async (_name, wanted, words) =
   stepIs(scratch)
   const step = words.map(inFolder)
   // Act
-  const { card, done } = await arm(scratch, step)
-  press(scratch, card)
+  const { dialog, done } = await arm(scratch, step)
+  press(scratch, dialog)
   const { status, output } = await done
   // Assert
   expect([status, output]).toEqual([wanted, YES])
@@ -87,7 +87,7 @@ const INPUTS: [string, 0, string[], (scratch: Scratch) => StartOptions, string][
     () => ({ input: '# A page\n\n次へ' }),
     '# A page\n\n次へ',
   ],
-  // dw has read this page before its card opened
+  // dw has read this page before its Dialog opened
   ['explain-heredoc', 0, ['explain', '-'], (scratch) => heredoc(scratch, PAGE), PAGE],
   ['explain-title', 0, ['explain', '--title', '--hide', '-'], () => ({ input: '# A page' }), '# A page'],
   // A `-` that is a value asks for no input, and a Pause has none
@@ -115,8 +115,8 @@ test.each(INPUTS)('wait-user --then: %s (exit %i)', async (_name, wanted, words,
   stepIs(scratch, 'cat > "$DW_HOME/input"')
   const step = words.map(inFolder)
   // Act
-  const { card, done } = await arm(scratch, step, from(scratch))
-  press(scratch, card)
+  const { dialog, done } = await arm(scratch, step, from(scratch))
+  press(scratch, dialog)
   const { status, output } = await done
   // Assert
   expect([status, output, scratch.read('input')]).toEqual([wanted, YES, read])
@@ -150,40 +150,40 @@ const GONE: [string, 2, string[], string, string][] = [
   ],
 ]
 
-// Value: protects=issues 172 and 197: a file that was there when the card opened and is gone at the press becomes no Note
-//   that shows its name; 次へ answered the card, so the agent is told to run the step itself
-//   fails_when=only the check before the card runs, or its Fix line sends the agent to arm the step again on a card that is
+// Value: protects=issues 172 and 197: a file that was there when the Dialog opened and is gone at the press becomes no Note
+//   that shows its name; 次へ answered the Dialog, so the agent is told to run the step itself
+//   fails_when=only the check before the Dialog runs, or its Fix line sends the agent to arm the step again on a Dialog that is
 //   gone; no_claim=a file removed after the step started
 test.each(GONE)('wait-user --then: %s (exit %i)', async (_name, wanted, words, file, said) => {
   // Arrange
   const { scratch, inFolder } = withFiles()
   stepIs(scratch)
-  const { card, done } = await arm(scratch, words.map(inFolder))
+  const { dialog, done } = await arm(scratch, words.map(inFolder))
   // Act
   rmSync(path.join(scratch.folder, file))
-  press(scratch, card)
+  press(scratch, dialog)
   const { status, stdout, stderr } = await done
   // Assert
   expect([status, stdout]).toEqual([wanted, YES])
   expect(stderr).toBe(
-    `${inFolder(said)}✗ it cannot run as given (above): the --then step did not run, and 次へ closed its card.\nFix: correct the step, then run it yourself now (dw ${words[0]} …).\n`,
+    `${inFolder(said)}✗ it cannot run as given (above): the --then step did not run, and 次へ closed its Dialog.\nFix: correct the step, then run it yourself now (dw ${words[0]} …).\n`,
   )
   expect(received(scratch)).toBeUndefined()
 })
 
 // Value: protects=a step that fails by itself, or that a signal ends, is said by name
-//   fails_when=the wait ends with the step's status alone, which reads as the card's second answer, or a step that KILL ended
+//   fails_when=the wait ends with the step's status alone, which reads as the Dialog's second answer, or a step that KILL ended
 //   reads as 0; no_claim=what the real commands print
 test.each([
   ['failed', 1, 'echo "dw: no such file" >&2; exit 1'],
   ['step-killed', 137, 'kill -KILL "$$"'],
 ])('wait-user --then: %s (exit %i)', async (_name, wanted, body) => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   stepIs(scratch, body)
   // Act
-  const { card, done } = await arm(scratch, ['note', 'one; two'])
-  press(scratch, card)
+  const { dialog, done } = await arm(scratch, ['note', 'one; two'])
+  press(scratch, dialog)
   const { status, stdout, stderr } = await done
   // Assert
   expect([status, stdout]).toEqual([wanted, YES])
@@ -195,20 +195,20 @@ test.each([
   expect(existsSync(scratch.at('bridge/acting'))).toBe(false)
 })
 
-// Value: protects=the step of a card that waited for hours: the version manager removes old versions of Node meanwhile
+// Value: protects=the step of a Dialog that waited for hours: the version manager removes old versions of Node meanwhile
 //   fails_when=the step is started with the Node that the wait runs on, which is gone, and ends with 126 and no reason
 //   seam=NODE_BIN runs a copy of Node while there is one, as Vite+'s node runs the version it has
 test('a prepared step runs when the Node of its wait was removed meanwhile', async () => {
   // Arrange
-  const { scratch } = cardWalkthrough()
+  const { scratch } = dialogWalkthrough()
   stepIs(scratch)
   const copy = path.join(scratch.folder, 'old-node')
   copyFileSync(process.execPath, copy, constants.COPYFILE_FICLONE)
   scratch.program('node', `[ ! -x '${copy}' ] || exec '${copy}' "$@"; exec '${process.execPath}' "$@"`)
-  const { card, done } = await arm(scratch, ['note', '次の説明'])
+  const { dialog, done } = await arm(scratch, ['note', '次の説明'])
   // Act
   rmSync(copy)
-  press(scratch, card)
+  press(scratch, dialog)
   // Assert
   expect((await done).status).toBe(0)
   expect(received(scratch)).toEqual(['note', '次の説明'])

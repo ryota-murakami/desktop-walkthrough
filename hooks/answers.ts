@@ -98,7 +98,7 @@ export function answerState() {
   return { answerOwner: generation, answers, restoredInboxOffset }
 }
 
-/** Build one context line from the HUD's snapshot. Neither a card press nor a plain legacy line needs one. */
+/** Build one context line from the HUD's snapshot. Neither a Dialog press nor a plain legacy line needs one. */
 export function screenContext(line: Record<string, unknown>) {
   const fields = [line.step, line.page, line.note].filter(
     (x): x is string => typeof x === 'string' && x.length > 0,
@@ -120,7 +120,7 @@ function answerText(text: string, limit: number): string {
  */
 export function stagePrompt(id: number, text: string, line: Record<string, unknown>, afterTurn?: string) {
   const page = typeof line.page === 'string' ? line.page.match(/^ページ [0-9]+/)?.[0] : undefined
-  const context = line.note ? 'メモ' : page
+  const context = line.note ? '説明バナー' : page
   const prompt: Prompt = {
     kind: 'prompt',
     id,

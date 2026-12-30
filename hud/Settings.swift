@@ -42,6 +42,8 @@ struct Setting {
     /// Enabled while an option is in effect or a previous attempt failed ({@link SettingsStore.retryOff}).
     /// Choosing it runs `<id>.off` without storing a new choice.
     var offTitle: String? = nil
+    /// False for a value the HUD keeps here that has no row of its own: the user changes it on the surface it belongs to.
+    var isListed = true
 }
 
 /// A group of settings with a heading.
@@ -63,11 +65,11 @@ final class SettingsStore {
     static let sections: [SettingSection] = [
         // First: where every surface goes. `Layout` is the owner's word, shown as written
         SettingSection(id: "layout", title: "Layout", symbol: "rectangle.3.group"),
-        SettingSection(id: "explain", title: "解説パネル", symbol: "book"),
+        SettingSection(id: "explain", title: "説明", symbol: "book"),
         SettingSection(id: "reading", title: "読んだ印と効果音", symbol: "checkmark.circle"),
         SettingSection(id: "mirror", title: "ミラー", symbol: "bubble.left.and.text.bubble.right"),
         SettingSection(id: "bar", title: "ステータスバー", symbol: "rectangle.bottomthird.inset.filled"),
-        SettingSection(id: "ask", title: "確認", symbol: "questionmark.bubble"),
+        SettingSection(id: "ask", title: "ダイアログ", symbol: "questionmark.bubble"),
         SettingSection(id: "general", title: "全般", symbol: "gearshape"),
     ]
 
@@ -76,8 +78,19 @@ final class SettingsStore {
         // Its menu applies a layout, the one in effect too, and its last item turns the layout off (issue 75)
         Setting(id: "layout.name", section: "layout", title: "Layout", symbol: "rectangle.topthird.inset.filled",
                 kind: .choice(options: LayoutRule.names), defaultValue: 0, short: "Layout", offTitle: "解除（前の配置に戻す）"),
+        // The two surfaces with text to read (issue 354). `dw` reads both before it shows anything
+        // (`SURFACES` in packages/dw/src/session/surfaces.ts holds the same ids and defaults)
+        Setting(id: "explain.on", section: "explain", title: "Explainer", symbol: "book",
+                kind: .toggle, defaultValue: 1, short: "Explainer"),
+        // Off as installed: the words beside each thing are enough, and text to read tires the user
+        Setting(id: "note.on", section: "explain", title: "説明バナー", symbol: "note.text",
+                kind: .toggle, defaultValue: 0, short: "説明バナー"),
+        // The switch above is on by the user's 出す to `dw ask --banner`, and goes back with the walkthrough
+        Setting(id: "note.granted", section: "explain", title: "説明バナーはこの walkthrough だけ", symbol: "note.text",
+                kind: .toggle, defaultValue: 0, isListed: false),
+        // Whether the panel is open: the Explainer button and its cross change it
         Setting(id: "explain.visible", section: "explain", title: "解説を表示", symbol: "book",
-                kind: .toggle, defaultValue: 1, short: "解説", hasDirectControl: true),
+                kind: .toggle, defaultValue: 1, short: "解説", hasDirectControl: true, isListed: false),
         Setting(id: "explain.floating", section: "explain", title: "常にほかのウィンドウの手前に表示", symbol: "pin",
                 kind: .toggle, defaultValue: 0, short: "常に手前"),
         Setting(id: "explain.zoom", section: "explain", title: "文字サイズ", symbol: "textformat.size",
@@ -85,11 +98,11 @@ final class SettingsStore {
         Setting(id: "explain.codePreview", section: "explain", title: "コードリンクにポインターを置くとコードを表示",
                 symbol: "chevron.left.forwardslash.chevron.right", kind: .toggle, defaultValue: 1, short: "コード表示"),
         // While a card or a Note explains something on the screen (issue 236)
-        Setting(id: "explain.dimming", section: "explain", title: "カードやメモの説明中、ほかを暗くする", symbol: "circle.dashed.inset.filled",
+        Setting(id: "explain.dimming", section: "explain", title: "説明中、ほかを暗くする", symbol: "circle.dashed.inset.filled",
                 kind: .toggle, defaultValue: 1, short: "説明中の暗さ"),
         Setting(id: "explain.dimmingDepth", section: "explain", title: "暗さ", symbol: "circle.lefthalf.filled",
                 kind: .slider(min: 0.2, max: 0.8, step: 0.05), defaultValue: 0.55, short: "暗さ", requires: "explain.dimming"),
-        // Explainer pages, Notes, Captions and the sentence of a reading card (issue 324)
+        // Explainer pages, Notes and Captions (issue 324)
         Setting(id: WritingRule.setting, section: "explain", title: "文を1文字ずつ表示", symbol: "character.cursor.ibeam",
                 kind: .toggle, defaultValue: 0, short: "1文字ずつ"),
         // The words beside what they are about (issue 319)
@@ -166,6 +179,9 @@ final class SettingsStore {
         // On this Mac alone; the words go to the session as a Side question (issue 323)
         Setting(id: VoiceRule.setting, section: "general", title: "声で質問する", symbol: "microphone",
                 kind: .choice(options: VoiceMode.allCases.map(\.title)), defaultValue: 0, short: "声"),
+        // The owner's words for it, shown as written (issue 356)
+        Setting(id: UITermRule.setting, section: "general", title: "show UI term on hover", symbol: "character.cursor.ibeam",
+                kind: .toggle, defaultValue: 0, short: "UI term"),
         Setting(id: "hud.about", section: "general", title: "HUD について", symbol: "info.circle",
                 kind: .action(button: "開く", destructive: false)),
         Setting(id: "hud.quit", section: "general", title: "HUD", symbol: "power",
@@ -254,13 +270,29 @@ final class SettingsStore {
         NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["id": id])
     }
 
+    /// Store several settings with one write, or none of them: what reads settings.json never sees half of it.
+    ///
+    /// @returns False when the file could not be written: the values stay as they were.
+    func setTogether(_ next: [String: Double]) -> Bool {
+        let before = values
+        let moved = next.filter { abs(value($0.key) - $0.value) > 0.0001 }.map(\.key).sorted()
+        values.merge(next) { _, new in new }
+        guard save() else {
+            values = before
+            return false
+        }
+        for id in moved { NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["id": id]) }
+        return true
+    }
+
     func toggle(_ id: String) { set(id, isOn(id) ? 0 : 1) }
 
     /// Run the command behind an `.action` setting, a slider that moved, or a `.choice` setting once an option was chosen.
     func perform(_ id: String) { actions[id]?() }
 
-    /// Write the values as small, stable JSON (sorted keys, at most three decimals).
-    private func save() {
+    /// Write the values as small, stable JSON (sorted keys, at most three decimals). False when that failed.
+    @discardableResult
+    private func save() -> Bool {
         // Keep an unparseable settings.json aside before the first save overwrites it
         if unparseableOnLoad, FileManager.default.fileExists(atPath: path) {
             let base = "\(path).broken"
@@ -273,7 +305,7 @@ final class SettingsStore {
             } catch {
                 // Never overwrite the unparseable file if we could not keep a copy aside
                 FileHandle.standardError.write("desktop-walkthrough HUD: could not keep unparseable \(path) aside (\(error.localizedDescription)); leaving it untouched\n".data(using: .utf8)!)
-                return
+                return false
             }
         }
         let lines = values.sorted { $0.key < $1.key }.compactMap { key, value -> String? in
@@ -282,7 +314,7 @@ final class SettingsStore {
             return "  \"\(key)\": \(text)"
         }
         let json = "{\n" + lines.joined(separator: ",\n") + "\n}\n"
-        try? json.write(toFile: path, atomically: true, encoding: .utf8)
+        return (try? json.write(toFile: path, atomically: true, encoding: .utf8)) != nil
     }
 
     /// One-time import of the flag files earlier versions used, so nobody loses their choices.

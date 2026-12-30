@@ -1,5 +1,5 @@
-// Enter presses 次へ on a reading card (issue 237, the setting "ask.enterNext"): the HUD takes the key from the other apps
-// while the next Enter is the card's, and shows ⏎ on the button meanwhile. Whose Enter it is, is decided in
+// Enter presses 次へ on a Next dialog (issue 237, the setting "ask.enterNext"): the HUD takes the key from the other apps
+// while the next Enter is the Dialog's, and shows ⏎ on the button meanwhile. Whose Enter it is, is decided in
 // EnterNextRules.swift. Methods of the HUD class.
 import AppKit
 import Carbon.HIToolbox
@@ -11,16 +11,16 @@ final class EnterNext {
     let keys = [HotKey(id: 5, keyCode: kVK_Return, modifiers: 0), HotKey(id: 6, keyCode: kVK_ANSI_KeypadEnter, modifiers: 0)]
     /// Clicks that went to other apps, since the HUD began to count.
     var clicks = 0
-    /// Mouse buttons pressed since login, up to the last click whose place the HUD knows, or up to the open card. A
+    /// Mouse buttons pressed since login, up to the last click whose place the HUD knows, or up to the open Dialog. A
     /// higher count is a click whose place is still on its way: until then Enter is nobody's but the app's.
     var buttonsSeen: UInt32?
-    /// The reading card the counts are for.
-    private(set) var card = ""
+    /// The Next dialog the counts are for.
+    private(set) var dialog = ""
 
-    /// A new card counts afresh: a click the system never told the HUD of must not take Enter from every later card.
-    func follow(card id: String) {
-        guard card != id else { return }
-        card = id
+    /// A new Dialog counts afresh: a click the system never told the HUD of must not take Enter from every later Dialog.
+    func follow(dialog id: String) {
+        guard dialog != id else { return }
+        dialog = id
         buttonsSeen = buttonCount()
     }
     private var monitors: [Any] = []
@@ -38,7 +38,7 @@ final class EnterNext {
         [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown]
             .reduce(0) { $0 &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: $1) }
     }
-    /// Hand an Enter on to the app in front. Lost when the system lets the HUD post no keys; a card is never answered by it.
+    /// Hand an Enter on to the app in front. Lost when the system lets the HUD post no keys; a Dialog is never answered by it.
     var passOn: (Int) -> Void = { keyCode in
         for down in [true, false] {
             CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(keyCode), keyDown: down)?.post(tap: .cgSessionEventTap)
@@ -65,7 +65,7 @@ final class EnterNext {
         refusedAt = wanted && !hasKey ? now : nil
     }
 
-    /// Hear clicks while a reading card is open.
+    /// Hear clicks while a Next dialog is open.
     ///
     /// @param heard - Called with the click, and whether it came to the HUD; false for one the HUD is only told of.
     func listen(_ wanted: Bool, heard: @escaping (NSEvent, Bool) -> Void) {
@@ -90,58 +90,58 @@ extension HUD {
     ///
     /// Why it exists: a key the HUD holds is taken from every app, so it holds this one only as long as the user does
     /// nothing else. Called by the fast timer: 0.03 s after the first other key the editor has its Enter. Without a
-    /// reading card it asks the system nothing.
+    /// Next dialog it asks the system nothing.
     func updateEnterNext() {
         let isOn = settings.isOn("ask.enterNext")
         // Turned off: nothing is held, and turning it on starts afresh
         if !isOn, enterNext.tracker.isBusy { enterNext.tracker = EnterNextTracker() }
-        let wanted = isOn && askIsReadingCard && !askID.isEmpty
+        let wanted = isOn && dialog.isNext && !dialog.id.isEmpty
         enterNext.listen(wanted) { [weak self] in self?.enterNextHearsClick($0, cameToHUD: $1) }
-        if wanted { enterNext.follow(card: askID) }
+        if wanted { enterNext.follow(dialog: dialog.id) }
         if wanted || enterNext.tracker.isBusy { enterNext.tracker.look(enterNextLook()) }
         enterNext.take(enterNext.tracker.takesEnter, now: actingClock())
-        askOK.showsKeyHint = enterNext.tracker.belongsToCard && enterNext.hasKey
+        dialog.okButton.showsKeyHint = enterNext.tracker.belongsToDialog && enterNext.hasKey
     }
 
-    /// An Enter reached the HUD: answer the card with it, or hand it on.
+    /// An Enter reached the HUD: answer the Dialog with it, or hand it on.
     ///
     /// @param keyCode - Which Enter: the app in front gets the same one.
     func enterPressed(_ keyCode: Int) {
         switch enterNext.tracker.press(enterNextLook()) {
-        case .answer: askOKTapped()
+        case .answer: dialogOKTapped()
         case .passOn:
             // Given back first: the Enter that is handed on would else come here again
             enterNext.take(false, now: actingClock())
             enterNext.passOn(keyCode)
         case .ignore: break
         }
-        askOK.showsKeyHint = false
+        dialog.okButton.showsKeyHint = false
     }
 
     private func enterNextLook() -> EnterNextTracker.Look {
         let allowed = EnterNextRule.isAllowed(optionOn: settings.isOn("ask.enterNext"), hudHidden: hudHidden, stopped: isStopOn(),
                                               performing: lastActivity == .performing,
                                               hudHasKeyboard: inputBox.surface.hasKeyboard || side.field.isOpen || isRecordingShortcut)
-        return EnterNextTracker.Look(card: askIsReadingCard && !askID.isEmpty ? askID : nil,
-                                     isReady: allowed && askInSight && askOK.isEnabled && !askIgnoresPress()
+        return EnterNextTracker.Look(dialog: dialog.isNext && !dialog.id.isEmpty ? dialog.id : nil,
+                                     isReady: allowed && dialogInSight && dialog.okButton.isEnabled && !dialogIgnoresPress()
                                          && enterNext.buttonsSeen == enterNext.buttonCount(),
                                      keys: enterNext.keyCount(), idle: enterNext.secondsSinceKey(), clicks: enterNext.clicks,
                                      isEnterDown: enterNext.isEnterDown())
     }
 
-    /// Sort one click: one in another app ends the card's turn, one on the card beside its buttons gives it back, and one
+    /// Sort one click: one in another app ends the Dialog's turn, one on the Dialog beside its buttons gives it back, and one
     /// elsewhere on the HUD, the Explainer included, changes nothing.
     ///
-    /// The number of the window that got it decides, not its place: an app's open menu can lie over the card.
+    /// The number of the window that got it decides, not its place: an app's open menu can lie over the Dialog.
     ///
-    /// @param cameToHUD - False for a click in another app, and for a press on the empty part of a card or a page: the window
+    /// @param cameToHUD - False for a click in another app, and for a press on the empty part of a Dialog or a page: the window
     ///   server takes that one for a drag of the HUD's window. It changes nothing.
     func enterNextHearsClick(_ event: NSEvent, cameToHUD: Bool) {
         let window = NSApp.window(withWindowNumber: event.windowNumber)
-        if cameToHUD, window === askPanel {
-            let root = askPanel.contentView
+        if cameToHUD, window === dialog.panel {
+            let root = dialog.panel.contentView
             let hit = root?.hitTest(root?.superview?.convert(event.locationInWindow, from: nil) ?? .zero)
-            if !(hit is NSButton) { enterNext.tracker.clickedCard(enterNextLook()) }
+            if !(hit is NSButton) { enterNext.tracker.clickedDialog(enterNextLook()) }
         } else if !cameToHUD, window == nil {
             enterNext.clicks += 1
         }

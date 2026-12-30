@@ -212,7 +212,7 @@ final class ActingLabel: NSView {
 /// Why it exists: with the screen border switched off on a narrow bar, nothing besides the red stop
 /// button said that the agent had the Mac. Fits inside the 36 pt of spare room in the 132 pt
 /// compact slot (left of the 88 pt stop button and 8 pt gap). Click-through like {@link ActingLabel}.
-final class CompactOwnershipMark: NSView {
+final class CompactActingMark: NSView {
     /// Width of the compact pill in points (leaves the 132 pt slot unchanged: 28 + 8 + 88 = 124 <= 132).
     static let width: CGFloat = 28
 
@@ -222,7 +222,7 @@ final class CompactOwnershipMark: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
         translatesAutoresizingMaskIntoConstraints = false
-        toolTip = "Claude が Mac を操作中"
+        helpText = "Claude が Mac を操作中"
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

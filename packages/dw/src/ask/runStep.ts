@@ -12,7 +12,7 @@ import { startStep, type StepGroup } from './stepGroup.ts'
 /** How often the wait looks whether its step has to give way. */
 const LOOK_MS = 50
 
-/** A prepared step on the card that waits for 次へ. */
+/** A prepared step on the Dialog that waits for 次へ. */
 export interface ArmedStep {
   step: PreparedStep
   /** What the step gives way to */
@@ -28,7 +28,7 @@ export interface ArmedStep {
  */
 export function givesWay(dw: Dw, status: GivesWay, what = 'did not run'): GivesWay {
   const reason = match(status)
-    .with(77, () => '⏭ superseded (newer card, another walkthrough or dw end)')
+    .with(77, () => '⏭ superseded (newer dialog, another walkthrough or dw end)')
     .with(130, () => '⏹ stopped by the user')
     .with(75, () => '✍️ the user is typing in the HUD')
     .with(76, () => '✍️ a new HUD message arrived')
@@ -42,8 +42,8 @@ const isGivesWay = (status: number): status is GivesWay => [75, 76, 77, 130].inc
 /**
  * Runs the step that 次へ was asked to run, and gives its status.
  *
- * It gives way to Stop, typing, a message, a newer card and another walkthrough, right before it starts and while it runs.
- * 次へ has answered the card by then: the agent is told to run the step itself, as one armed again would wait for a card that
+ * It gives way to Stop, typing, a message, a newer Dialog and another walkthrough, right before it starts and while it runs.
+ * 次へ has answered the Dialog by then: the agent is told to run the step itself, as one armed again would wait for a Dialog that
  * is gone (issue 182).
  *
  * @param atPress - What the look saw that found the press: typing can end before the look here, and the step must not run
@@ -53,10 +53,10 @@ export async function runStep(dw: Dw, armed: ArmedStep, atPress: GivesWay | unde
   const { step, wait } = armed
   const before = preparedStepStatus(dw, wait) || atPress
   if (before) return keptFromRunning(dw, step, before)
-  // Its words once more: a file gone since the card opened is said, not shown as text
+  // Its words once more: a file gone since the Dialog opened is said, not shown as text
   if ((await stepSource(dw, step, { words: '', source: '' })) === undefined) {
     dw.err(
-      '✗ it cannot run as given (above): the --then step did not run, and 次へ closed its card.\n' +
+      '✗ it cannot run as given (above): the --then step did not run, and 次へ closed its Dialog.\n' +
         `Fix: correct the step, then run it yourself now (dw ${step.kind} …).\n`,
     )
     return 2
@@ -68,7 +68,7 @@ export async function runStep(dw: Dw, armed: ArmedStep, atPress: GivesWay | unde
   if (status === 0) return 0
   if (isGivesWay(status)) givesWay(dw, status, 'was interrupted')
   else {
-    // The step's own status. Without a word it would read as an answer of the card (1) or as a closed HUD (3)
+    // The step's own status. Without a word it would read as an answer of the Dialog (1) or as a closed HUD (3)
     dw.err(
       `✗ the --then step ended with ${status} after 次へ: read its lines above, then check what the HUD shows.\n`,
     )
@@ -81,11 +81,11 @@ function keptFromRunning(dw: Dw, { kind }: PreparedStep, status: GivesWay): Give
   givesWay(dw, status)
   if (status === 76) {
     dw.err(
-      `Fix: 次へ closed its card: answer the message first, then run the step yourself (dw ${kind} …).\n`,
+      `Fix: 次へ closed its Dialog: answer the message first, then run the step yourself (dw ${kind} …).\n`,
     )
   } else if (status === 75) {
     dw.err(
-      `Fix: 次へ closed its card: wait for the user (dw gate) and read their message, then run the step yourself (dw ${kind} …).\n`,
+      `Fix: 次へ closed its Dialog: wait for the user (dw gate) and read their message, then run the step yourself (dw ${kind} …).\n`,
     )
   }
   return status

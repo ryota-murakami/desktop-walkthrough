@@ -16,6 +16,10 @@ _Avoid_: the process, the engine, the real one
 One guided tour of a piece of work, performed by a Session's agent for one user, from its start to a pause or its end.
 _Avoid_: demo, tour
 
+**Programming Walkthrough**:
+A Walkthrough about code: what a program does, a pull request, a debugger, a language, a framework. It explains with Annotations like any other, and it alone may ask the user whether 説明バナー shows beside the code too (`dw ask --banner`). A yes lasts until the Walkthrough ends.
+_Avoid_: code mode, code tour
+
 **Diff Walkthrough**:
 A Walkthrough of one pull request: the agent uses the app, and beside it the user sees the diff of each file the current action uses, with a count of the files shown so far.
 _Avoid_: PR tour, diff review (nobody approves a file in it)
@@ -25,7 +29,7 @@ The part of a Walkthrough when the agent drives the Mac. It starts with `dw act`
 _On screen_: 実演
 
 **Prepared step**:
-A Note, an Explainer page or a Pause the agent prepared while the user reads, which 次へ on the reading card starts without a new turn (`dw wait-user --read … --then note|explain|pause …`, or `dw wait-user --wait … --then …` on the reading card that stays open after a message). It leaves focus where it is, keeps 停止 on the Status bar until it ends, and gives way to Stop, typing, a message or a new card.
+A Note, an Explainer page or a Pause the agent prepared while the user reads, which 次へ on the Next dialog starts without a new turn (`dw wait-user --next … --then note|explain|pause …`, or `dw wait-user --wait … --then …` on the Next dialog that stays open after a message). It leaves focus where it is, keeps 停止 on the Status bar until it ends, and gives way to Stop, typing, a message or a new Dialog.
 
 **Record**:
 What a Walkthrough leaves behind so that it can be resumed or repeated: its pages, its journal and its handbook.
@@ -49,7 +53,7 @@ The short light of the whole Status bar when its words change. After a change of
 _On screen_: フラッシュ
 
 **Annotation**:
-A few words in a rounded block beside what they are about, written one character at a time, with a line to it and the Guide pointer on it. It moves with its target and leaves with it, takes no clicks or keys, and needs no Demonstration.
+A few words in a rounded block beside what they are about, written one character at a time, with a line to it and the Guide pointer on it. It moves with its target and leaves with it, takes no clicks or keys, and needs no Demonstration. A Walkthrough explains with Annotations; the Explainer and a Note come on top while the user has them on.
 _On screen_: 注釈
 _Avoid_: label, tooltip, callout, bubble
 
@@ -61,13 +65,13 @@ _Avoid_: fork cursor, fake cursor
 One sentence in an orange frame beside a Demonstration target. A Caption takes no clicks or keys.
 
 **Dimming**:
-The dark layer over the screen while a Prompt card or a Note explains something. Only the thing explained (a place in an app, or the Explainer for a card about its page), the card, the Note with its Code preview, the Status bar and a Mirror in use stay lit.
+The dark layer over the screen while a Dialog or a Note is about something on it. Only that thing (a place in an app, or the Explainer for a Dialog about its page), the Dialog, the Note with its Code preview, the Status bar and a Mirror in use stay lit.
 _On screen_: ほかを暗くする (its switch), 暗さ (its strength)
 _Avoid_: spotlight, overlay
 
 **Explainer**:
-The panel of numbered pages that carry the reasoning.
-_On screen_: 解説パネル (one page: 解説)
+The panel of numbered pages that carry the reasoning, while its switch in the Settings card is on.
+_On screen_: 解説パネル (one page: 解説), Explainer (its switch)
 
 **Reading mark**:
 What the user leaves on a block of a page (読んだ) or on a Note (理解した) to say that they read it.
@@ -86,9 +90,9 @@ The Explainer page of one action in a Diff Walkthrough: what the action does, th
 _Avoid_: diff panel (the Explainer is the panel), diff viewer
 
 **Note**:
-A short explanation shown beside the thing it explains. A link on a name or file range can show a Code preview. A Note that answers a question stays until the user closes it; the Notes on screen are the rows of one panel, one of them open, the others folded to their headers.
-_On screen_: メモ
-_Avoid_: popup, tooltip, banner
+A short explanation shown beside the thing it explains, only while its switch in the Settings card is on; it is off as installed. A link on a name or file range can show a Code preview. A Note that answers a question stays until the user closes it; the Notes on screen are the rows of one panel, one of them open, the others folded to their headers.
+_On screen_: 説明バナー (the switch has the same name)
+_Avoid_: popup, tooltip, メモ (its name on screen until issue 354)
 
 **Stepper**:
 The list at the top of a Note that is one step of a run: the steps explained so far in the order the code runs, the current one highlighted, the planned ones still to come. A press on an earlier step shows that step's text again.
@@ -112,17 +116,18 @@ _Avoid_: popup, tooltip, peek, hover card
 Concrete variable values shown inline at the end of code rows in an Explainer code block, a Code preview, or a Handout (authored in a ` ```values ` fence with `source: run | test | example`), stripped from copy and text selection.
 _Avoid_: inline comments, fake values, sample data
 
-**Prompt card**:
-The card that asks the user a question, or gives them a few sentences to read, and offers its answers.
-_On screen_: 確認, カード
-_Avoid_: dialog, prompt (alone: that word is the user's message, below)
+**Dialog**:
+The surface that asks the user one short thing and offers its answers (`dw ask`, `dw wait-user`). It holds no text to read and has no switch: without an answer the agent could not go on.
+_On screen_: ダイアログ
+_Avoid_: Prompt card (its name until issue 354), card, banner, prompt (that word is the user's message, below)
 
-**Reading card**:
-The Prompt card that waits until the user has read a page, a Note or the sentences on the card itself (`dw wait-user --read`). It offers 次へ and 読んでいます. The user asks a question in the Mirror's Input box, and the card stays open.
-_On screen_: カード
+**Next dialog**:
+The Dialog that waits until the user goes on: 次へ alone, in `dw`'s own words (`dw wait-user --next`). Beside a page or a Note it offers 読んでいます too. The user asks a question in the Mirror's Input box, and the Dialog stays open.
+_On screen_: ダイアログ
+_Avoid_: reading card (its name until issue 354)
 
 **Delivery line**:
-The words that say that a press or a Prompt is on its way, and then that it arrived. The Status bar shows them for both, the Mirror under each Prompt from the Input box.
+The words that say that a press or a Prompt is on its way, and then that it arrived. The Status bar shows them for both, the Mirror under each Prompt from the Input box, and the Explainer at its foot for a press on Explain.
 _On screen_: 送信中…, 届きました
 
 **Mirror**:
@@ -149,6 +154,11 @@ The standard macOS window with the HUD's icon, the version of the plugin it belo
 _On screen_: HUD について
 _Avoid_: version dialog, info panel
 
+**UI term label**:
+The small dark label beside a pointer that rests on the HUD: the name this glossary gives the part under it, and what a press there does. It comes while the setting `show UI term on hover` is on.
+_On screen_: show UI term on hover
+_Avoid_: tooltip (that is macOS's, which says only what a press does)
+
 **Screen border**:
 The glowing line around the screen while the agent operates the Mac. Without the Acting label and the Stop button it is a sample: the user is moving a slider of its settings.
 _On screen_: 枠 (its glow: 光)
@@ -172,6 +182,170 @@ The icon and words that stand in the Stop button's place the rest of the time an
 
 **Navigation**:
 What a surface shows, in each of its states, about where the user is (its Place) and what they can do next (its Next move). `references/hud.md` lists them in one table for each of eleven surfaces.
+
+### Parts of the surfaces
+
+A part is named with its surface before it: the Close button of the Mirror. The same kind of part has one name on every surface.
+
+**Grip**:
+The place marked `⠿`, or the header around it, that moves its surface with a drag.
+_Avoid_: drag handle
+
+**Resize handle**:
+An edge or a corner of a surface that a drag resizes it by.
+
+**Close button**:
+The `×` that takes its surface away.
+
+**Zoom buttons**:
+`−` and `＋` with the percentage between them, for the text size of the Mirror or the Explainer.
+_On screen_: 文字サイズ
+
+**Copy button**:
+The button that copies the code or the text it stands beside.
+
+**Sentence**:
+The words on the Status bar that say what the agent is doing.
+
+**Sentence icon**:
+The symbol before the Sentence while it says something of the HUD's own: a Stop, typing, a press on its way.
+_Avoid_: status icon (状態アイコン is the Menu bar item)
+
+**Answer buttons**:
+The two buttons after the Sentence that say how far an Answer is and open it.
+_On screen_: 質問の回答を準備中, 回答が届きました
+
+**Whole line button**:
+The `⌄` after a Sentence that did not fit. A press opens the Whole line.
+_On screen_: 全文を表示
+
+**Dialog button**:
+The button with the hand icon on the Status bar. It shows and hides the Dialog, and carries a dot while the Dialog waits out of sight.
+_On screen_: 確認の枠を表示／隠す
+_Avoid_: hand button
+
+**Explainer button**:
+The book on the Status bar that shows and hides the Explainer.
+_On screen_: 解説パネルを表示／隠す
+_Avoid_: book button, Explain button (that one is on a page)
+
+**Mirror button**:
+The speech bubbles on the Status bar that show and hide the Mirror. It carries a dot while a Draft waits.
+_On screen_: ミラーを表示／隠す
+_Avoid_: chat button
+
+**Settings button**:
+The sliders on the Status bar that open the Settings card.
+_On screen_: 設定
+
+**Compact acting mark**:
+The small blue mark that stands in for the Acting label on a narrow Status bar or under the notch.
+_Avoid_: compact blue mark, ownership mark
+
+**Page list button**:
+The button in the Explainer's header that lists its pages.
+_On screen_: 解説の一覧
+
+**Previous page button**, **Next page button**:
+`‹` and `›` in the Explainer's header.
+_On screen_: 前の解説, 次の解説
+
+**Back button**:
+`‹ … に戻る` over a Stacked page. It goes back to the page under it.
+
+**Read count**:
+How many Blocks of the page are read, in the Explainer's header: `✓ 4/9`.
+_Avoid_: chip, badge
+
+**Progress line**:
+The line under the Explainer's header that fills as the page is read.
+
+**Block**:
+One paragraph, list, code, table, quote or diagram of an Explainer page: what one Reading mark stands on.
+_On screen_: まとまり
+
+**Reading frame**:
+The frame around the Block the reader is at.
+_On screen_: 読んでいる場所の枠
+
+**Read button**:
+The button at the Reading frame that marks its Block and moves the frame to the next one.
+_On screen_: 読んだ
+
+**Reading rail**:
+The column of dots beside an Explainer page, one for each Block, with the read ones filled.
+
+**Note header**:
+The top row of a Note: its title, its lines of code and its Close button. It is the Note's Grip, and a press on a folded one opens that Note.
+
+**Understood button**:
+The button at the foot of a Note that leaves its Reading mark.
+_On screen_: 理解した
+
+**More line**:
+The line at the foot of a Note whose text goes on below.
+_On screen_: ↓ 続きがあります
+
+**Path button**:
+The file's path in the header of a Code preview. A press opens the file on GitHub.
+
+**Lines button**:
+The lines of the Code link in the header of a Code preview. A press scrolls back to them.
+_On screen_: リンクの行に戻る
+
+**Pin button**:
+The pin of a Code preview: pinned, the preview stays when the pointer leaves.
+_On screen_: コードをピン留め, ピン留めを外す
+
+**Editor buttons**:
+The icons of the running editors under the code of a Code preview. A press opens the file in that editor.
+_Avoid_: editor icons
+
+**OK button**, **No button**:
+The two answers of a Dialog. The agent writes their words; the OK button of a Next dialog reads 次へ, and it has no No button.
+
+**Feedback buttons**:
+The small buttons of a Dialog that tell the agent something and leave it open.
+_On screen_: 読んでいます (on a Next dialog)
+
+**Answer line**:
+The line of a Dialog that says how far the Answer to a question is, and opens it.
+
+**Mirror state**:
+The words in the Mirror's header that say whether the Session works or waits.
+_On screen_: ● 作業中, ○ 待機中（メッセージ待ち）, （Mod未接続）
+
+**New rows button**:
+The button over the Transcript when Rows came below what the user reads.
+_On screen_: ↓ 新しい行
+
+**Answer controls**:
+The row at the top of the Answers area: which Answer, how many are unread, and the buttons that page, widen and close it.
+
+**Footer**:
+The last line of the Mirror's page, as the terminal draws it: the permission mode, the key hints and the modes of the Session.
+
+**Height grip**:
+The strip over the Input box that makes it taller or lower.
+
+**Key hints**:
+The row under the text of the Input box that names its keys and says what happened to a Prompt.
+
+**Send button**:
+The button of the Input box that sends the Prompt.
+_On screen_: 送信 ⏎
+
+**Setting row**:
+One option of the Settings card with its control.
+
+**Clear banner**:
+The strip across a page or a Note when its last Reading mark is made.
+_Avoid_: toast
+
+**Achievement**:
+The pill that opens under the Status bar at a point worth marking: the first Block read, half a page, a whole page, the first Note.
+_On screen_: 実績
+_Avoid_: toast
 
 ### Debugging
 
@@ -206,7 +380,7 @@ The Session's conversation as an ordered list of Rows.
 _On screen_: 会話
 
 **Row**:
-One unit of the Transcript as the terminal draws it: a Prompt, a block of the agent's reply, a tool call with its result, a notice.
+One unit of the Transcript as the terminal draws it. There are eight kinds: **Prompt row**, **Reply row** (a block of the agent's reply), **Tool row** (a tool call with its result), **Tool group row** (calls drawn as one), **Command output row**, **Turn duration row**, **Notice row** and **Log row**.
 _Avoid_: entry, message, line
 
 **Spinner line**:

@@ -1,12 +1,13 @@
-// The last part of the acting check: the `Layout` menu and Default Layout (issue 14), W34 to W56 and W80 to W85,
-// and turning it off (issue 75), W72 to W79, read from the HUD's own objects and files. W41 to W43, W46 to W49,
-// W51, W52, W56, W76, W77 and the second half of W39 start this program once more as a first launch of the HUD on
-// scratch folders of their own (FirstLaunch.swift). The phase moves the bar to the top of the screen, so it runs last.
+// The `Layout` menu and Default Layout in the acting check (issue 14), W34 to W40, W44, W45, W50, W53 to W55, W80, W81 and
+// W85, and turning it off (issue 75), W72 to W79, read from the HUD's own objects and files. W76, W77, W287 and the second
+// half of W39 start this program once more as a first launch of the HUD on scratch folders of their own; the cases about
+// the first launch itself are a phase of their own (FirstLaunch.swift). This phase moves the bar to the top of the screen,
+// so it begins the second part.
 import AppKit
 import QuartzCore
 @testable import StatusHUD
 
-/// The Layout menu needs a display update after the card opens and before the check clicks it.
+/// The Layout menu needs a display update after the Settings card opens and before the check clicks it.
 private final class LayoutMenuFrame: NSObject {
     private(set) var ready = false
 
@@ -71,7 +72,7 @@ extension ActingCheck {
     @discardableResult
     func chooseLayout(_ name: String) -> Bool {
         guard let choice = layoutRow?.choice else { return false }
-        // If opening the card takes a whole animation, choosing in the same display update
+        // If opening the Settings card takes a whole animation, choosing in the same display update
         // can make AppKit jump straight to the end. Wait for the menu before the click.
         let frame = LayoutMenuFrame()
         let link = choice.displayLink(target: frame, selector: #selector(LayoutMenuFrame.displayed))
@@ -143,8 +144,8 @@ extension ActingCheck {
         spin(0.05)
     }
 
-    /// The `Layout` menu and Default Layout: W45, W44, W34 to W37, W40, W38, W55, W39, W50, W54, W53, W85, W119, W121, W80, W81, turning it off
-    /// (W72 to W79), then the first launches (W41 to W43, W51, W52, W46 to W49, W56, W82 to W84).
+    /// The `Layout` menu and Default Layout: W45, W44, W34 to W37, W40, W38, W55, W39, W50, W54, W53, W85, W119, W121, W495, W496, W80, W81, turning it off
+    /// (W72 to W79).
     func phaseLayout() {
         symbolsExist()
         noticeLasts()
@@ -155,21 +156,21 @@ extension ActingCheck {
         resetPutsTheBarInTheLayout()
         resetClearsTheOtherSurfaces()
         noteLeavesTheStrip()
-        placedCardStaysUnderTheBar()
-        placedCardStaysUnderTheBarAcrossDismissal()
-        draggedCardStays()
+        placedDialogStaysUnderTheBar()
+        placedDialogStaysUnderTheBarAcrossDismissal()
+        draggedDialogStays()
         settingsCardOnTheScreen()
-        clearSurfacesMirrorAndPromptCard()
+        settingsCardRows()
+        clearSurfacesMirrorAndDialog()
         surfacesAndDragsUnderTheBar()
         turningTheLayoutOff()
-        firstLaunches()
     }
 
     // MARK: the menu
 
     private func symbolsExist() {
         // Value: protects=issue 14: the symbols of the Layout section and of its row exist on this system, so the
-        //   card shows them and not an empty space;
+        //   Settings card shows them and not an empty space;
         //   fails_when=a symbol name is misspelt or missing on the macOS the check runs on;
         //   why_new=the section and the row are new;
         //   seam=none;
@@ -199,25 +200,25 @@ extension ActingCheck {
         reach { self.hud.lastActivity == .waiting }
         // Act
         hud.showLayoutNotice(.applied)
-        let shown = reach { self.hud.label.stringValue == Self.noticeLine }
+        let shown = reach { self.hud.sentenceLabel.stringValue == Self.noticeLine }
         clock.now += 3.9
         spin(0.3)
-        let atAlmostFour = hud.label.stringValue
+        let atAlmostFour = hud.sentenceLabel.stringValue
         clock.now += 0.2
-        let gone = reach { self.hud.label.stringValue == "The acting check is running" }
+        let gone = reach { self.hud.sentenceLabel.stringValue == "The acting check is running" }
         // Assert
-        w44.isTrue(shown, found: "the status line: \(hud.label.stringValue)", expected: Self.noticeLine)
+        w44.isTrue(shown, found: "the status line: \(hud.sentenceLabel.stringValue)", expected: Self.noticeLine)
         w44.equal(atAlmostFour, Self.noticeLine, "the status line 3.9 s later")
-        w44.isTrue(gone, found: "the status line 4.1 s later: \(hud.label.stringValue)", expected: "the agent's line again, The acting check is running")
+        w44.isTrue(gone, found: "the status line 4.1 s later: \(hud.sentenceLabel.stringValue)", expected: "the agent's line again, The acting check is running")
         // Act: the sentence again, and a narration 0 s later
         hud.showLayoutNotice(.applied)
-        reach { self.hud.label.stringValue == Self.noticeLine }
+        reach { self.hud.sentenceLabel.stringValue == Self.noticeLine }
         try? "A narration".write(toFile: statusPath, atomically: true, encoding: .utf8)
-        let narrated = reach { self.hud.label.stringValue == "A narration" }
+        let narrated = reach { self.hud.sentenceLabel.stringValue == "A narration" }
         // Assert
-        w44.isTrue(narrated, found: "the status line after a narration: \(hud.label.stringValue)", expected: "A narration, at once")
+        w44.isTrue(narrated, found: "the status line after a narration: \(hud.sentenceLabel.stringValue)", expected: "A narration, at once")
         try? "The acting check is running".write(toFile: statusPath, atomically: true, encoding: .utf8)
-        reach { self.hud.label.stringValue == "The acting check is running" }
+        reach { self.hud.sentenceLabel.stringValue == "The acting check is running" }
         report.record("W44", "the status line says Default Layout を適用しました（設定 → Layout） for 4 seconds, or until the agent's next narration", w44)
     }
 
@@ -231,14 +232,14 @@ extension ActingCheck {
         //   fails_when=the section is not first or has another row, the row shows the stored value instead of where the
         //   bar is, the checkmark stays after a drag, or the menu lists anything but Default Layout and the item that
         //   turns it off under a separator;
-        //   why_new=the card had no Layout section and no kind of row that names an option; issue 75 added the item that
+        //   why_new=the Settings card had no Layout section and no kind of row that names an option; issue 75 added the item that
         //   turns the layout off;
-        //   seam=the HUD's own toggleSettings opens the card; the option is chosen with the menu's
+        //   seam=the HUD's own toggleSettings opens the Settings card; the option is chosen with the menu's
         //   performActionForItem, which is what a click on the item calls; the drag is the window's origin set, which
         //   reaches the same delegate calls as a drag by the grip;
         //   no_claim=the menu drawn and clicked with the real pointer (in the VM nothing is pressed on screen), and what
         //   VoiceOver reads aloud (the check reads the accessibility label and value only)
-        // W34. Arrange: the bar at the fixture's place, low on the screen. Act: the settings button opens the card;
+        // W34. Arrange: the bar at the fixture's place, low on the screen. Act: the settings button opens the Settings card;
         //   detail=its one row, titled `Layout`, has a pull-down of the リセット button's size and style, named
         //   `Layout` for assistive tools, whose menu lists `Default Layout` and, under a separator, `解除（前の配置に戻す）`
         let before = hud.panel.frame
@@ -250,9 +251,9 @@ extension ActingCheck {
         let titles = firstRow.map { views(NSTextField.self, in: $0).map(\.stringValue) } ?? []
         let resetButton = hud.settingsCard.list?.row("bar.reset").flatMap { views(NSButton.self, in: $0).first }
         // Assert
-        w34.equal(heading, "Layout", "the card's first section heading")
+        w34.equal(heading, "Layout", "the Settings card's first section heading")
         w34.equal(SettingsStore.registry.filter { $0.section == "layout" }.map(\.id), ["layout.name"], "the rows of the section")
-        w34.equal(firstRow?.setting.id, "layout.name", "the card's first row")
+        w34.equal(firstRow?.setting.id, "layout.name", "the Settings card's first row")
         w34.isTrue(titles.contains("Layout"), found: "the row's texts \(titles)", expected: "the title Layout")
         w34.equal(layoutRow?.choice?.pullsDown, true, "the row's control is a pull-down button")
         w34.equal([layoutRow?.choice?.bezelStyle == resetButton?.bezelStyle, layoutRow?.choice?.controlSize == resetButton?.controlSize], [true, true],
@@ -276,7 +277,7 @@ extension ActingCheck {
         // W36. Value: protects=issue 14: the choice closes the settings card, and the bar moves to its new place in steps
         //   (it is seen between the old and the new place within 0.3 s) and gets there; U483 holds the move's 0.25 s,
         //   since a clock read here would also count a timer that a busy runner fires late;
-        //   fails_when=the card stays open on a bar that moved away, the bar jumps, or it never reaches its new place;
+        //   fails_when=the Settings card stays open on a bar that moved away, the bar jumps, or it never reaches its new place;
         //   why_new=nothing moved the surfaces on its own before;
         //   seam=the bar's frame read on each resize and every 10 ms while AppKit animates the window, and the time from
         //   the choice until the HUD has no move of the surfaces left;
@@ -302,7 +303,7 @@ extension ActingCheck {
         w35.equal([bar.minX, bar.width], [screen?.frame.minX ?? -1, screen?.frame.width ?? -1], "the bar's left edge and width against the screen's")
         w35.equal(hud.stopButton.frame.height, CGFloat(barControlHeight(Double(bar.height))), "the controls laid out for the bar's height (the stop button)")
         report.record("W35", "choosing Default Layout puts the Status bar directly under the menu bar, across the screen, as high as the menu bar", w35)
-        // Assert (W36): the card closed with the choice; the bar was seen between its two places and reached the new one
+        // Assert (W36): the Settings card closed with the choice; the bar was seen between its two places and reached the new one
         w36.equal(closedAtOnce, true, "the settings card closed when the option was chosen")
         let between = seen.filter { !same($0, before) && !same($0, target) && $0.minY > min(before.minY, target.minY) && $0.minY < max(before.minY, target.minY) }
         w36.isTrue(!between.isEmpty, found: "frames seen in 0.3 s: \(Set(seen.map { "\($0)" }).count) different, none between \(before) and \(target)",
@@ -332,7 +333,7 @@ extension ActingCheck {
         w37.equal(file["bottom"] as? Int, Int((screenFrame.maxY - (screen?.visibleFrame.minY ?? 0)).rounded(.down)), "bottom above the Dock")
         w37.equal(file["primary"] as? Bool, true, "primary")
 
-        // W34, second half. Act: the card again, with the bar in the layout
+        // W34, second half. Act: the Settings card again, with the bar in the layout
         hud.toggleSettings()
         reach { self.hud.settingsCard.isOpen }
         // Assert
@@ -373,7 +374,7 @@ extension ActingCheck {
         //   the upper edge to the bar's, but the Mirror keeps the height worked out from 33 pt under the screen's top,
         //   less what lay under the bar; or its header lies under the bar;
         //   why_new=the Mirror's default frame never knew where the bar was;
-        //   seam=settings.perform, as the card's リセット button calls it;
+        //   seam=settings.perform, as the Settings card's リセット button calls it;
         //   no_claim=a screen with a menu bar of 38 pt (the VM's is smaller)
         report.test("W40", "with the bar in Default Layout, ミラー → 位置とサイズ → リセット puts the Mirror's upper edge at the bar's lower edge, as high as half the room under it") { expect in
             // Arrange: the bar in the layout
@@ -415,7 +416,7 @@ extension ActingCheck {
             let frame = hud.panel.frame
             hud.resizeBarHeight(to: NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height))
             hud.box.layoutSubtreeIfNeeded()
-            let buttons: [(String, NSView)] = [("解説", hud.explainButton), ("ミラー", hud.mirrorButton), ("設定", hud.settingsButton),
+            let buttons: [(String, NSView)] = [("解説", hud.explainerButton), ("ミラー", hud.mirrorButton), ("設定", hud.settingsButton),
                                                ("停止", hud.stopButton), ("plate", hud.actingLabel), ("badge", hud.stateBadge)]
             // Assert: the heights
             w38.equal(hud.panel.frame.height, height, "bar height")
@@ -426,7 +427,7 @@ extension ActingCheck {
                     w38.equal(view.frame.height, 30, "\(name)'s height on a bar of 38 pt")
                 }
             }
-            w38.isTrue(hud.label.font.pointSize >= 13, found: "the status line's type \(hud.label.font.pointSize) pt on a bar of \(height) pt", expected: "13 pt or more")
+            w38.isTrue(hud.sentenceLabel.font.pointSize >= 13, found: "the status line's type \(hud.sentenceLabel.font.pointSize) pt on a bar of \(height) pt", expected: "13 pt or more")
             // Act and assert: a press 1 pt inside each edge of 停止 and of the settings button
             for (name, button) in [("停止", hud.stopButton as NSView), ("設定", hud.settingsButton as NSView)] {
                 for edge in ["top", "bottom"] {
@@ -447,7 +448,7 @@ extension ActingCheck {
                 }
             }
             // Assert: the top edge over the status line still takes the pointer for the height handle
-            let status = hud.screenRect(of: hud.label)
+            let status = hud.screenRect(of: hud.sentenceLabel)
             w38.equal(hud.barHeightHandle(at: NSPoint(x: status.midX, y: hud.panel.frame.maxY - 1)) === hud.barTopHandle, true,
                       "the top handle 1 pt under the bar's top edge over the status line")
         }
@@ -511,7 +512,7 @@ extension ActingCheck {
                                found: "the resize cursor 1 pt inside the \(edge) edge of \(name) on a bar of \(height) pt",
                                expected: "the arrow there, where a press reaches the button")
                     // Assert: beside the buttons, on the same edge, it does
-                    let status = hud.screenRect(of: hud.label)
+                    let status = hud.screenRect(of: hud.sentenceLabel)
                     if let asked = cursors(at: NSPoint(x: status.midX, y: point.y)) {
                         beside += 1
                         w55.isTrue(asked.entered === asked.handle.hoverCursor && asked.moved === asked.handle.hoverCursor,
@@ -539,7 +540,7 @@ extension ActingCheck {
         //   fails_when=resetBarFrame or placeStatusBar keeps the bottom centre, or the reset leaves hud-position alone
         //   (which the next launch reads as an earlier version's place, 1240 by 60);
         //   why_new=the reset and the first place were the bottom centre;
-        //   seam=settings.perform, as the card's リセット button calls it; a first launch of this program on a folder of
+        //   seam=settings.perform, as the Settings card's リセット button calls it; a first launch of this program on a folder of
         //   its own (FirstLaunch.swift) for the HUD with no saved frame, its settings saying the layout was applied;
         //   no_claim=a screen other than the main one
         report.test("W39", "位置と幅 → リセット puts the bar in Default Layout, and a HUD with no saved frame starts there") { expect in
@@ -571,7 +572,7 @@ extension ActingCheck {
         //   fails_when=the reset leaves the Explainer under the bar, saves a frame for a default-frame
         //   Explainer, fails to update a saved explain-frame, or rewrites mirror-frame;
         //   why_new=W39 reads the bar alone after the reset;
-        //   seam=settings.perform, as the card's リセット button calls it; explain.reset gives the Explainer its default frame;
+        //   seam=settings.perform, as the Settings card's リセット button calls it; explain.reset gives the Explainer its default frame;
         //   detail=位置と幅 → リセット moves the Explainer out from under the bar as choosing Default Layout does (its upper
         //   edge to the bar's lower edge, its lower edge kept, `explain-frame` written), and leaves a Mirror the strip
         //   does not touch and its file alone (`HUD.clearSurfaces`, one step for both)
@@ -618,7 +619,7 @@ extension ActingCheck {
         //   no_claim=dw's own note page and its text (the page stands in for it), a Note the user dragged (it keeps its
         //   top-left corner, under the usable frame's top), and the reset's path into the layout (the same step moves it);
         //   detail=a Note open near the top of the screen when Default Layout is chosen is placed again with its upper
-        //   edge at or under the bar's lower edge (`NotePopup.placeAgain`, called by `HUD.clearSurfaces`)
+        //   edge at or under the bar's lower edge (`NotePanel.placeAgain`, called by `HUD.clearSurfaces`)
         report.test("W54", "a Note open at the top of the screen when Default Layout is chosen is placed again under the bar") { expect in
             // Arrange: the bar low on the screen, and a Note beside a line near the top of the screen
             placeBar(x: home.minX, y: home.minY, width: home.width)
@@ -630,14 +631,14 @@ extension ActingCheck {
             try? page.write(toFile: notePagePath, atomically: true, encoding: .utf8)
             try? "{\"id\": \"layout-note\", \"title\": \"Note\", \"width\": 360, \"anchor\": [120, 40, 200, 20]}"
                 .write(toFile: notePath, atomically: true, encoding: .utf8)
-            let shown = reach(within: 10) { self.hud.notePopup.panel.isVisible }
-            let before = hud.notePopup.panel.frame
+            let shown = reach(within: 10) { self.hud.notePanel.panel.isVisible }
+            let before = hud.notePanel.panel.frame
             // Act: Default Layout chosen, as the Layout row chooses it
             settings.set("layout.name", 0)
             settings.perform("layout.name")
             let inLayout = reachLayout()
             spin(0.3)
-            let bar = hud.panel.frame, note = hud.notePopup.panel.frame
+            let bar = hud.panel.frame, note = hud.notePanel.panel.frame
             // Assert
             expect.equal([shown, inLayout], [true, true], "the Note shown, and the bar in the layout")
             expect.isTrue(before.maxY > bar.minY, found: "the Note's upper edge at \(before.maxY) before, the bar's lower edge at \(bar.minY)",
@@ -646,160 +647,160 @@ extension ActingCheck {
                           expected: "at or under the bar's lower edge")
             // The Note goes, as it goes when dw note --clear removes its file
             try? FileManager.default.removeItem(atPath: notePath)
-            reach { !self.hud.notePopup.panel.isVisible }
+            reach { !self.hud.notePanel.panel.isVisible }
         }
     }
 
-    private func placedCardStaysUnderTheBar() {
-        // Value: protects=issue 14: a Prompt card the user placed right under the bar keeps its upper edge at or under the
+    private func placedDialogStaysUnderTheBar() {
+        // Value: protects=issue 14: a Dialog the user placed right under the bar keeps its upper edge at or under the
         //   bar's lower edge when a longer question makes it taller (it grows down, keeping its side);
-        //   fails_when=askFrame takes a saved ask-position as it is, so the taller card keeps its lower edge and grows up
+        //   fails_when=dialogFrame takes a saved ask-position as it is, so the taller Dialog keeps its lower edge and grows up
         //   into the bar's strip;
-        //   why_new=the cases of the layout placed cards of one height only;
-        //   seam=ask.json written as `dw ask` writes it, ask-position as a drag leaves it; the HUD's own refresh places the card;
-        //   no_claim=a card parked past the screen's edge (it is left there, as before), and the drag itself;
-        //   detail=a Prompt card placed right under the bar keeps its upper edge at or under the bar's lower edge, and
-        //   its side, when a longer question makes it taller (`HUD.askFrame`: a card placed under the usable frame's
+        //   why_new=the cases of the layout placed Dialogs of one height only;
+        //   seam=ask.json written as `dw ask` writes it, ask-position as a drag leaves it; the HUD's own refresh places the Dialog;
+        //   no_claim=a Dialog parked past the screen's edge (it is left there, as before), and the drag itself;
+        //   detail=a Dialog placed right under the bar keeps its upper edge at or under the bar's lower edge, and
+        //   its side, when a longer question makes it taller (`HUD.dialogFrame`: a Dialog placed under the usable frame's
         //   top grows down)
-        report.test("W53", "a Prompt card placed right under the bar keeps its upper edge there when a longer question makes it taller") { expect in
-            // Arrange: the bar in the layout, a one-line question, and the card dragged right under the bar
+        report.test("W53", "a Dialog placed right under the bar keeps its upper edge there when a longer question makes it taller") { expect in
+            // Arrange: the bar in the layout, a one-line question, and the Dialog dragged right under the bar
             if !hud.isInDefaultLayout {
                 settings.perform("layout.name")
                 reachLayout()
             }
             let bar = hud.panel.frame
-            try? "{\"id\": \"layout-1\", \"text\": \"短い質問\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-            reach(within: 5) { self.hud.askPanel.isVisible }
-            let short = hud.askPanel.frame.height
+            try? "{\"id\": \"layout-1\", \"text\": \"短い質問\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            reach(within: 5) { self.hud.dialog.panel.isVisible }
+            let short = hud.dialog.panel.frame.height
             let place = NSPoint(x: bar.minX + 200, y: bar.minY - short)
-            try? "\(place.x),\(place.y)".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
-            let placed = reach { self.hud.askPanel.frame.origin == place }
+            try? "\(place.x),\(place.y)".write(toFile: dialogPositionPath, atomically: true, encoding: .utf8)
+            let placed = reach { self.hud.dialog.panel.frame.origin == place }
             // Act: a question three lines long
             let long = String(repeating: "長い質問の文が三行に折り返されるまで続きます。", count: 5)
-            try? "{\"id\": \"layout-2\", \"text\": \"\(long)\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-            let grew = reach(within: 5) { self.hud.askPanel.frame.height > short + 20 }
-            let card = hud.askPanel.frame
+            try? "{\"id\": \"layout-2\", \"text\": \"\(long)\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            let grew = reach(within: 5) { self.hud.dialog.panel.frame.height > short + 20 }
+            let dialog = hud.dialog.panel.frame
             // Assert
-            expect.equal([placed, grew], [true, true], "the card placed under the bar, and taller for the longer question")
-            expect.isTrue(card.maxY <= bar.minY + 0.5, found: "the card's upper edge at \(card.maxY), the bar's lower edge at \(bar.minY)",
+            expect.equal([placed, grew], [true, true], "the Dialog placed under the bar, and taller for the longer question")
+            expect.isTrue(dialog.maxY <= bar.minY + 0.5, found: "the Dialog's upper edge at \(dialog.maxY), the bar's lower edge at \(bar.minY)",
                           expected: "at or under the bar's lower edge")
-            expect.equal(card.minX, place.x, "the card's left edge (its side kept)")
-            // The question goes, and the card follows the bar again
-            try? FileManager.default.removeItem(atPath: askPath)
-            try? FileManager.default.removeItem(atPath: askPositionPath)
-            reach { !self.hud.askPanel.isVisible }
+            expect.equal(dialog.minX, place.x, "the Dialog's left edge (its side kept)")
+            // The question goes, and the Dialog follows the bar again
+            try? FileManager.default.removeItem(atPath: dialogPath)
+            try? FileManager.default.removeItem(atPath: dialogPositionPath)
+            reach { !self.hud.dialog.panel.isVisible }
         }
     }
 
-    private func placedCardStaysUnderTheBarAcrossDismissal() {
+    private func placedDialogStaysUnderTheBarAcrossDismissal() {
         // Value: protects=issue 22 review: removing ask.json between questions (as dw ask does after each answer)
-        //   preserves askUnparkedOrigin, so a taller follow-up question at a saved ask-position right under the
+        //   preserves dialog.unparkedOrigin, so a taller follow-up question at a saved ask-position right under the
         //   bar grows down under the bar with OK/キャンセル enabled instead of parking across the bar;
-        //   fails_when=updateAsk clears askUnparkedOrigin when !exists(askPath);
+        //   fails_when=updateDialog clears dialog.unparkedOrigin when !exists(dialogPath);
         //   why_new=W53 overwrote ask.json in place without deleting it between questions;
-        //   seam=ask.json written, removed, and written again; the HUD's own refresh places the card
-        report.test("W85", "a Prompt card placed right under the bar still grows down under the bar with buttons enabled on a taller follow-up after ask.json was removed") { expect in
+        //   seam=ask.json written, removed, and written again; the HUD's own refresh places the Dialog
+        report.test("W85", "a Dialog placed right under the bar still grows down under the bar with buttons enabled on a taller follow-up after ask.json was removed") { expect in
             // Arrange: bar in Default Layout, 1-line question placed right under the bar
             if !hud.isInDefaultLayout {
                 settings.perform("layout.name")
                 reachLayout()
             }
             let bar = hud.panel.frame
-            try? "{\"id\": \"seq-1\", \"text\": \"短い質問\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-            reach(within: 5) { self.hud.askPanel.isVisible }
-            let short = hud.askPanel.frame.height
+            try? "{\"id\": \"seq-1\", \"text\": \"短い質問\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            reach(within: 5) { self.hud.dialog.panel.isVisible }
+            let short = hud.dialog.panel.frame.height
             let place = NSPoint(x: bar.minX + 200, y: bar.minY - short)
-            try? "\(place.x),\(place.y)".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
-            let placed = reach { self.hud.askPanel.frame.origin == place }
+            try? "\(place.x),\(place.y)".write(toFile: dialogPositionPath, atomically: true, encoding: .utf8)
+            let placed = reach { self.hud.dialog.panel.frame.origin == place }
             // Act: question 1 answered/dismissed (ask.json removed), then a 3-line follow-up arrives
-            try? FileManager.default.removeItem(atPath: askPath)
-            let dismissed = reach(within: 5) { !self.hud.askPanel.isVisible }
+            try? FileManager.default.removeItem(atPath: dialogPath)
+            let dismissed = reach(within: 5) { !self.hud.dialog.panel.isVisible }
             let long = String(repeating: "長い質問の文が三行に折り返されるまで続きます。", count: 5)
-            try? "{\"id\": \"seq-2\", \"text\": \"\(long)\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-            let reappeared = reach(within: 5) { self.hud.askPanel.isVisible && self.hud.askPanel.frame.height > short + 20 }
-            let card = hud.askPanel.frame
+            try? "{\"id\": \"seq-2\", \"text\": \"\(long)\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            let reappeared = reach(within: 5) { self.hud.dialog.panel.isVisible && self.hud.dialog.panel.frame.height > short + 20 }
+            let dialog = hud.dialog.panel.frame
             // Assert: grew down under the bar, unparked, buttons enabled
             expect.equal([placed, dismissed, reappeared], [true, true, true], "placed under bar, dismissed, and taller follow-up shown")
-            expect.isTrue(card.maxY <= bar.minY + 0.5, found: "card maxY \(card.maxY), bar minY \(bar.minY)",
+            expect.isTrue(dialog.maxY <= bar.minY + 0.5, found: "Dialog maxY \(dialog.maxY), bar minY \(bar.minY)",
                           expected: "follow-up upper edge at or under bar lower edge")
-            expect.equal(card.minX, place.x, "follow-up keeps its left edge")
-            expect.equal([hud.askOK.isEnabled, hud.askNo.isEnabled], [true, true], "OK and キャンセル stay enabled (card is not parked)")
+            expect.equal(dialog.minX, place.x, "follow-up keeps its left edge")
+            expect.equal([hud.dialog.okButton.isEnabled, hud.dialog.noButton.isEnabled], [true, true], "OK and キャンセル stay enabled (Dialog is not parked)")
             // Clean up
-            try? FileManager.default.removeItem(atPath: askPath)
-            try? FileManager.default.removeItem(atPath: askPositionPath)
-            reach { !self.hud.askPanel.isVisible }
+            try? FileManager.default.removeItem(atPath: dialogPath)
+            try? FileManager.default.removeItem(atPath: dialogPositionPath)
+            reach { !self.hud.dialog.panel.isVisible }
         }
     }
 
-    private func draggedCardStays() {
+    private func draggedDialogStays() {
         // Value: protects=issue 84, the approval prompt covered the title of the page being read: it followed the bar and
-        //   could not be moved. Its left part is the card's drag handle; a card moved there is kept in ask-position at the
+        //   could not be moved. Its left part is the Dialog's Grip; a Dialog moved there is kept in ask-position at the
         //   HUD's next refresh, stays where it was put, and the next question opens there;
-        //   fails_when=the left part of the card is no drag handle (a label or a button takes the press), updateAsk takes
-        //   the moved card back to the bar, or writes no ask-position, or a new question opens by the bar again;
+        //   fails_when=the left part of the Dialog is no Grip (a label or a button takes the press), updateDialog takes
+        //   the moved Dialog back to the bar, or writes no ask-position, or a new question opens by the bar again;
         //   why_new=W53 writes ask-position itself (its no_claim: the drag);
-        //   seam=the card's own hitTest 10 pt from its left edge; the window's origin set as a drag of the window server
-        //   leaves it (AskGrip calls performDrag, which returns at once); ask.json written as dw ask writes it;
+        //   seam=the Dialog's own hitTest 10 pt from its left edge; the window's origin set as a drag of the window server
+        //   leaves it (DialogGrip calls performDrag, which returns at once); ask.json written as dw ask writes it;
         //   no_claim=the drag by the real pointer, and the reset in the settings (W80 and W81 rewrite ask-position)
-        report.test("W119", "a Prompt card dragged by its left part stays where it was put, and the next question opens there") { expect in
+        report.test("W119", "a Dialog dragged by its left part stays where it was put, and the next question opens there") { expect in
             // Arrange: no saved place, a question by the bar
-            try? FileManager.default.removeItem(atPath: askPositionPath)
-            hud.resetAskPosition()
-            try? "{\"id\": \"drag-1\", \"text\": \"確認の質問\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-            let opened = reach(within: 5) { self.hud.askPanel.isVisible && self.hud.askID == "drag-1" }
-            let card = hud.askPanel.frame
+            try? FileManager.default.removeItem(atPath: dialogPositionPath)
+            hud.resetDialogPosition()
+            try? "{\"id\": \"drag-1\", \"text\": \"確認の質問\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            let opened = reach(within: 5) { self.hud.dialog.panel.isVisible && self.hud.dialog.id == "drag-1" }
+            let dialog = hud.dialog.panel.frame
             guard let screen = NSScreen.main else {
                 expect.isTrue(false, found: "no display", expected: "the built-in display")
                 return
             }
             let usable = hud.usableFrame(of: screen)
-            // Act: what a press 10 pt from the card's left edge reaches
-            let root = hud.askPanel.contentView
+            // Act: what a press 10 pt from the Dialog's left edge reaches
+            let root = hud.dialog.panel.contentView
             root?.layoutSubtreeIfNeeded()
-            let press = NSPoint(x: 10, y: card.height / 2)
+            let press = NSPoint(x: 10, y: dialog.height / 2)
             let pressed = root.flatMap { $0.hitTest($0.superview?.convert(press, from: nil) ?? press) }
-            // Act: the card moved to the middle of the screen, as the window server's drag leaves it
-            let target = NSPoint(x: (usable.midX - card.width / 2).rounded(), y: (usable.midY - card.height / 2).rounded())
-            hud.askPanel.setFrameOrigin(target)
+            // Act: the Dialog moved to the middle of the screen, as the window server's drag leaves it
+            let target = NSPoint(x: (usable.midX - dialog.width / 2).rounded(), y: (usable.midY - dialog.height / 2).rounded())
+            hud.dialog.panel.setFrameOrigin(target)
             let kept = reach { self.hud.savedAskOrigin().map { abs($0.x - target.x) <= 1 && abs($0.y - target.y) <= 1 } ?? false }
             spin(0.3)
-            let stayed = hud.askPanel.frame.origin
+            let stayed = hud.dialog.panel.frame.origin
             // Act: the question answered, and the next one
-            try? FileManager.default.removeItem(atPath: askPath)
-            reach { !self.hud.askPanel.isVisible }
-            try? "{\"id\": \"drag-2\", \"text\": \"次の質問\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-            let reopened = reach(within: 5) { self.hud.askPanel.isVisible && self.hud.askID == "drag-2" }
-            let next = hud.askPanel.frame.origin
+            try? FileManager.default.removeItem(atPath: dialogPath)
+            reach { !self.hud.dialog.panel.isVisible }
+            try? "{\"id\": \"drag-2\", \"text\": \"次の質問\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            let reopened = reach(within: 5) { self.hud.dialog.panel.isVisible && self.hud.dialog.id == "drag-2" }
+            let next = hud.dialog.panel.frame.origin
             // Assert
-            expect.equal(opened, true, "the first question's card came up")
-            expect.isTrue(pressed.map { $0 === hud.askGrip || $0.isDescendant(of: hud.askGrip) } ?? false,
-                          found: "\(String(describing: pressed.map { type(of: $0) })) 10 pt from the card's left edge", expected: "the card's drag handle (AskGrip)")
-            expect.equal(kept, true, "ask-position holds the place the card was moved to")
-            expect.isTrue(abs(stayed.x - target.x) <= 1 && abs(stayed.y - target.y) <= 1, found: "the card at \(stayed) after a refresh",
+            expect.equal(opened, true, "the first question's Dialog came up")
+            expect.isTrue(pressed.map { $0 === hud.dialog.grip || $0.isDescendant(of: hud.dialog.grip) } ?? false,
+                          found: "\(String(describing: pressed.map { type(of: $0) })) 10 pt from the Dialog's left edge", expected: "the Dialog's Grip (DialogGrip)")
+            expect.equal(kept, true, "ask-position holds the place the Dialog was moved to")
+            expect.isTrue(abs(stayed.x - target.x) <= 1 && abs(stayed.y - target.y) <= 1, found: "the Dialog at \(stayed) after a refresh",
                           expected: "where it was put, \(target)")
-            expect.equal(reopened, true, "the next question's card came up")
-            expect.isTrue(abs(next.x - target.x) <= 1 && abs(next.y - target.y) <= 1, found: "the next card at \(next)", expected: "where the last one was put, \(target)")
-            // The card follows the bar again
-            try? FileManager.default.removeItem(atPath: askPath)
-            try? FileManager.default.removeItem(atPath: askPositionPath)
-            hud.resetAskPosition()
-            reach { !self.hud.askPanel.isVisible }
+            expect.equal(reopened, true, "the next question's Dialog came up")
+            expect.isTrue(abs(next.x - target.x) <= 1 && abs(next.y - target.y) <= 1, found: "the next Dialog at \(next)", expected: "where the last one was put, \(target)")
+            // The Dialog follows the bar again
+            try? FileManager.default.removeItem(atPath: dialogPath)
+            try? FileManager.default.removeItem(atPath: dialogPositionPath)
+            hud.resetDialogPosition()
+            reach { !self.hud.dialog.panel.isVisible }
         }
     }
 
     private func settingsCardOnTheScreen() {
         // Value: protects=issue 84, the settings card opened outside the screen: it always opened above the bar, and the
-        //   bar sat at the top. With the bar at the top of the screen the card opens under it, whole inside the usable
+        //   bar sat at the top. With the bar at the top of the screen the Dialog opens under it, whole inside the usable
         //   frame; with the bar low on the screen, above it;
         //   fails_when=SettingsCard.place puts the card above the bar whatever room there is (off the screen's top), or
         //   lets it out of the usable frame;
         //   why_new=U62 runs popupFrame through a code preview's frame, not the settings card's own call;
-        //   seam=the card opened and closed by its toggle, as the settings button calls it; its window found through its
+        //   seam=the Settings card opened and closed by its toggle, as the settings button calls it; its window found through its
         //   list of rows; the bar placed by dw stage's place request;
-        //   no_claim=a bar on a second display, and the card's height (it shrinks to the room it has)
+        //   no_claim=a bar on a second display, and the Dialog's height (it shrinks to the room it has)
         report.test("W121", "the settings card opens under a bar at the top of the screen and above a bar low on it, whole on the screen") { expect in
-            /// Open the card, read its frame and the bar's, and close it.
-            func cardBesideTheBar() -> (card: NSRect, bar: NSRect, usable: NSRect)? {
+            /// Open the Dialog, read its frame and the bar's, and close it.
+            func dialogBesideTheBar() -> (dialog: NSRect, bar: NSRect, usable: NSRect)? {
                 hud.settingsCard.toggle()
                 guard reach(within: 2, { self.hud.settingsCard.isOpen }), let window = hud.settingsCard.list?.window else { return nil }
                 spin(0.3)
@@ -813,28 +814,28 @@ extension ActingCheck {
             func inside(_ frame: NSRect, _ area: NSRect) -> Bool {
                 frame.minX >= area.minX - 0.5 && frame.maxX <= area.maxX + 0.5 && frame.minY >= area.minY - 0.5 && frame.maxY <= area.maxY + 0.5
             }
-            // Arrange & Act: no card open, and the bar in Default Layout, at the top of the screen
+            // Arrange & Act: no Dialog open, and the bar in Default Layout, at the top of the screen
             hud.settingsCard.dismiss()
             if !hud.isInDefaultLayout {
                 settings.perform("layout.name")
                 reachLayout()
             }
-            let atTheTop = cardBesideTheBar()
+            let atTheTop = dialogBesideTheBar()
             // Arrange & Act: the bar low on the screen
             placeBar(x: home.minX, y: home.minY, width: home.width)
-            let low = cardBesideTheBar()
+            let low = dialogBesideTheBar()
             // Assert
             if let atTheTop {
-                expect.isTrue(inside(atTheTop.card, atTheTop.usable), found: "the card at \(atTheTop.card) with the bar at the top",
+                expect.isTrue(inside(atTheTop.dialog, atTheTop.usable), found: "the Dialog at \(atTheTop.dialog) with the bar at the top",
                               expected: "inside the usable frame \(atTheTop.usable)")
-                expect.isTrue(atTheTop.card.maxY <= atTheTop.bar.minY + 0.5, found: "the card's upper edge at \(atTheTop.card.maxY), the bar's lower edge at \(atTheTop.bar.minY)",
+                expect.isTrue(atTheTop.dialog.maxY <= atTheTop.bar.minY + 0.5, found: "the Dialog's upper edge at \(atTheTop.dialog.maxY), the bar's lower edge at \(atTheTop.bar.minY)",
                               expected: "under the bar")
             } else {
                 expect.isTrue(false, found: "no settings card with the bar at the top", expected: "the card open")
             }
             if let low {
-                expect.isTrue(inside(low.card, low.usable), found: "the card at \(low.card) with the bar low", expected: "inside the usable frame \(low.usable)")
-                expect.isTrue(low.card.minY >= low.bar.maxY - 0.5, found: "the card's lower edge at \(low.card.minY), the bar's upper edge at \(low.bar.maxY)",
+                expect.isTrue(inside(low.dialog, low.usable), found: "the Dialog at \(low.dialog) with the bar low", expected: "inside the usable frame \(low.usable)")
+                expect.isTrue(low.dialog.minY >= low.bar.maxY - 0.5, found: "the Dialog's lower edge at \(low.dialog.minY), the bar's upper edge at \(low.bar.maxY)",
                               expected: "above the bar")
             } else {
                 expect.isTrue(false, found: "no settings card with the bar low", expected: "the card open")
@@ -849,7 +850,7 @@ extension ActingCheck {
         //   fails_when=a row cuts its title off again, and with it what the switch does (three did: the code preview's, the
         //   notch's and the key display's), a second line lies over the next row, or a title that fits stands beside its
         //   switch with the height of two lines;
-        //   why_new=no case read the rows' titles; seam=the card opened by its toggle, its text fields measured with their
+        //   why_new=no case read the rows' titles; seam=the Settings card opened by its toggle, its text fields measured with their
         //   own font at the width they got; no_claim=a system font of another width
         report.test("W358", "the settings card shows every setting's title whole, on a second line when it is long") { expect in
             // Arrange & Act
@@ -859,7 +860,7 @@ extension ActingCheck {
             spin(0.3)
             // Assert
             var missing: [String] = [], cut: [String] = [], loose: [String] = [], twoLines = 0
-            for setting in SettingsStore.registry {
+            for setting in SettingsStore.registry where setting.isListed {
                 guard let row = hud.settingsCard.list?.row(setting.id), let title = views(NSTextField.self, in: row).first(where: { $0.stringValue == setting.title }) else {
                     missing.append(setting.title)
                     continue
@@ -870,7 +871,7 @@ extension ActingCheck {
                 if needed > title.bounds.height + 1 || !row.bounds.insetBy(dx: -0.5, dy: -0.5).contains(title.convert(title.bounds, to: row)) { cut.append(setting.title) }
                 if needed > 24 { twoLines += 1 } else if title.bounds.height > 24 { loose.append(setting.title) }
             }
-            expect.equal(missing, [], "titles the card does not show")
+            expect.equal(missing, [], "titles the Settings card does not show")
             expect.equal(cut, [], "titles cut off")
             expect.equal(loose, [], "titles of one line with the height of two")
             expect.isTrue(twoLines > 0, found: "no title of two lines", expected: "the longest ones on two")
@@ -879,15 +880,112 @@ extension ActingCheck {
         }
     }
 
-    private func clearSurfacesMirrorAndPromptCard() {
+    /// W495 and W496: the settings card's scroll bar and the distances of its rows (issue 353).
+    private func settingsCardRows() {
+        /// The card open with one kind of scroll bar, its list laid out for it.
+        func opened(_ style: NSScroller.Style) -> (list: SettingsList, scroll: NSScrollView, root: NSView)? {
+            if !hud.settingsCard.isOpen { hud.settingsCard.toggle() }
+            guard reach(within: 2, { self.hud.settingsCard.isOpen }), let list = hud.settingsCard.list, let scroll = list.enclosingScrollView,
+                  let root = list.window?.contentView else { return nil }
+            scroll.scrollerStyle = style
+            spin(0.3)
+            return (list, scroll, root)
+        }
+        /// Close the card, with the kind of scroll bar this Mac shows.
+        func close() {
+            hud.settingsCard.list?.enclosingScrollView?.scrollerStyle = NSScroller.preferredScrollerStyle
+            hud.settingsCard.dismiss()
+        }
+        /// The title, the value and the control of a row.
+        func parts(_ row: SettingRow) -> [NSView] {
+            let found: [[NSView]] = [views(NSTextField.self, in: row), views(HUDSwitch.self, in: row), views(NSSlider.self, in: row),
+                                     views(NSButton.self, in: row), views(ShortcutRecorder.self, in: row)]
+            return found.flatMap { $0 }
+        }
+        /// True for a row whose title takes a second line.
+        func isTwoLines(_ row: SettingRow) -> Bool { views(NSTextField.self, in: row).contains { $0.bounds.height > 24 } }
+
+        // Value: protects=issue 353: every switch, slider, button, value and title of the settings card can be seen and pressed
+        //   while the scroll bar shows, the one that floats over the list and the one that has a place of its own;
+        //   fails_when=the rows reach under the scroll bar (47 of 101 parts lay under it);
+        //   seam=the scroll view's own scrollerStyle, which System Settings → Appearance → Show scroll bars sets for a user;
+        //   no_claim=the scroll bar as drawn, and a press on it
+        report.test("W495", "no title, value or control of the settings card lies under its scroll bar, whichever kind of scroll bar shows") { expect in
+            var widths: [CGFloat] = []
+            for (name, style) in [("over the list", NSScroller.Style.overlay), ("beside the list", .legacy)] {
+                // Arrange & Act
+                guard let card = opened(style), let scroller = card.scroll.verticalScroller else {
+                    expect.isTrue(false, found: "no scroll bar in the card", expected: "one \(name)")
+                    continue
+                }
+                let strip = scroller.convert(scroller.bounds, to: card.root)
+                let rows = SettingsStore.registry.compactMap { card.list.row($0.id) }
+                let under = rows.filter { row in
+                    parts(row).contains { part in
+                        let frame = part.convert(part.bounds, to: card.root)
+                        return frame.maxX > strip.minX && frame.minX < strip.maxX
+                    }
+                }
+                widths.append(card.list.frame.width)
+                // Assert
+                expect.equal(card.scroll.scrollerStyle, style, "the kind of scroll bar")
+                expect.isTrue(strip.width >= 10, found: "a scroll bar of \(strip.width) pt", expected: "one with a place, \(name)")
+                expect.equal(rows.count, SettingsStore.registry.filter(\.isListed).count, "rows read")
+                expect.equal(under.map(\.setting.title), [], "rows with a part under the scroll bar \(name)")
+            }
+            expect.equal(Set(widths).count, 1, "widths of the list with the two kinds, \(widths)")
+            close()
+        }
+
+        // Value: protects=issue 353: the eye runs down the settings card at one pace and sees where a group begins, on a card
+        //   that stays small;
+        //   fails_when=a slider's row is thinner than a switch's, a heading stands as near to the group above as to its own,
+        //   the card or its list grows past its limit, or more than one title takes a second line;
+        //   seam=the frames of the real card; no_claim=how it looks (the pictures of the pull request)
+        report.test("W496", "the rows of the settings card keep one distance whatever they hold, and a heading stands nearer to its own group") { expect in
+            // Arrange & Act
+            guard let card = opened(.overlay) else { return expect.isTrue(false, found: "no settings card", expected: "the card open") }
+            let shown = card.list.arrangedSubviews
+            var pitches: Set<Double> = [], above: [Double] = [], below: [Double] = []
+            for (upper, lower) in zip(shown, shown.dropFirst()) {
+                let one = upper.convert(upper.bounds, to: card.root), next = lower.convert(lower.bounds, to: card.root)
+                let gap = Double(one.minY - next.maxY)
+                if upper is NSTextField { below.append(gap) }
+                if lower is NSTextField { above.append(gap) }
+                if let first = upper as? SettingRow, let second = lower as? SettingRow, !isTwoLines(first), !isTwoLines(second) {
+                    pitches.insert((Double(one.midY - next.midY) * 2).rounded() / 2)
+                }
+            }
+            let cardTitle = views(NSTextField.self, in: card.root).first { $0.stringValue == "設定" }
+            let underTitle = cardTitle.flatMap { title in
+                shown.first.map { Double(title.convert(title.bounds, to: card.root).minY - $0.convert($0.bounds, to: card.root).maxY) }
+            }
+            let folded = shown.compactMap { $0 as? SettingRow }.filter(isTwoLines).map(\.setting.title)
+            // Assert
+            expect.equal(pitches.count, 1, "distances from one row's middle to the next \(pitches.sorted())")
+            expect.isTrue(pitches.allSatisfy { (30...34).contains($0) }, found: "rows \(pitches.sorted()) pt apart", expected: "30 to 34")
+            expect.equal([above.count, below.count], [SettingsStore.sections.count - 1, SettingsStore.sections.count], "headings with a group above and below")
+            expect.isTrue(above.allSatisfy { $0 >= 20 }, found: "\(above) pt over the headings", expected: "20 or more")
+            expect.isTrue((underTitle ?? 0) >= 20, found: "the first heading \(underTitle ?? 0) pt under 設定", expected: "20 or more")
+            expect.isTrue(below.allSatisfy { $0 <= 8 }, found: "\(below) pt under the headings", expected: "8 or less")
+            expect.isTrue(card.root.bounds.width <= 400, found: "a card of \(card.root.bounds.width) pt", expected: "400 or less")
+            // 1,700 pt for the 44 rows of issue 353, and one row's distance for each that came after
+            let most = 1700 + 32 * CGFloat(SettingsStore.registry.filter(\.isListed).count - 44)
+            expect.isTrue(card.list.frame.height <= most, found: "a list of \(card.list.frame.height) pt", expected: "\(most) or less")
+            expect.isTrue(folded.count <= 1, found: "\(folded) on two lines", expected: "one title at most")
+            close()
+        }
+    }
+
+    private func clearSurfacesMirrorAndDialog() {
         // Value: protects=issue 22: applying Default Layout clears an overlapping saved Mirror (updating
-        //   mirror-frame), leaves a default-frame Mirror unsaved, and clears a placed Prompt card (rewriting
-        //   ask-position, updating askPlacedOrigin, and guarding updateAsk while isMovingSurfaces);
-        //   fails_when=clearSurfaces skips Mirror or Prompt card, mistreats animated steps as a user drag,
+        //   mirror-frame), leaves a default-frame Mirror unsaved, and clears a placed Dialog (rewriting
+        //   ask-position, updating dialog.placedOrigin, and guarding updateDialog while isMovingSurfaces);
+        //   fails_when=clearSurfaces skips Mirror or Dialog, mistreats animated steps as a user drag,
         //   or creates mirror-frame for a default-frame Mirror;
         //   seam=settings.perform("layout.name") with real HUD panels and files
-        report.test("W80", "applying Default Layout clears a saved Mirror and a placed Prompt card (ask-position, askPlacedOrigin, moving guard) without saving a default-frame Mirror") { expect in
-            // Arrange: bar low on screen; saved Mirror overlapping layout strip; open Prompt card placed under strip
+        report.test("W80", "applying Default Layout clears a saved Mirror and a placed Dialog (ask-position, dialog.placedOrigin, moving guard) without saving a default-frame Mirror") { expect in
+            // Arrange: bar low on screen; saved Mirror overlapping layout strip; open Dialog placed under strip
             placeBar(x: home.minX, y: home.minY, width: home.width)
             let targetBar = layoutFrame
             let mirrorBefore = NSRect(x: targetBar.minX + 100, y: targetBar.minY - 300, width: 600, height: 320)
@@ -895,19 +993,19 @@ extension ActingCheck {
             hud.mirror.setFrame(mirrorBefore, display: true)
             hud.suppressMirrorMoveSave = false
             hud.saveMirrorFrame()
-            try? "{\"id\": \"clear-ask\", \"text\": \"確認カード\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-            reach(within: 5) { self.hud.askPanel.isVisible }
-            let cardH = hud.askPanel.frame.height
-            let cardStart = NSPoint(x: targetBar.minX + 160, y: targetBar.minY - cardH + 16)
-            try? "\(cardStart.x),\(cardStart.y)".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
-            reach { abs(self.hud.askPanel.frame.origin.y - cardStart.y) <= 1 }
-            // Act: apply Default Layout; call updateAsk during the move to exercise the isMovingSurfaces guard
+            try? "{\"id\": \"clear-ask\", \"text\": \"確認カード\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            reach(within: 5) { self.hud.dialog.panel.isVisible }
+            let dialogH = hud.dialog.panel.frame.height
+            let dialogStart = NSPoint(x: targetBar.minX + 160, y: targetBar.minY - dialogH + 16)
+            try? "\(dialogStart.x),\(dialogStart.y)".write(toFile: dialogPositionPath, atomically: true, encoding: .utf8)
+            reach { abs(self.hud.dialog.panel.frame.origin.y - dialogStart.y) <= 1 }
+            // Act: apply Default Layout; call updateDialog during the move to exercise the isMovingSurfaces guard
             settings.perform("layout.name")
-            if hud.isMovingSurfaces { hud.updateAsk() }
+            if hud.isMovingSurfaces { hud.updateDialog() }
             let arrived = reachLayout()
             let bar = hud.panel.frame
             let mirrorAfter = hud.mirror.frame
-            let cardAfter = hud.askPanel.frame
+            let dialogAfter = hud.dialog.panel.frame
             let savedMirror = (try? String(contentsOfFile: mirrorFramePath, encoding: .utf8))?.split(separator: ",").compactMap { Double($0) } ?? []
             let savedAsk = hud.savedAskOrigin()
             // Assert: saved Mirror cleared & updated
@@ -915,13 +1013,13 @@ extension ActingCheck {
             expect.isTrue(mirrorAfter.maxY <= bar.minY + 0.5, found: "Mirror maxY \(mirrorAfter.maxY), bar minY \(bar.minY)",
                           expected: "Mirror upper edge at or under bar lower edge")
             expect.equal(savedMirror.map { CGFloat($0) }, [mirrorAfter.minX, mirrorAfter.minY, mirrorAfter.width, mirrorAfter.height], "mirror-frame updated")
-            // Assert: Prompt card cleared, ask-position rewritten, askPlacedOrigin synced
-            expect.isTrue(cardAfter.maxY <= bar.minY + 0.5, found: "Prompt card maxY \(cardAfter.maxY), bar minY \(bar.minY)",
-                          expected: "Prompt card upper edge at or under bar lower edge")
-            expect.isTrue(savedAsk.map { abs($0.y - cardAfter.minY) <= 1 && abs($0.x - cardStart.x) <= 1 } ?? false,
-                          found: "ask-position \(String(describing: savedAsk)), card \(cardAfter)", expected: "ask-position rewritten to cleared origin")
-            expect.isTrue(hud.askPlacedOrigin.map { abs($0.y - cardAfter.minY) <= 1 && abs($0.x - cardAfter.minX) <= 1 } ?? false,
-                          found: "askPlacedOrigin \(String(describing: hud.askPlacedOrigin))", expected: "askPlacedOrigin matches cleared origin")
+            // Assert: Dialog cleared, ask-position rewritten, dialog.placedOrigin synced
+            expect.isTrue(dialogAfter.maxY <= bar.minY + 0.5, found: "Dialog maxY \(dialogAfter.maxY), bar minY \(bar.minY)",
+                          expected: "Dialog upper edge at or under bar lower edge")
+            expect.isTrue(savedAsk.map { abs($0.y - dialogAfter.minY) <= 1 && abs($0.x - dialogStart.x) <= 1 } ?? false,
+                          found: "ask-position \(String(describing: savedAsk)), Dialog \(dialogAfter)", expected: "ask-position rewritten to cleared origin")
+            expect.isTrue(hud.dialog.placedOrigin.map { abs($0.y - dialogAfter.minY) <= 1 && abs($0.x - dialogAfter.minX) <= 1 } ?? false,
+                          found: "dialog.placedOrigin \(String(describing: hud.dialog.placedOrigin))", expected: "dialog.placedOrigin matches cleared origin")
             // Arrange & Act: default-frame Mirror (no mirror-frame) must NOT have mirror-frame created when layout applies
             placeBar(x: home.minX, y: home.minY, width: home.width)
             settings.perform("mirror.reset")
@@ -930,23 +1028,23 @@ extension ActingCheck {
             expect.equal(arrived2, true, "bar reached Default Layout a second time")
             expect.equal(exists(mirrorFramePath), false, "mirror-frame stays absent for a default-frame Mirror")
             // Clean up
-            try? FileManager.default.removeItem(atPath: askPath)
-            try? FileManager.default.removeItem(atPath: askPositionPath)
-            reach { !self.hud.askPanel.isVisible }
+            try? FileManager.default.removeItem(atPath: dialogPath)
+            try? FileManager.default.removeItem(atPath: dialogPositionPath)
+            reach { !self.hud.dialog.panel.isVisible }
         }
     }
 
     private func surfacesAndDragsUnderTheBar() {
-        // Value: protects=issue 22: under Default Layout, Explainer reset, Explainer/Mirror resizes, KeyCast,
+        // Value: protects=issue 22: under Default Layout, Explainer reset, Explainer/Mirror resizes, KeyDisplay,
         //   dragged Explainer/Mirror/Note releases, dragging the bar back into Default Layout, and SettingsStore
         //   preservation of unparseable settings.json all hold their invariants;
         //   fails_when=resizes or dragged surfaces stay under the bar, bar dragged back does not clear surfaces,
-        //   KeyCast overlaps the bar, or SettingsStore overwrites corrupt settings.json without keeping it aside;
+        //   KeyDisplay overlaps the bar, or SettingsStore overwrites corrupt settings.json without keeping it aside;
         //   seam=real HUD panels, resize/drag handlers, and isolated SettingsStore scratch folder;
         //   detail=under Default Layout the surfaces keep clear of the bar after resizes, the Explainer's reset, the
-        //   Key display (`KeyCast`), drags and the bar dragged back into the layout, and a `settings.json` that does
+        //   Key display (`KeyDisplay`), drags and the bar dragged back into the layout, and a `settings.json` that does
         //   not parse is kept aside before it is written again
-        report.test("W81", "under Default Layout, resizes, Explainer reset, KeyCast, dragged surfaces, bar re-entry and corrupt settings.json backup hold") { expect in
+        report.test("W81", "under Default Layout, resizes, Explainer reset, KeyDisplay, dragged surfaces, bar re-entry and corrupt settings.json backup hold") { expect in
             // Arrange: bar in Default Layout
             if !hud.isInDefaultLayout {
                 settings.perform("layout.name")
@@ -984,15 +1082,15 @@ extension ActingCheck {
             expect.isTrue(hud.explainer.panel.frame.maxY <= bar.minY + 0.5,
                           found: "Explainer maxY \(hud.explainer.panel.frame.maxY) after bar dragged back into layout",
                           expected: "cleared <= \(bar.minY)")
-            // Act & Assert 5: KeyCast stays inside usable frame under the bar
+            // Act & Assert 5: KeyDisplay stays inside usable frame under the bar
             settings.set("keycast.show", 1)
             try? "\(Int(Date().timeIntervalSince1970))\tcmd+v\n".write(toFile: keyCastPath, atomically: true, encoding: .utf8)
-            let keyShown = reach(within: 3) { self.hud.keyCast.panel.isVisible }
-            expect.equal(keyShown, true, "KeyCast shown under Default Layout")
-            expect.isTrue(hud.keyCast.panel.frame.maxY <= bar.minY + 0.5,
-                          found: "KeyCast maxY \(hud.keyCast.panel.frame.maxY), bar minY \(bar.minY)",
-                          expected: "KeyCast under the bar")
-            hud.keyCast.hide()
+            let keyShown = reach(within: 3) { self.hud.keyDisplay.panel.isVisible }
+            expect.equal(keyShown, true, "KeyDisplay shown under Default Layout")
+            expect.isTrue(hud.keyDisplay.panel.frame.maxY <= bar.minY + 0.5,
+                          found: "KeyDisplay maxY \(hud.keyDisplay.panel.frame.maxY), bar minY \(bar.minY)",
+                          expected: "KeyDisplay under the bar")
+            hud.keyDisplay.hide()
             settings.set("keycast.show", 0)
             // Act & Assert 6: SettingsStore keeps an unparseable settings.json aside before first save
             let corruptDir = "\(scratch)/corrupt-settings-unit"
@@ -1013,7 +1111,7 @@ extension ActingCheck {
 
     /// Open the settings card and choose an item of the `Layout` menu, as a click on it does.
     ///
-    /// @returns False when the card did not open or the item is missing.
+    /// @returns False when the Dialog did not open or the item is missing.
     @discardableResult
     func chooseInCard(_ name: String) -> Bool {
         if !hud.settingsCard.isOpen { hud.toggleSettings() }
@@ -1021,16 +1119,16 @@ extension ActingCheck {
         return chooseLayout(name)
     }
 
-    /// Choose Default Layout in the card and wait until the bar is in it.
+    /// Choose Default Layout in the Dialog and wait until the bar is in it.
     @discardableResult
     func applyFromMenu() -> Bool { chooseInCard("Default Layout") && reachLayout() }
 
-    /// Choose 解除（前の配置に戻す） in the card and wait until the bar has left the layout and nothing moves.
+    /// Choose 解除（前の配置に戻す） in the Dialog and wait until the bar has left the layout and nothing moves.
     @discardableResult
     func turnOffFromMenu() -> Bool { chooseInCard(Self.offItem) && reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout } }
 
-    /// The frames of the four surfaces a layout moves: the bar, the Explainer, the Mirror and the Prompt card.
-    var surfaceFrames: [NSRect] { [hud.panel.frame, hud.explainer.panel.frame, hud.mirror.frame, hud.askPanel.frame] }
+    /// The frames of the four surfaces a layout moves: the bar, the Explainer, the Mirror and the Dialog.
+    var surfaceFrames: [NSRect] { [hud.panel.frame, hud.explainer.panel.frame, hud.mirror.frame, hud.dialog.panel.frame] }
 
     /// W72 to W79, W215, W216 and W287 cover the menu action 解除（前の配置に戻す） and its retry.
     func turningTheLayoutOff() {
@@ -1049,30 +1147,30 @@ extension ActingCheck {
     func restoreDefaultSurfaces() {
         // Value: protects=issue 83: the default surfaces travel with the bar in a single move;
         //   fails_when=the default frames first appear in the completion handler; no_claim=the ease-out's curve;
-        //   detail=the Explainer, Mirror and Prompt card without kept frames move with the Status bar in one animation
+        //   detail=the Explainer, Mirror and Dialog without kept frames move with the Status bar in one animation
         //   and stay within 2 pt of their targets afterwards
-        report.test("W215", "解除 moves the default Explainer, Mirror and Prompt card with the bar, with no jump at the end") { expect in
+        report.test("W215", "解除 moves the default Explainer, Mirror and Dialog with the bar, with no jump at the end") { expect in
             // Arrange
             guard let screen = NSScreen.main else {
                 expect.isTrue(false, found: "no display", expected: "the main display")
                 return
             }
-            for path in [layoutLastDir, layoutBeforeDir, explainFramePath, mirrorFramePath, askPositionPath] {
+            for path in [layoutLastDir, layoutBeforeDir, explainFramePath, mirrorFramePath, dialogPositionPath] {
                 try? FileManager.default.removeItem(atPath: path)
             }
             _ = hud.applyLayout(animated: false)
             hud.explainer.reapplyDefaultFrame()
             hud.reapplyDefaultMirrorFrame()
-            try? #"{"id":"layout-default-card","text":"確認カード"}"#.write(toFile: askPath, atomically: true, encoding: .utf8)
-            defer { try? FileManager.default.removeItem(atPath: askPath) }
-            expect.equal(reach { self.hud.askPanel.isVisible }, true, "the Prompt card is visible")
+            try? #"{"id":"layout-default-dialog","text":"確認カード"}"#.write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(atPath: dialogPath) }
+            expect.equal(reach { self.hud.dialog.panel.isVisible }, true, "the Dialog is visible")
             spin(0.2)
             let before = surfaceFrames
             // Act
             var observations: [[NSRect]] = []
             var deadline = Date.distantFuture
             // Listen before the menu action. Ignore changes outside the animation, including the final refresh.
-            let stopObserving = observeLayoutFrames(of: [hud.panel, hud.explainer.panel, hud.mirror, hud.askPanel]) {
+            let stopObserving = observeLayoutFrames(of: [hud.panel, hud.explainer.panel, hud.mirror, hud.dialog.panel]) {
                 if self.hud.isMovingSurfaces && Date() < deadline { observations.append(self.surfaceFrames) }
             }
             expect.equal(chooseInCard(Self.offItem), true, "the Layout menu has 解除")
@@ -1089,7 +1187,7 @@ extension ActingCheck {
             expect.equal(hud.isInDefaultLayout, false, "the bar left Default Layout")
             expect.near(Double(after[1].maxY), Double(screen.visibleFrame.maxY), within: 1, "the Explainer reaches its default upper edge")
             expect.near(Double(after[2].maxY), Double(min(screen.frame.maxY - 33, screen.visibleFrame.maxY)), within: 1, "the Mirror reaches its default upper edge")
-            for (i, name) in ["Status bar", "Explainer", "Mirror", "Prompt card"].enumerated() {
+            for (i, name) in ["Status bar", "Explainer", "Mirror", "Dialog"].enumerated() {
                 let final = after[i]
                 for (edge, value) in [(atEnd[i].minX, final.minX), (atEnd[i].minY, final.minY), (atEnd[i].maxX, final.maxX), (atEnd[i].maxY, final.maxY)] {
                     expect.near(Double(edge), Double(value), within: 2, "\(name) stayed put after 解除")
@@ -1115,9 +1213,9 @@ extension ActingCheck {
             // Act
             expect.equal(turnOffFromMenu(), true, "the bar moved out of the layout")
             let failure = "前の配置に戻せませんでした（hud-width）。設定 → Layout からもう一度 解除 できます"
-            let shown = reach { self.hud.label.stringValue == failure }
+            let shown = reach { self.hud.sentenceLabel.stringValue == failure }
             // Assert
-            expect.isTrue(shown, found: hud.label.stringValue, expected: failure)
+            expect.isTrue(shown, found: hud.sentenceLabel.stringValue, expected: failure)
             expect.equal(hud.lastSymbol, "exclamationmark.triangle.fill", "the failure symbol")
             let heard = spoken.dropFirst(spokenBefore)
             expect.equal(heard.filter { $0 == "前の配置に戻せませんでした" }.count, 1, "one failure announcement")
@@ -1127,7 +1225,7 @@ extension ActingCheck {
             expect.equal(layoutOffItem?.isEnabled, true, "解除 stays enabled")
             try? fm.removeItem(atPath: widthPath)
             expect.equal(turnOffFromMenu(), true, "retry after the destination becomes writable")
-            expect.equal(reach { self.hud.label.stringValue == Self.offLine }, true, "successful retry")
+            expect.equal(reach { self.hud.sentenceLabel.stringValue == Self.offLine }, true, "successful retry")
             expect.equal(exists("\(stateDir)/layout-restore-pending"), false, "the retry cleared its marker")
             expect.equal(frameFiles(in: stateDir), original, "all frame files restored")
             hud.toggleSettings()
@@ -1141,7 +1239,7 @@ extension ActingCheck {
             try? fm.removeItem(atPath: widthPath)
             try? fm.createDirectory(atPath: widthPath, withIntermediateDirectories: false)
             expect.equal(turnOffFromMenu(), true, "leave the layout with a blocked width")
-            expect.equal(reach { self.hud.label.stringValue == failure }, true, "the second write failed")
+            expect.equal(reach { self.hud.sentenceLabel.stringValue == failure }, true, "the second write failed")
             try? fm.removeItem(atPath: widthPath)
             expect.equal(applyFromMenu(), true, "reapply after fixing the blocked file")
             expect.equal(exists("\(stateDir)/layout-restore-pending"), false, "applying the layout cleared the retry")
@@ -1160,7 +1258,7 @@ extension ActingCheck {
     private func turnedOffPutsTheSurfacesBack() {
         var w72 = Expectation(), w73 = Expectation()
         // W72. Value: protects=issue 75: with the bar in Default Layout, 解除（前の配置に戻す） closes the settings card and
-        //   moves the bar, the Explainer, the Mirror and a placed Prompt card back to the frames they had before the layout
+        //   moves the bar, the Explainer, the Mirror and a placed Dialog back to the frames they had before the layout
         //   was chosen in the menu, in steps within 0.3 s; the choice kept the six frame files
         //   in layout-last/ with its mark .kept first, and the files are written back as they were kept; hud-layout is
         //   removed and layout.json has no top; the status line says Default Layout を解除しました（設定 → Layout） and
@@ -1169,7 +1267,7 @@ extension ActingCheck {
         //   put it, a file keeps the layout's frame, hud-layout or top stays (the next launch or dw stage would put things
         //   under a bar that is no longer there), or nothing tells the user what happened;
         //   why_new=nothing turned the layout off before: the menu could only apply it;
-        //   seam=the HUD's own toggleSettings opens the card; the items are chosen with the menu's performActionForItem, as a
+        //   seam=the HUD's own toggleSettings opens the Settings card; the items are chosen with the menu's performActionForItem, as a
         //   click calls it; the frames saved as a drag, a resize and dw ask leave them; the check holds the voice;
         //   no_claim=the menu drawn and clicked with the real pointer, and the ease-out's curve
         // W73. Value: protects=issue 75: with no failed write pending, 解除（前の配置に戻す） follows the bar: disabled
@@ -1178,7 +1276,7 @@ extension ActingCheck {
         //   why_new=the item is new;
         //   seam=the item's own isEnabled, which a click obeys;
         //   no_claim=how a disabled item is drawn, and what VoiceOver says of it
-        // Arrange: the bar out of the layout, 60 pt high; an Explainer, a Mirror and a placed Prompt card, each with a saved
+        // Arrange: the bar out of the layout, 60 pt high; an Explainer, a Mirror and a placed Dialog, each with a saved
         // frame that the layout's strip covers
         let screen = NSScreen.main?.frame ?? .zero, visible = NSScreen.main?.visibleFrame ?? .zero
         let target = layoutFrame
@@ -1189,14 +1287,14 @@ extension ActingCheck {
         hud.mirror.setFrame(NSRect(x: screen.minX + 100, y: visible.maxY - 320, width: 600, height: 320), display: true)
         hud.suppressMirrorMoveSave = false
         hud.saveMirrorFrame()
-        try? "{\"id\": \"layout-off\", \"text\": \"確認カード\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-        reach(within: 5) { self.hud.askPanel.isVisible }
-        let cardStart = NSPoint(x: screen.minX + 160, y: target.minY - hud.askPanel.frame.height + 16)
-        try? "\(cardStart.x),\(cardStart.y)".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
-        let placed = reach { self.hud.askPanel.frame.origin == cardStart }
+        try? "{\"id\": \"layout-off\", \"text\": \"確認カード\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+        reach(within: 5) { self.hud.dialog.panel.isVisible }
+        let dialogStart = NSPoint(x: screen.minX + 160, y: target.minY - hud.dialog.panel.frame.height + 16)
+        try? "\(dialogStart.x),\(dialogStart.y)".write(toFile: dialogPositionPath, atomically: true, encoding: .utf8)
+        let placed = reach { self.hud.dialog.panel.frame.origin == dialogStart }
         let before = surfaceFrames
         let kept = frameFiles(in: stateDir)
-        // Act: the card opened with the bar out of the layout, then Default Layout chosen
+        // Act: the Settings card opened with the bar out of the layout, then Default Layout chosen
         hud.toggleSettings()
         reach { self.hud.settingsCard.isOpen }
         let enabledOut = layoutOffItem?.isEnabled
@@ -1204,20 +1302,20 @@ extension ActingCheck {
         let inLayout = surfaceFrames
         let keptInLast = frameFiles(in: "\(stateDir)/layout-last")
         let lastMarked = exists("\(stateDir)/layout-last/.kept")
-        // Act: open the card again, choose 解除 and watch the bar for 0.3 s
+        // Act: open the Settings card again, choose 解除 and watch the bar for 0.3 s
         hud.toggleSettings()
         reach { self.hud.settingsCard.isOpen }
         let enabledIn = layoutOffItem?.isEnabled
         let spokenBefore = spoken.count
         let (chose, closedAtOnce, _, seen) = observeLayoutChoice(Self.offItem)
         let left = reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout }
-        let cardBack = reach { self.hud.askPanel.frame.origin == cardStart }
-        let said = reach { self.hud.label.stringValue == Self.offLine }
+        let dialogBack = reach { self.hud.dialog.panel.frame.origin == dialogStart }
+        let said = reach { self.hud.sentenceLabel.stringValue == Self.offLine }
         let after = surfaceFrames
         let written = frameFiles(in: stateDir)
         let file = layoutFile ?? [:]
         // Assert (W72): the frames, the files kept and written back, the line and the voice
-        w72.equal([placed, applied], [true, true], "the card placed under the strip, and the layout applied from the menu")
+        w72.equal([placed, applied], [true, true], "the Dialog placed under the strip, and the layout applied from the menu")
         w72.isTrue(!same(inLayout[0], before[0]) && !same(inLayout[1], before[1]) && !same(inLayout[2], before[2]) && inLayout[3].origin != before[3].origin,
                    found: "the surfaces in the layout at \(inLayout), before at \(before)", expected: "each one moved by the layout (the strip covered it)")
         w72.equal(keptInLast, kept, "layout-last/'s files after the choice, byte for byte as the frame files were")
@@ -1227,17 +1325,17 @@ extension ActingCheck {
         w72.isTrue(left && same(after[0], before[0]), found: "the bar at \(after[0])", expected: "back at \(before[0])")
         w72.isTrue(same(after[1], before[1]), found: "the Explainer at \(after[1])", expected: "back at \(before[1])")
         w72.isTrue(same(after[2], before[2]), found: "the Mirror at \(after[2])", expected: "back at \(before[2])")
-        w72.isTrue(cardBack, found: "the Prompt card at \(after[3].origin)", expected: "back at \(cardStart)")
+        w72.isTrue(dialogBack, found: "the Dialog at \(after[3].origin)", expected: "back at \(dialogStart)")
         w72.equal(written, kept, "the frame files after 解除, byte for byte as they were kept")
         w72.equal(exists(barLayoutPath), false, "hud-layout after 解除")
         w72.isTrue(layoutFile != nil && file["top"] == nil && file["bottom"] == nil, found: "layout.json \(file)", expected: "no top or bottom after 解除")
         w72.equal(hud.barInDefaultLayout, false, "the HUD's barInDefaultLayout after 解除")
-        w72.isTrue(said, found: "the status line: \(hud.label.stringValue)", expected: Self.offLine)
+        w72.isTrue(said, found: "the status line: \(hud.sentenceLabel.stringValue)", expected: Self.offLine)
         w72.equal(Array(spoken.dropFirst(spokenBefore)).filter { $0 == Self.offSpoken }.count, 1, "times VoiceOver heard \(Self.offSpoken)")
         let between = seen.filter { !same($0, inLayout[0]) && !same($0, before[0]) && $0.minY > min(before[0].minY, inLayout[0].minY) && $0.minY < max(before[0].minY, inLayout[0].minY) }
         w72.isTrue(!between.isEmpty, found: "frames seen in 0.3 s: none between \(inLayout[0]) and \(before[0])",
                    expected: "one or more frames between the layout and the place before it")
-        report.record("W72", "解除（前の配置に戻す） puts the bar, the Explainer, the Mirror and a placed Prompt card back where they were before the layout was chosen, and writes their files back as kept", w72)
+        report.record("W72", "解除（前の配置に戻す） puts the bar, the Explainer, the Mirror and a placed Dialog back where they were before the layout was chosen, and writes their files back as kept", w72)
         // Assert (W73): the item follows the bar
         w73.equal([enabledOut, enabledIn], [false, true], "解除 enabled with the bar out of the layout, then in it")
         hud.toggleSettings()
@@ -1258,7 +1356,7 @@ extension ActingCheck {
         //   the Explainer and the Mirror where the layout put them;
         //   why_new=issue 75 keeps frames at a choice in the menu;
         //   seam=the items chosen with performActionForItem, as a click calls it;
-        //   no_claim=a choice made while the surfaces still move (the card closes for that time)
+        //   no_claim=a choice made while the surfaces still move (the Dialog closes for that time)
         report.test("W74", "choosing the checked Default Layout applies it again and keeps layout-last/, so 解除 still puts the surfaces back where they were") { expect in
             // Arrange: the surfaces where W72 put them back, and Default Layout chosen once
             let before = surfaceFrames
@@ -1273,7 +1371,7 @@ extension ActingCheck {
             let keptTwice = frameFiles(in: "\(stateDir)/layout-last")
             // Act: 解除
             let turnedOff = turnOffFromMenu()
-            reach { self.hud.askPanel.frame.origin == before[3].origin }
+            reach { self.hud.dialog.panel.frame.origin == before[3].origin }
             let after = surfaceFrames
             // Assert
             expect.equal([applied, choseAgain, stillIn], [true, true, true], "Default Layout applied, chosen again, and the bar still in it")
@@ -1301,7 +1399,7 @@ extension ActingCheck {
             let before = surfaceFrames
             // Act: once
             let firstRound = applyFromMenu() && turnOffFromMenu()
-            reach { self.hud.askPanel.frame.origin == before[3].origin }
+            reach { self.hud.dialog.panel.frame.origin == before[3].origin }
             let once = surfaceFrames
             // Act: twice; during the second move, a tick, a place request and a change of screens
             let applied = applyFromMenu()
@@ -1321,7 +1419,7 @@ extension ActingCheck {
             let left = reach { !self.hud.isMovingSurfaces && !self.hud.isInDefaultLayout }
             let changeTaken = !hud.screensChangedDuringMove
             let placeTaken = reach { !exists(placeRequestPath) }
-            reach { self.hud.askPanel.frame.origin == before[3].origin }
+            reach { self.hud.dialog.panel.frame.origin == before[3].origin }
             let twice = surfaceFrames
             let file = layoutFile ?? [:]
             // Assert
@@ -1337,9 +1435,9 @@ extension ActingCheck {
             expect.equal(placeTaken, true, "place.json taken at a tick after the move")
             expect.isTrue((file["bar"] as? [Double]) == [twice[0].minX, twice[0].minY, twice[0].width, twice[0].height].map { Double($0) } && file["top"] == nil,
                           found: "layout.json \(file)", expected: "the bar at \(twice[0]), no top")
-            // The card goes, and follows the bar again
-            try? FileManager.default.removeItem(atPath: askPath)
-            reach { !self.hud.askPanel.isVisible }
+            // The Dialog goes, and follows the bar again
+            try? FileManager.default.removeItem(atPath: dialogPath)
+            reach { !self.hud.dialog.panel.isVisible }
         }
     }
 
@@ -1349,7 +1447,7 @@ extension ActingCheck {
         //   fails_when=解除 leaves hud-layout (the launch then recomputes Default Layout for a bar whose files match it) or
         //   writes the bar's files from the layout;
         //   why_new=nothing turned the layout off before;
-        //   seam=a first launch of this program that performs layout.name and layout.name.off as the card's items do
+        //   seam=a first launch of this program that performs layout.name and layout.name.off as the Settings card's items do
         //   (`first-launch-then`), then a second launch on the same folder (FirstLaunch.swift);
         //   no_claim=a launch by dw (the same startHUD, dw's own build)
         report.test("W76", "after 解除 the HUD started again shows the bar where 解除 put it, with no hud-layout and no top in layout.json") { expect in
@@ -1408,8 +1506,8 @@ extension ActingCheck {
         //   fails_when=解除 looks for layout-last/ alone (a first launch keeps none), or writes the files from the frames
         //   in the HUD's own form, or writes into layout-before/;
         //   why_new=nothing turned the layout off before;
-        //   seam=a first launch of this program on the earlier frames that performs layout.name.off as the card's item does;
-        //   no_claim=ask-position (not in the fixture: the card then follows the bar)
+        //   seam=a first launch of this program on the earlier frames that performs layout.name.off as the Settings card's item does;
+        //   no_claim=ask-position (not in the fixture: the Dialog then follows the bar)
         report.test("W77", "the layout a first launch applied by itself is turned off from layout-before/, the files byte for byte as they were") { expect in
             // Arrange: the earlier frames and no layout.applied
             let earlier = earlierFrames()
@@ -1462,7 +1560,7 @@ extension ActingCheck {
             expect.equal([noSet, draggedIn, turnedOff], [true, true, true], "no kept set, the bar dragged into the layout, and 解除 chosen")
             expect.isTrue(same(hud.panel.frame, beforeLayouts), found: "the bar at \(hud.panel.frame)", expected: "at \(beforeLayouts), the place before layouts")
             expect.isTrue(same(savedBarFrame(in: stateDir), beforeLayouts), found: "the bar's files: \(savedBarFrame(in: stateDir))", expected: "\(beforeLayouts) in all three")
-            expect.equal([exists(barLayoutPath), exists(explainFramePath), exists(mirrorFramePath), exists(askPositionPath)], [false, false, false, false],
+            expect.equal([exists(barLayoutPath), exists(explainFramePath), exists(mirrorFramePath), exists(dialogPositionPath)], [false, false, false, false],
                          "hud-layout, explain-frame, mirror-frame and ask-position")
             expect.near(Double(hud.explainer.panel.frame.maxY), Double(visible.maxY), within: 0.5, "the Explainer's upper edge at its default frame's, the menu bar's lower edge")
             expect.near(Double(hud.mirror.frame.maxY), Double(min(screen.maxY - 33, visible.maxY)), within: 0.5, "the Mirror's upper edge at its default frame's")
@@ -1490,24 +1588,24 @@ extension ActingCheck {
             let applied = applyFromMenu()
             let bar = hud.panel.frame
             let wroteLayoutFile = exists(barLayoutPath)
-            let realDrag = hud.grip.dragWindow
-            hud.grip.dragWindow = { _, _ in }
-            let point = hud.grip.convert(NSPoint(x: hud.grip.bounds.midX, y: hud.grip.bounds.midY), to: nil)
+            let realDrag = hud.barGrip.dragWindow
+            hud.barGrip.dragWindow = { _, _ in }
+            let point = hud.barGrip.convert(NSPoint(x: hud.barGrip.bounds.midX, y: hud.barGrip.bounds.midY), to: nil)
             guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                 windowNumber: hud.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else {
-                hud.grip.dragWindow = realDrag
+                hud.barGrip.dragWindow = realDrag
                 return expect.isTrue(false, found: "no mouse-down event", expected: "one for the grip")
             }
             // Act: the button down on the grip, the bar moved 100 pt down with it held, the hand resting, then the release
             holdButton(true)
-            hud.grip.mouseDown(with: down)
+            hud.barGrip.mouseDown(with: down)
             hud.panel.setFrameOrigin(NSPoint(x: bar.minX, y: bar.minY - 100))
             spin(0.3)
             holdButton(false)
             let ended = reach { !exists(barLayoutPath) && !self.hud.barInDefaultLayout }
             hud.screenParametersChanged()
             let afterScreens = hud.panel.frame
-            hud.grip.dragWindow = realDrag
+            hud.barGrip.dragWindow = realDrag
             // Assert
             expect.equal([applied, wroteLayoutFile], [true, true], "the bar in the layout, and hud-layout written")
             expect.isTrue(ended, found: "hud-layout \(exists(barLayoutPath) ? "still there" : "gone"), barInDefaultLayout \(hud.barInDefaultLayout)",

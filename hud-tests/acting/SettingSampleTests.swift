@@ -39,7 +39,7 @@ extension ActingCheck {
             Session.busy(false)
             for (id, value) in [("border.width", 2.0), ("border.glowStrength", 1), ("border.performing", 1)] { settings.set(id, value) }
             hud.borderSample = .none
-            hud.updatePerformingBorder()
+            hud.updateScreenBorder()
             finishFade()
         }
 
@@ -79,7 +79,7 @@ extension ActingCheck {
                 expect.equal([before, shown.0, held.0, bordersOnScreen], [0, 1, 1, 0], "\(id): border windows at rest, moved, held for 5 s, after")
                 expect.equal([shown.1, held.1], [1, 1], "\(id): the border's opacity when moved and held for 5 s")
                 expect.equal([lingers, ended], [1, 0], "\(id): border wanted 1.9 s and 2.1 s after the slider was let go")
-                expect.equal(acting, false, "\(id): the acting label, the compact mark or 停止 beside the sample")
+                expect.equal(acting, false, "\(id): the acting label, the Compact acting mark or 停止 beside the sample")
                 expect.equal(hud.lastActivity, .waiting, "\(id): the session's state")
                 expect.equal(Array(spoken[spokenBefore...]), [], "\(id): lines spoken")
             }
@@ -206,16 +206,16 @@ extension ActingCheck {
             spin(0.2)
             expect.equal(bordersOnScreen, 1, "border windows on screen before the strongest light")
             moveSlider("border.glowStrength", to: 5)
-            let layerAnimations = hud.performingBorder?.contentView?.layer?.animationKeys() ?? []
+            let layerAnimations = hud.screenBorder?.contentView?.layer?.animationKeys() ?? []
             spin(0.2)
             // Assert
             let order = windowsFrontToBack()
-            let places = [hud.panel, card, hud.performingBorder].map { window in window.flatMap { order.firstIndex(of: $0.windowNumber) } ?? -1 }
+            let places = [hud.panel, card, hud.screenBorder].map { window in window.flatMap { order.firstIndex(of: $0.windowNumber) } ?? -1 }
             expect.isTrue(places.allSatisfy { $0 >= 0 } && places[2] > places[0] && places[2] > places[1],
                           found: "places from the front: the bar \(places[0]), the card \(places[1]), the border \(places[2])", expected: "the border behind both")
             let scale = max(1, Int((NSScreen.main?.backingScaleFactor ?? 1).rounded(.up)))
             let side = reduceTransparency ? 129 : 277, middle = side / 2 * scale
-            let image = borderImage(), centre = hud.performingBorder?.contentView?.layer?.contentsCenter ?? .zero
+            let image = borderImage(), centre = hud.screenBorder?.contentView?.layer?.contentsCenter ?? .zero
             expect.equal(layerAnimations, [], "what the layer animates on its way from 2 to 5 (an image under another's stretching)")
             expect.equal(image?.width ?? 0, side * scale, "pixels of the image's side")
             for (name, start, length) in [("across", centre.minX, centre.width), ("down", centre.minY, centre.height)] {

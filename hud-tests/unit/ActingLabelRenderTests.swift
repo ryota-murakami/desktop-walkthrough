@@ -323,14 +323,14 @@ func actingLabelRenderTests(_ report: TestReport) {
     }
 }
 
-/// U240 and U241: the band's steps redraw the label within a dot step, CompactOwnershipMark draws the
+/// U240 and U241: the band's steps redraw the label within a dot step, CompactActingMark draws the
 /// dark pill with blue dot, and hide/unhide restarts shownAt without leaking extra redraws while still.
 func actingLabelFollowupRenderTests(_ report: TestReport) {
     // Value: protects=while the band crosses the label, advance() redraws within a dot step, and
-    //   CompactOwnershipMark draws the #409CFF dot inside the dark capsule;
-    //   fails_when=advance() waits for the next dot while the band moves, or CompactOwnershipMark draws blank;
+    //   CompactActingMark draws the #409CFF dot inside the dark capsule;
+    //   fails_when=advance() waits for the next dot while the band moves, or CompactActingMark draws blank;
     //   no_claim=how often the fast timer calls advance()
-    report.test("U240", "ActingLabel redraws between dot steps while its band moves, and CompactOwnershipMark draws its blue dot") { expect in
+    report.test("U240", "ActingLabel redraws between dot steps while its band moves, and CompactActingMark draws its blue dot") { expect in
         // Arrange
         let plain = makeLabel(animates: true)
         _ = draw(plain, at: 0.1)
@@ -338,19 +338,19 @@ func actingLabelFollowupRenderTests(_ report: TestReport) {
         plain.clock.value = 0.2
         let plainRedrawWithinStep = plain.label.advance()
 
-        let mark = CompactOwnershipMark()
-        mark.frame = NSRect(x: 0, y: 0, width: CompactOwnershipMark.width, height: controlHeight)
+        let mark = CompactActingMark()
+        mark.frame = NSRect(x: 0, y: 0, width: CompactActingMark.width, height: controlHeight)
         let markGrid = PixelGrid.drawing(of: mark, scale: scale)
         // Assert
         expect.equal(plainRedrawWithinStep, true, "the label redraws at 0.2 s as the band moves, with dotCount still 0")
-        guard let markGrid else { return expect.isTrue(false, found: "no drawing", expected: "a bitmap of CompactOwnershipMark") }
+        guard let markGrid else { return expect.isTrue(false, found: "no drawing", expected: "a bitmap of CompactActingMark") }
         let centrePixel = markGrid.pixel(markGrid.width / 2, markGrid.height / 2)
         expect.equal([centrePixel.red, centrePixel.green, centrePixel.blue, centrePixel.alpha],
-                     [64, 156, 255, 255], "centre pixel of CompactOwnershipMark is border blue #409CFF")
+                     [64, 156, 255, 255], "centre pixel of CompactActingMark is border blue #409CFF")
         let platePixel = markGrid.pixel(markGrid.width / 2, 4 * scale)
         expect.equal([platePixel.red, platePixel.green, platePixel.blue, platePixel.alpha],
                      [25, 31, 47, 255], "pill background around the dot matches the acting plate")
-        expect.equal(mark.accessibilityLabel() ?? "", "状態：Claude が Mac を操作中", "compact mark VoiceOver label")
+        expect.equal(mark.accessibilityLabel() ?? "", "状態：Claude が Mac を操作中", "Compact acting mark VoiceOver label")
     }
 
     // Value: protects=hiding and unhiding ActingLabel restarts shownAt and keeps a hidden or still

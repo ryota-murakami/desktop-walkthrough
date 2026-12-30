@@ -539,8 +539,8 @@ test('the search for plain names ends with the prepared step or the dw that star
   showsNotes(scratch, scratch.hud())
   scratch.git(`case "$*" in *" grep "*) echo $$ > '${running}'; exec sleep 20 ;; esac`)
   // What a waiter hands its prepared step, and the files in which the step looks whether the wait goes on
-  const step = { DW_WAIT_OWNER: `${process.pid} card-1`, DW_WAIT_GENERATION: 'g1', DW_INBOX_BASE: '0' }
-  scratch.write('ask-waiter', `${process.pid} card-1\n`)
+  const step = { DW_WAIT_OWNER: `${process.pid} dialog-1`, DW_WAIT_GENERATION: 'g1', DW_INBOX_BASE: '0' }
+  scratch.write('ask-waiter', `${process.pid} dialog-1\n`)
   scratch.write('bridge/watch.gen', 'g1\n')
   const endedWith = async (env: Record<string, string>, killAfterMs?: number): Promise<boolean> => {
     writeFileSync(running, '')

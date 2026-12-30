@@ -15,9 +15,9 @@ let keyCastPath = "\(stateDir)/keycast"
 /// thing being taught is a shortcut (pasting an image with Command-V). Each combination is a line of
 /// glyphs on a dark bezel; a new line appears at the bottom and pushes the earlier ones up, a line
 /// goes after a few seconds, and a combination repeated in a row counts up on its line.
-/// Created and owned by {@link HUD}, which calls {@link KeyCast.poll} from its fast timer and
-/// {@link KeyCast.hide} when the user hides the HUD. The "keycast.show" setting switches it off.
-final class KeyCast {
+/// Created and owned by {@link HUD}, which calls {@link KeyDisplay.poll} from its fast timer and
+/// {@link KeyDisplay.hide} when the user hides the HUD. The "keycast.show" setting switches it off.
+final class KeyDisplay {
     /// One combination on screen.
     private final class Line {
         let glyphs: String
@@ -58,7 +58,7 @@ final class KeyCast {
 
     init() {
         // Keys sent before this HUD started are history, not news
-        offset = KeyCast.fileSize() ?? 0
+        offset = KeyDisplay.fileSize() ?? 0
         // Above app windows and the Dock; not screen-saver level (that blocks switching desktops)
         panel.level = .statusBar
         // On the desktop that is active when the key is sent, like every surface but the bar and the border
@@ -89,7 +89,7 @@ final class KeyCast {
 
     /// The combinations added to the file since it was last read, without the stale ones.
     private func readNew() -> [String] {
-        guard let size = KeyCast.fileSize() else {
+        guard let size = KeyDisplay.fileSize() else {
             offset = 0
             return []
         }
@@ -107,7 +107,7 @@ final class KeyCast {
         return text.split(separator: "\n").compactMap { line -> String? in
             let fields = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
             guard fields.count == 2 else { return String(line) }
-            if let stamp = Double(fields[0]), now - stamp > KeyCast.staleAfter { return nil }
+            if let stamp = Double(fields[0]), now - stamp > KeyDisplay.staleAfter { return nil }
             return String(fields[1])
         }
     }
@@ -118,13 +118,13 @@ final class KeyCast {
     /// when it is the same combination again.
     private func show(_ combo: String) {
         guard settings.isOn("keycast.show"), !hudHidden else { return }
-        let glyphs = KeyCast.glyphs(for: combo)
+        let glyphs = KeyDisplay.glyphs(for: combo)
         guard !glyphs.isEmpty else { return }
-        let expires = Date().addingTimeInterval(KeyCast.linger)
+        let expires = Date().addingTimeInterval(KeyDisplay.linger)
         if let last = lines.last, last.glyphs == glyphs, !last.fading {
             last.count += 1
             last.expires = expires
-            last.label.attributedStringValue = KeyCast.text(glyphs, count: last.count)
+            last.label.attributedStringValue = KeyDisplay.text(glyphs, count: last.count)
             layout(animated: false)
         } else {
             let line = Line(glyphs: glyphs, expires: expires)
@@ -132,7 +132,7 @@ final class KeyCast {
             lines.append(line)
             root.addSubview(line.bezel)
             // The corner holds a handful of lines: the oldest makes room
-            while lines.count > KeyCast.maxLines { lines.removeFirst().bezel.removeFromSuperview() }
+            while lines.count > KeyDisplay.maxLines { lines.removeFirst().bezel.removeFromSuperview() }
             layout(animated: true)
             line.bezel.alphaValue = 0
             NSAnimationContext.runAnimationGroup { context in
@@ -146,9 +146,10 @@ final class KeyCast {
     /// Give a line its look: white glyphs on a dark rounded bezel, readable over a white page and a dark editor alike.
     private func build(_ line: Line) {
         line.bezel.wantsLayer = true
+        line.bezel.uiTerm = .keyDisplay
         line.bezel.layer?.cornerRadius = 12
         line.bezel.layer?.backgroundColor = NSColor.black.withAlphaComponent(surfaceAlpha(0.8)).cgColor
-        line.label.attributedStringValue = KeyCast.text(line.glyphs, count: 1)
+        line.label.attributedStringValue = KeyDisplay.text(line.glyphs, count: 1)
         line.label.lineBreakMode = .byClipping
         line.bezel.addSubview(line.label)
     }
@@ -177,15 +178,15 @@ final class KeyCast {
         guard let screen = NSScreen.main else { return }
         let sizes = lines.map { line -> NSSize in
             let size = line.label.fittingSize
-            return NSSize(width: ceil(size.width) + KeyCast.padding.width * 2, height: ceil(size.height) + KeyCast.padding.height * 2)
+            return NSSize(width: ceil(size.width) + KeyDisplay.padding.width * 2, height: ceil(size.height) + KeyDisplay.padding.height * 2)
         }
         let width = sizes.map(\.width).max() ?? 0
-        let height = sizes.map(\.height).reduce(0, +) + KeyCast.gap * CGFloat(max(0, lines.count - 1))
+        let height = sizes.map(\.height).reduce(0, +) + KeyDisplay.gap * CGFloat(max(0, lines.count - 1))
         let visible = usableFrame(screen)
-        var origin = NSPoint(x: visible.minX + KeyCast.margin, y: visible.minY + KeyCast.margin)
+        var origin = NSPoint(x: visible.minX + KeyDisplay.margin, y: visible.minY + KeyDisplay.margin)
         // A status bar parked in this corner stays readable: the lines start above it
         if let bar = barFrame, bar.intersects(NSRect(x: origin.x, y: origin.y, width: width, height: height)) {
-            origin.y = bar.maxY + KeyCast.gap
+            origin.y = bar.maxY + KeyDisplay.gap
         }
         panel.setFrame(NSRect(x: origin.x, y: origin.y, width: width, height: height), display: true)
         var y: CGFloat = 0
@@ -199,9 +200,9 @@ final class KeyCast {
             } else {
                 line.bezel.frame = frame
             }
-            line.label.frame = NSRect(x: KeyCast.padding.width, y: KeyCast.padding.height,
-                                      width: size.width - KeyCast.padding.width * 2, height: size.height - KeyCast.padding.height * 2)
-            y += size.height + KeyCast.gap
+            line.label.frame = NSRect(x: KeyDisplay.padding.width, y: KeyDisplay.padding.height,
+                                      width: size.width - KeyDisplay.padding.width * 2, height: size.height - KeyDisplay.padding.height * 2)
+            y += size.height + KeyDisplay.gap
         }
     }
 
@@ -212,7 +213,7 @@ final class KeyCast {
         for line in lines where !line.fading && now >= line.expires {
             line.fading = true
             NSAnimationContext.runAnimationGroup({ context in
-                context.duration = KeyCast.fade
+                context.duration = KeyDisplay.fade
                 line.bezel.animator().alphaValue = 0
             }, completionHandler: { [weak self] in
                 guard let self else { return }
@@ -258,9 +259,9 @@ final class KeyCast {
     ///
     /// @example
     /// ```swift
-    /// KeyCast.glyphs(for: "cmd+shift+p") // "⇧⌘P"
-    /// KeyCast.glyphs(for: "shift+down")  // "⇧↓"
-    /// KeyCast.glyphs(for: "cmd++")       // "⌘+"
+    /// KeyDisplay.glyphs(for: "cmd+shift+p") // "⇧⌘P"
+    /// KeyDisplay.glyphs(for: "shift+down")  // "⇧↓"
+    /// KeyDisplay.glyphs(for: "cmd++")       // "⌘+"
     /// ```
     static func glyphs(for combo: String) -> String {
         var parts = combo.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "+")

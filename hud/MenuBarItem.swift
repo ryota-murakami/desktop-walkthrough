@@ -14,6 +14,8 @@ final class MenuBarItemController: NSObject, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private let menu = NSMenu()
     private var lastPresentation: MenuBarStatePresentation?
+    /// The icon, while the setting has it in the menu bar.
+    var button: NSView? { statusItem?.button }
 
     /// Connect to the owning HUD and apply the stored `bar.menuBarItem` preference.
     func attach(to hud: HUD) {
@@ -51,7 +53,8 @@ final class MenuBarItemController: NSObject, NSMenuDelegate {
             .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
         image?.isTemplate = true
         button.image = image
-        button.toolTip = presentation.statusTitle
+        button.uiTerm = .menuBarItem
+        button.helpText = presentation.statusTitle
     }
 
     /// Remove the status item cleanly on HUD shutdown.

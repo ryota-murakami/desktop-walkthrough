@@ -505,7 +505,7 @@ test.each([
   const { scratch } = demonstration()
   debuggerProgram(scratch, ':')
   scratch.program('agent-desktop', `echo '{"ok":true}'`)
-  // Act: a card is not waited for
+  // Act: a Dialog is not waited for
   const { output } = await scratch.start([...command.split(' '), ...more], { env: { DW_ASK_WAIT: '0' } }).done
   // Assert
   expect(output).not.toContain('outside a demonstration')

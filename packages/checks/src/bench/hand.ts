@@ -10,7 +10,7 @@ export const QUESTION = 'Note の高さを測るのは HUD のどの関数です
 /** The card that is open (ask.json). */
 interface Card {
   id: string
-  /** A reading card: 次へ goes on. */
+  /** A Next dialog: 次へ goes on. */
   read: boolean
   text: string
   icon: string
@@ -88,7 +88,7 @@ export class Hand {
     const inbox = this.#at('bridge/inbox.jsonl')
     if (!existsSync(inbox) || !(this.timing('hud.tsv') ?? '').includes('\tmirror.sent\t')) return false
     const added = readFileSync(inbox).subarray(this.#questionFrom).toString('utf8')
-    // The Bridge reads only lines that end in a newline. A Prompt card can append a line too
+    // The Bridge reads only lines that end in a newline. A Dialog can append a line too
     return added
       .split('\n')
       .slice(0, -1)

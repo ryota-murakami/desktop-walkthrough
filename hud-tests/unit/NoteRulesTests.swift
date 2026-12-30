@@ -2,7 +2,8 @@
 // (U306), which Note is open after one arrives and after one closes (U307, U308), the labels of a row
 // and what VoiceOver hears (U309, U310, U314), the panel's height under its cap (U311), a press on a
 // header against a drag (U312), the panel kept where it is when another row opens (U313), the label of
-// the marked lines (U315), and the rectangle of a selection read from its colour (U316, U317).
+// the marked lines (U315), the rectangle of a selection read from its colour (U316, U317), and the panel past the
+// words of an Annotation (U694).
 // Each test is named by what the user sees and compares with hard-coded values.
 import Foundation
 
@@ -92,13 +93,13 @@ func noteRowTests(_ report: TestReport) {
         expect.equal(lone, [nil, nil], "places with one kept and one plain")
     }
 
-    // Value: protects=issue 78: VoiceOver reads a folded row as メモ 2/3、<title> and a Note that arrives as
-    //   メモ「<title>」（3 件中 3）, without a place where the row shows none, and an empty title as メモ;
+    // Value: protects=issue 78: VoiceOver reads a folded row as 説明バナー 2/3、<title> and a Note that arrives as
+    //   説明バナー「<title>」（3 件中 3）, without a place where the row shows none, and an empty title as 説明バナー;
     //   fails_when=the label or the announcement drops the title, the place, or reads a place the row does not show;
     //   why_new=the panel had one Note and its title only;
     //   seam=none, a pure function;
     //   no_claim=that VoiceOver speaks it (the acting check holds the voice, W112)
-    report.test("U310", "VoiceOver reads a folded row as メモ 2/3 with its title and a Note that arrives with its place") { expect in
+    report.test("U310", "VoiceOver reads a folded row as 説明バナー 2/3 with its title and a Note that arrives with its place") { expect in
         // Arrange
         let rows = NoteRule.rows([kept("a", 1, "Rule::exists の戻り値"), kept("b", 2, "validate"), kept("c", 3, ""), plain("p", 4, "")])
         // Act
@@ -107,10 +108,10 @@ func noteRowTests(_ report: TestReport) {
         let arrival = NoteRule.arrivalAnnouncement(of: rows[0], in: rows)
         let plainArrival = NoteRule.arrivalAnnouncement(of: rows[3], in: rows)
         // Assert
-        expect.equal(folded, "メモ 2/3、validate", "the label of the second kept row")
-        expect.equal(plainLabel, "メモ、メモ", "the label of the Note without --keep and without a title")
-        expect.equal(arrival, "メモ「Rule::exists の戻り値」（3 件中 1）", "the announcement of the first kept Note")
-        expect.equal(plainArrival, "メモ「メモ」", "the announcement of the Note without --keep")
+        expect.equal(folded, "説明バナー 2/3、validate", "the label of the second kept row")
+        expect.equal(plainLabel, "説明バナー、説明バナー", "the label of the Note without --keep and without a title")
+        expect.equal(arrival, "説明バナー「Rule::exists の戻り値」（3 件中 1）", "the announcement of the first kept Note")
+        expect.equal(plainArrival, "説明バナー「説明バナー」", "the announcement of the Note without --keep")
     }
 
     // Value: protects=issue 78: a sixth kept Note closes the oldest and the bar names it for 4 s;
@@ -118,11 +119,11 @@ func noteRowTests(_ report: TestReport) {
     //   why_new=nothing was ever closed by dw before;
     //   seam=none, a pure function;
     //   no_claim=that the bar shows it (W112)
-    report.test("U314", "the bar says 古いメモ「…」を閉じました for 4 s when a sixth kept Note closed the oldest") { expect in
+    report.test("U314", "the bar says 古い説明バナー「…」を閉じました for 4 s when a sixth kept Note closed the oldest") { expect in
         // Act
         let line = NoteRule.oldestClosedLine(title: "最初の質問")
         // Assert
-        expect.equal(line, "古いメモ「最初の質問」を閉じました", "the bar's line")
+        expect.equal(line, "古い説明バナー「最初の質問」を閉じました", "the bar's line")
         expect.equal([NoteRule.noticeSeconds, Double(NoteRule.keptLimit)], [4, 5], "seconds on the bar, kept Notes at most")
     }
 
@@ -171,11 +172,33 @@ func notePanelTests(_ report: TestReport) {
         expect.equal([least, leastShort], [184, 80], "least height with 3 rows, and of a panel shorter than it")
     }
 
+    // Value: protects=issue 354: beside code the words of an Annotation and a Note stand together, and both can be read
+    //   fails_when=the Note opens under the words, which lie in front of it and hide its title; it leaves the lines although
+    //   there is room past the words; or words that leave no room keep it off the screen
+    //   seam=none, a pure function; no_claim=that the panel is told where the words are (W515)
+    report.test("U694", "a Note opens past the words that stand beside its lines, and under the lines when there is no room past them") { expect in
+        // Arrange: lines at the left of a screen of 1000 by 800, words at their right
+        let lines = CGRect(x: 100, y: 500, width: 200, height: 40), note = CGSize(width: 300, height: 120)
+        let words = CGRect(x: 310, y: 490, width: 150, height: 40), wide = CGRect(x: 310, y: 490, width: 400, height: 40)
+        func place(_ avoiding: [CGRect]) -> CGRect {
+            popupFrame(size: note, anchor: lines, visible: CGRect(x: 0, y: 0, width: 1000, height: 800), sides: [.right, .below, .above, .left],
+                       gap: 10, avoiding: avoiding)
+        }
+        // Act
+        let alone = place([]), past = place([words]), under = place([wide])
+        let nowhere = place([CGRect(x: 0, y: 0, width: 1000, height: 800)])
+        // Assert
+        expect.equal(alone, CGRect(x: 310, y: 420, width: 300, height: 120), "without words: right of the lines")
+        expect.equal(past, CGRect(x: 470, y: 420, width: 300, height: 120), "past the words")
+        expect.equal(under, CGRect(x: 100, y: 370, width: 300, height: 120), "under the lines, as no room is left past the words")
+        expect.equal(nowhere, alone, "words everywhere: as without them")
+    }
+
     // Value: protects=issue 78: a press on a header that moves less than 3 pt opens the row on release, and from 3 pt
     //   on the press drags the panel;
     //   fails_when=every press drags (the window server's drag gives no release, so a press could not open a row) or a
     //   small tremor of the hand drags;
-    //   why_new=the header was a drag handle only;
+    //   why_new=the header was a Grip only;
     //   seam=none, a pure function;
     //   no_claim=the panel's move (W108)
     report.test("U312", "a press on a Note's header that moves under 3 pt opens the row, from 3 pt on it drags the panel") { expect in
@@ -217,7 +240,7 @@ func noteShownTests(_ report: TestReport) {
     //   fails_when=a report counts as written before its write succeeded, so after one failed write the file keeps the
     //   old fit and the next tick writes nothing;
     //   seam=NoteShownLog with a writer that fails once, standing in for the file; the tick asks pending(of:) as
-    //   NotePopup.refresh does;
+    //   NotePanel.refresh does;
     //   no_claim=the panel's measure of the fit (W241) and the file system's reasons for a failed write
     report.test("U484", "a Note whose second report cannot be written reports again at the next tick") { expect in
         // Arrange: the file and a writer that fails once when asked to
@@ -257,7 +280,7 @@ func noteShownTests(_ report: TestReport) {
     //   nothing to write again;
     //   fails_when=the failed report stays pending though the panel moved on, so the next tick writes a frame or a fit
     //   the panel no longer has (dw note prints that frame);
-    //   seam=NoteShownLog with a writer that fails once; the tick asks pending(of:) as NotePopup.refresh does;
+    //   seam=NoteShownLog with a writer that fails once; the tick asks pending(of:) as NotePanel.refresh does;
     //   no_claim=the panel's measure of the fit (W241)
     report.test("U486", "a Note whose failed report is outdated by the panel going back writes nothing more") { expect in
         // Arrange: the file holds the first report
@@ -298,7 +321,7 @@ func noteShownTests(_ report: TestReport) {
     //   fails_when=the rule still counts the report as in the file it was written to, so after the file went and the
     //   rewrite failed nothing is pending and dw pause finds no fit;
     //   why_new=U484 and U486 keep the file in place: none has a file that went;
-    //   seam=NoteShownLog with a writer that fails once; the tick asks pending(of:) as NotePopup.refresh does;
+    //   seam=NoteShownLog with a writer that fails once; the tick asks pending(of:) as NotePanel.refresh does;
     //   no_claim=what removes a shown file while its Note stays (dw removes one with its Note)
     report.test("U487", "a Note whose shown file went and whose rewrite fails reports again at the next tick") { expect in
         // Arrange: the report is in its file, and then the file goes

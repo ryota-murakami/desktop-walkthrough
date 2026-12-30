@@ -374,3 +374,19 @@ test('a Diff page with a problem counts no file, and an action that is not there
   expect(diffOf(scratch)?.shown).toEqual([])
   expect([none.status, none.stderr]).toEqual([1, 'dw: dw diff show: there are 3 actions, no 4\n'])
 })
+
+// Value: protects=issue 354: the agent does not take files for seen that play on a panel the user has switched off
+//   fails_when=dw diff show waits its two seconds a file and ends with 0; no_claim=the panel itself
+test('the Explainer switched off during dw diff show ends its wait with 78', async () => {
+  // Arrange
+  const { scratch } = await pullRequestIsOpen()
+  const showing = await countedPage(scratch, 2)
+  // Act
+  const pressed = Date.now()
+  scratch.write('settings.json', '{"explain.on": 0}')
+  const { status, stderr } = await showing.done
+  // Assert
+  expect(status).toBe(78)
+  expect(stderr).toContain('the page of action 2 is kept and its files are counted')
+  expect(Date.now() - pressed).toBeLessThan(3000)
+})

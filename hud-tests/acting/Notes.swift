@@ -44,7 +44,7 @@ extension ActingCheck {
     @discardableResult
     private func noteOpen(_ id: String, rows: Int) -> Bool {
         reach(within: 10) {
-            let popup = self.hud.notePopup
+            let popup = self.hud.notePanel
             return popup.openID == id && popup.rows.count == rows && popup.panel.isVisible && popup.headers[id]?.isOpen == true
                 && popup.isOpenAndPlaced
         }
@@ -54,19 +54,19 @@ extension ActingCheck {
     func clearNotes() {
         try? FileManager.default.removeItem(atPath: noteKeptDir)
         try? FileManager.default.removeItem(atPath: notePath)
-        reach(within: 5) { !self.hud.notePopup.panel.isVisible && self.hud.notePopup.rows.isEmpty }
+        reach(within: 5) { !self.hud.notePanel.panel.isVisible && self.hud.notePanel.rows.isEmpty }
     }
 
     /// A press on a header with the pointer held at `start`, moved to `end`, and let go there.
-    private func press(_ header: NoteRowHeader, from start: NSPoint, to end: NSPoint) {
+    private func press(_ header: NoteHeader, from start: NSPoint, to end: NSPoint) {
         let event = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                       windowNumber: hud.notePopup.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        NoteRowHeader.pointer = { start }
+                                       windowNumber: hud.notePanel.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        NoteHeader.pointer = { start }
         header.mouseDown(with: event)
-        NoteRowHeader.pointer = { end }
+        NoteHeader.pointer = { end }
         header.mouseDragged(with: event)
         header.mouseUp(with: event)
-        NoteRowHeader.pointer = { NSEvent.mouseLocation }
+        NoteHeader.pointer = { NSEvent.mouseLocation }
     }
 
     /// W106 to W112: kept Notes in one panel, the fold, a press against a drag, closing one, the Note
@@ -75,7 +75,7 @@ extension ActingCheck {
     /// W129: the frame reported for a Note is the frame the panel rests at.
     func phaseNotes() {
         defer { clearNotes() }
-        let popup = hud.notePopup
+        let popup = hud.notePanel
 
         // Value: protects=issue 78: after two dw note --keep both Notes are on the HUD, in one panel: the second open
         //   (its header and its page), the first folded to its 32 pt header above it, the panel as high as the open
@@ -110,7 +110,7 @@ extension ActingCheck {
         //   second, the rows keep their order, and the panel's top-left corner stays where the arrival put it;
         //   fails_when=the press drags the panel, reorders the rows, or places the panel beside the first Note's old anchor;
         //   why_new=there was nothing to unfold;
-        //   seam=the header's own mouseDown and mouseUp, with the pointer held still (NoteRowHeader.pointer);
+        //   seam=the header's own mouseDown and mouseUp, with the pointer held still (NoteHeader.pointer);
         //   no_claim=the window server's delivery of a real click (no real pointer here)
         report.test("W107", "a press on a folded header opens that Note in its place and the panel keeps its top") { expect in
             // Arrange
@@ -145,8 +145,8 @@ extension ActingCheck {
         //   moves 3 pt drags the panel and opens nothing;
         //   fails_when=every press drags (the drag of the window server sends no release, so no row could open) or a
         //   drag of 3 pt opens the row;
-        //   why_new=the header was a drag handle only;
-        //   seam=the header's own mouseDown, mouseDragged and mouseUp with the pointer held (NoteRowHeader.pointer);
+        //   why_new=the header was a Grip only;
+        //   seam=the header's own mouseDown, mouseDragged and mouseUp with the pointer held (NoteHeader.pointer);
         //   no_claim=a drag by the real pointer;
         //   detail=A trace in the VM showed the 3 pt move at release, then the unfinished fold moved the panel back
         //   (issue 110)
@@ -224,8 +224,8 @@ extension ActingCheck {
             expect.equal(popup.headers["p2"]?.placeLabel.stringValue, "", "the place of the Note without --keep")
         }
 
-        // Value: protects=issue 78: VoiceOver hears a Note that arrives (メモ「…」（2 件中 2）), a folded row is a button
-        //   named メモ 1/2、<title> that is not expanded, and after a sixth kept Note the bar says 古いメモ「…」を閉じました
+        // Value: protects=issue 78: VoiceOver hears a Note that arrives (説明バナー「…」（2 件中 2）), a folded row is a button
+        //   named 説明バナー 1/2、<title> that is not expanded, and after a sixth kept Note the bar says 古い説明バナー「…」を閉じました
         //   for 4 s, then the narration again;
         //   fails_when=the arrival is silent, the row reads as text, or the bar's line stays or never shows;
         //   why_new=one Note had nothing to announce;
@@ -238,15 +238,15 @@ extension ActingCheck {
             // Act
             keepNote("k6", seq: 6, title: "六つ目", height: 90, closed: "最初の質問")
             let opened = noteOpen("k6", rows: 3)
-            let line = reach(within: 3) { self.hud.label.stringValue == "古いメモ「最初の質問」を閉じました" }
+            let line = reach(within: 3) { self.hud.sentenceLabel.stringValue == "古い説明バナー「最初の質問」を閉じました" }
             clock.now += 4.1
-            let back = reach(within: 3) { self.hud.label.stringValue == raw }
+            let back = reach(within: 3) { self.hud.sentenceLabel.stringValue == raw }
             let folded = popup.headers["k1"]
             // Assert
             expect.equal([opened, line, back], [true, true, true], "the Note open, the bar's line shown, the narration back after 4 s")
-            expect.equal(spoken.contains("メモ「六つ目」（2 件中 2）"), true, "the arrival in what VoiceOver heard: \(spoken)")
+            expect.equal(spoken.contains("説明バナー「六つ目」（2 件中 2）"), true, "the arrival in what VoiceOver heard: \(spoken)")
             expect.equal([folded?.accessibilityRole()?.rawValue, folded?.accessibilityLabel(), folded?.isAccessibilityExpanded().description],
-                         ["AXButton", "メモ 1/2、最初の質問", "false"], "the folded row for VoiceOver")
+                         ["AXButton", "説明バナー 1/2、最初の質問", "false"], "the folded row for VoiceOver")
         }
 
         // Value: protects=issue 81: in the HUD's own web view, a Note of a run draws its Stepper above its text and the
@@ -261,7 +261,7 @@ extension ActingCheck {
         //   no_claim=dw writing that data (packages/dw), the rows' look (the screenshots), and a real pointer;
         //   detail=the page's rules (which rows, the fold, the names as text) are held by
         //   `packages/codepreview/src/note.spec.ts` in jsdom, `dw`'s side (the run in `explain/steps/`, its limits, `dw
-        //   wait-user --read --step`, `dw debug show`) by the tests of `packages/dw`
+        //   wait-user --next --step`, `dw debug show`) by the tests of `packages/dw`
         report.test("W117", "a Note of a run draws its Stepper, shows an earlier step at a press, and offers 理解した for the current step only") { expect in
             // Arrange: the reading marks on, which 理解した needs; the page as dw note --step writes it
             clearNotes()
@@ -319,9 +319,9 @@ extension ActingCheck {
         }
 
         // Value: protects=the Note without --keep that the user closed with × is not on screen for dw either: its
-        //   note-shown.json goes, so dw wait-user --read --step asks for no reading of a closed Note (issue 81); the
+        //   note-shown.json goes, so dw wait-user --next --step asks for no reading of a closed Note (issue 81); the
         //   Note's own file stays (dw removes it with the next Note);
-        //   fails_when=× leaves note-shown.json, and the reading card of a step opens for a Note nobody can see;
+        //   fails_when=× leaves note-shown.json, and the Next dialog of a step opens for a Note nobody can see;
         //   why_new=dw did not ask whether the Note was still on screen;
         //   seam=note.json written as dw note writes it, × pressed through the panel's own close;
         //   no_claim=dw reading the file (packages/dw)
@@ -389,7 +389,7 @@ extension ActingCheck {
             }
             // The panel's frame now, floored the same way
             func rests() -> [Double] {
-                let frame = self.hud.notePopup.panel.frame
+                let frame = self.hud.notePanel.panel.frame
                 return [frame.minX, frame.minY, frame.width, frame.height].map { Double($0).rounded(.down) }
             }
             // A Note without --keep as dw note writes it: note-shown.json goes, the real page with its text, the file last
@@ -484,7 +484,7 @@ extension ActingCheck {
             let shown = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             spin(1)
             // Assert
-            let panel = hud.notePopup.panel.frame
+            let panel = hud.notePanel.panel.frame
             expect.equal(first, true, "a report within 5 s")
             expect.equal(shown?["id"] as? String, "picture", "the image Note")
             expect.equal(shown?["frame"] as? [Double], [panel.minX, panel.minY, panel.width, panel.height], "the panel's frame 1 s later")
@@ -525,7 +525,7 @@ extension ActingCheck {
             spin(0.8)
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            task.arguments = ["-x", "-l", "\(hud.notePopup.panel.windowNumber)", "\(folder)/\(name).png"]
+            task.arguments = ["-x", "-l", "\(hud.notePanel.panel.windowNumber)", "\(folder)/\(name).png"]
             try? task.run()
             task.waitUntilExit()
         }
@@ -535,8 +535,8 @@ extension ActingCheck {
         keepNote("c2", seq: 2, title: "質問の答え：validate() が返すもの", page: page("c2", body))
         keepNote("c3", seq: 3, title: "質問の答え：whereNull の意味", page: page("c3", body))
         noteOpen("c3", rows: 3)
-        if let header = hud.notePopup.headers["c2"] {
-            let point = NSPoint(x: hud.notePopup.panel.frame.minX + 60, y: hud.notePopup.panel.frame.maxY - 48)
+        if let header = hud.notePanel.headers["c2"] {
+            let point = NSPoint(x: hud.notePanel.panel.frame.minX + 60, y: hud.notePanel.panel.frame.maxY - 48)
             press(header, from: point, to: point)
         }
         noteOpen("c2", rows: 3)

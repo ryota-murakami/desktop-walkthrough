@@ -33,7 +33,7 @@ final class PreviewCheck {
     private(set) var opened: [URL] = []
     /// Every external link the explainer opened, captured via Explainer.open.
     private(set) var explainerOpened: [URL] = []
-    /// Every link a Note opened in the browser, captured via NotePopup.openLink.
+    /// Every link a Note opened in the browser, captured via NotePanel.openLink.
     private(set) var noteOpened: [URL] = []
     /// Every editor the previews started, which the check does in its place (CodePreviews.startEditor).
     private(set) var launched: [EditorLaunch] = []
@@ -68,7 +68,7 @@ final class PreviewCheck {
         previews.buttons = { heldButtons }
         previews.open = { [unowned self] in self.opened.append($0) }
         explainer.open = { [unowned self] in self.explainerOpened.append($0) }
-        hud.notePopup.openLink = { [unowned self] in self.noteOpened.append($0) }
+        hud.notePanel.openLink = { [unowned self] in self.noteOpened.append($0) }
         // No editor starts, whatever runs on this Mac: the launcher only keeps what it was asked for. A case
         // that needs an editor to be running replaces CodePreviews.runningApps for itself (W61 to W68), and one that
         // reads the file a press opens puts a launcher of its own here and puts this one back. W70 alone starts an

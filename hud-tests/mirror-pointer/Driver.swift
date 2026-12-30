@@ -121,6 +121,21 @@ final class HardwareInput {
         spin(0.5)
     }
 
+    /// Move the pointer to a point in steps, as a hand does, and rest there.
+    ///
+    /// @param point - Where, in AppKit screen points.
+    /// @param rest - Seconds it rests there.
+    func move(to point: NSPoint, rest: TimeInterval) {
+        let start = NSEvent.mouseLocation
+        for step in 1...10 {
+            let fraction = CGFloat(step) / 10
+            let at = NSPoint(x: start.x + (point.x - start.x) * fraction, y: start.y + (point.y - start.y) * fraction)
+            CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: toCG(at), mouseButton: .left)?.post(tap: .cghidEventTap)
+            spin(0.02)
+        }
+        spin(rest)
+    }
+
     /// A key pressed and released as hardware makes it: its flags are the system's state.
     ///
     /// @param code - The virtual key code.

@@ -57,7 +57,9 @@ final class HandEar: VoiceEar {
     private(set) var isDropped = false
     init(_ words: String?, hangs: Bool = false) { self.words = words; self.hangs = hangs }
     func hear(_ sound: [Int16]) { heard += sound.count }
-    func finish() async -> String? {
+    /// On the main actor, as its making is: the threads of Swift's concurrency can all be busy for longer than the 0.3 s that
+    /// {@link ActingCheck.listen} gives an ear, and its words were lost then (issue 364).
+    @MainActor func finish() async -> String? {
         if hangs { await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in } }
         while isSlow { try? await Task.sleep(for: .milliseconds(10)) }
         return words
@@ -72,7 +74,7 @@ extension ActingCheck {
     /// @param asks - The words go on to the Bridge's file, as in the HUD (SpokenQuestionTests.swift).
     func listen(_ sound: HandSound, _ ears: [HandEar], mode: VoiceMode = .always, asks: Bool = false) -> () -> [VoiceTurn.Step] {
         var next = 0
-        let listening = Listening(voice: Voice(source: sound, makeEar: {
+        let listening = Listening(voice: Voice(source: sound, makeEar: { @MainActor in
             guard next < ears.count else { throw HandSound.Refused() }
             let ear = ears[next]
             next += 1
@@ -279,7 +281,7 @@ extension ActingCheck {
             hud.panel.contentView?.layoutSubtreeIfNeeded()
             let places = { () -> [CGFloat] in
                 self.hud.panel.contentView?.layoutSubtreeIfNeeded()
-                return [self.hud.explainButton.frame.minX, self.hud.mirrorButton.frame.minX, self.hud.stopButton.frame.minX]
+                return [self.hud.explainerButton.frame.minX, self.hud.mirrorButton.frame.minX, self.hud.stopButton.frame.minX]
             }
             let before = places()
             _ = listen(sound, [HandEar(nil)])
@@ -335,8 +337,8 @@ extension ActingCheck {
             let sound = HandSound()
             _ = listen(sound, (0..<6).map { _ in HandEar(nil) }, mode: .whileExplaining)
             defer { stopListening() }
-            hud.askPanel.orderOut(nil)
-            hud.notePopup.panel.orderOut(nil)
+            hud.dialog.panel.orderOut(nil)
+            hud.notePanel.panel.orderOut(nil)
             let wasUp = hud.explainer.panel.isVisible
             hud.explainer.panel.orderOut(nil)
             hud.updateListening()
@@ -419,7 +421,7 @@ extension ActingCheck {
 
         // Value: protects=nothing is asked after the user switched the setting off; fails_when=the end of the hold that the setting
         //   brings about counts as letting the keys go, or a sentence that is written down meanwhile is asked; seam=the setting as
-        //   the card writes it
+        //   the Dialog writes it
         report.test("W474", "switching the setting off asks nothing, in the middle of a hold or while the words are written down") { expect in
             let sound = HandSound()
             let steps = listen(sound, [HandEar("消して。"), HandEar("これも消して。"), HandEar(nil)], mode: .whileHeld)

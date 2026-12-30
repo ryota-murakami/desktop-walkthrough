@@ -110,23 +110,23 @@ final class ReadingStore {
 extension HUD {
     // MARK: reading feedback
 
-    /// Connect the page, the note and the prompt card to the reading feedback. Called once at launch.
+    /// Connect the page, the note and the Dialog to the reading feedback. Called once at launch.
     func startReading() {
         explainer.onReading = { [weak self] body in self?.readingChanged(body) }
         explainer.onPageLoaded = { [weak self] page in self?.restoreReading(page) }
-        notePopup.onUnderstood = { [weak self] id, title in self?.noteUnderstood(id: id, title: title) }
-        notePopup.onLoaded = { [weak self] id in self?.restoreNote(id) }
+        notePanel.onUnderstood = { [weak self] id, title in self?.noteUnderstood(id: id, title: title) }
+        notePanel.onLoaded = { [weak self] id in self?.restoreNote(id) }
         // A Note that arrives is announced, and the bar's line after a sixth kept Note runs on the HUD's clock
-        notePopup.announce = { [weak self] in self?.announce($0) }
-        notePopup.clock = { [unowned self] in self.actingClock() }
+        notePanel.announce = { [weak self] in self?.announce($0) }
+        notePanel.clock = { [unowned self] in self.actingClock() }
     }
 
     /// The status line's text while it says that a sixth kept Note closed the oldest (issue 78).
     ///
     /// Called by {@link HUD.refresh} for the line of the running mode.
     ///
-    /// @returns `古いメモ「…」を閉じました` for 4 s; nil otherwise ({@link NotePopup.noticeLine}).
-    func noteNoticeLine() -> String? { notePopup.noticeLine() }
+    /// @returns `古い説明バナー「…」を閉じました` for 4 s; nil otherwise ({@link NotePanel.noticeLine}).
+    func noteNoticeLine() -> String? { notePanel.noticeLine() }
 
     /// Give a page that was just loaded what is kept for it: the blocks read, where the frame was,
     /// and the options. A page built before the marks existed has nothing to restore into.
@@ -143,13 +143,13 @@ extension HUD {
     /// Give the note that was just loaded its "understood" state and whether the button shows at all.
     func restoreNote(_ id: String) {
         let done = reading.isUnderstood(id)
-        notePopup.restore(done: done, enabled: settings.isOn("reading.marks"))
+        notePanel.restore(done: done, enabled: settings.isOn("reading.marks"))
     }
 
     /// The "reading.marks" or "reading.dim" setting changed: the open page and note follow at once.
     func applyReadingOptions() {
         restoreReading(explainer.shown)
-        restoreNote(notePopup.currentID)
+        restoreNote(notePanel.currentID)
     }
 
     /// The page reported a change of its marks (`{type: "reading", event, page, total, read, focus}`).
@@ -215,22 +215,22 @@ extension HUD {
     func noteUnderstood(id: String, title: String) {
         guard settings.isOn("reading.marks"), reading.understand(id) else { return }
         sounds.play("note")
-        notePopup.showUnderstood(animated: true)
-        appendJournal("✓ メモ「\(title)」を理解した")
-        if notePopup.panel.isVisible, let screen = notePopup.panel.screen ?? NSScreen.main {
+        notePanel.showUnderstood(animated: true)
+        appendJournal("✓ 説明バナー「\(title)」を理解した")
+        if notePanel.panel.isVisible, let screen = notePanel.panel.screen ?? NSScreen.main {
             // From the button, at the lower right of the open Note's page (folded rows may lie under it)
-            let frame = notePopup.openPageFrame
+            let frame = notePanel.openPageFrame
             let at = effects.point(NSPoint(x: frame.maxX - 60, y: frame.minY + 24), on: screen)
             effects.play("ring", ["x": at.x, "y": at.y, "color": "#ffc74d", "to": 60, "ms": 520], on: screen)
             effects.play("burst", ["x": at.x, "y": at.y, "count": 8, "colors": ["#ffc74d", "#fff3c4"], "speed": 140, "life": 550, "size": 3.5], on: screen)
         }
         // The note has done its job: it goes once its light has played, out of the way of the code
-        notePopup.dismissUnderstood(after: 0.8)
+        notePanel.dismissUnderstood(after: 0.8)
         let count = reading.notes
         if count == 1 {
-            unlock("first-note", title: "なるほど", desc: "はじめてメモを理解した", points: 15)
+            unlock("first-note", title: "なるほど", desc: "はじめて説明バナーを理解した", points: 15)
         } else if [5, 10, 20, 30, 50].contains(count) {
-            unlock("notes-\(count)", title: "メモ \(count) 個", desc: "\(count) 個のメモを理解した", points: count >= 10 ? 50 : 30)
+            unlock("notes-\(count)", title: "説明バナー \(count) 件", desc: "\(count) 件の説明バナーを理解した", points: count >= 10 ? 50 : 30)
         }
     }
 
@@ -252,18 +252,18 @@ extension HUD {
     /// A page in front gets the banner across it and the fanfare; a note beside code gets the small
     /// banner and the shorter sound (there are many of them in a code tour); a step of the user's own
     /// gets one quiet sound. An approval (`dw ask`) is not a stage: nothing happens. Called by
-    /// {@link HUD.answerAsk} before the card goes.
+    /// {@link HUD.answerDialog} before the Dialog goes.
     func celebrateClear() {
-        guard askIconText == "🙋" else { return }
+        guard dialog.iconText == "🙋" else { return }
         let pageInFront = explainer.shown > 0 && explainer.panel.isVisible && explainer.panel.isOnActiveSpace && !explainer.isCovered
         if pageInFront, let screen = explainer.panel.screen ?? NSScreen.main {
-            // The card was about the page, not about one stacked over it
+            // The Dialog was about the page, not about one stacked over it
             let page = explainer.basePage
             var stats: [String] = []
             if settings.isOn("reading.marks"), let progress = reading.pages[page], progress.total > 0 {
                 stats.append("✓ 読んだまとまり \(progress.read.count)/\(progress.total)")
             }
-            if notePopup.panel.isVisible, reading.isUnderstood(notePopup.currentID) { stats.append("💡 メモ 理解した") }
+            if notePanel.panel.isVisible, reading.isUnderstood(notePanel.currentID) { stats.append("💡 説明バナー 理解した") }
             sounds.play("next")
             var payload = effects.rect(explainer.contentFrame, on: screen)
             payload["kicker"] = "QUEST COMPLETE"
@@ -272,13 +272,13 @@ extension HUD {
             payload["radius"] = surfaceCornerRadius
             effects.play("banner", payload, on: screen)
             reading.update(page: page) { $0.cleared = true }
-        } else if notePopup.panel.isVisible, notePopup.panel.isOnActiveSpace, let screen = notePopup.panel.screen ?? NSScreen.main {
+        } else if notePanel.panel.isVisible, notePanel.panel.isOnActiveSpace, let screen = notePanel.panel.screen ?? NSScreen.main {
             sounds.play("complete")
-            var payload = effects.rect(notePopup.panel.frame, on: screen)
+            var payload = effects.rect(notePanel.panel.frame, on: screen)
             payload["compact"] = true
             payload["kicker"] = "CLEAR"
-            payload["title"] = notePopup.title
-            payload["stats"] = reading.isUnderstood(notePopup.currentID) ? ["💡 理解した"] : []
+            payload["title"] = notePanel.title
+            payload["stats"] = reading.isUnderstood(notePanel.currentID) ? ["💡 理解した"] : []
             payload["radius"] = surfaceCornerRadius
             effects.play("banner", payload, on: screen)
         } else {
@@ -286,7 +286,7 @@ extension HUD {
         }
     }
 
-    /// A feedback button of the prompt card was pressed ("読んでいます"): the tick of a cursor, and a ring from the button.
+    /// A feedback button of the Dialog was pressed ("読んでいます"): the tick of a cursor, and a ring from the button.
     func feedbackPressed(_ button: NSView) {
         sounds.play("tick")
         guard let window = button.window, let screen = window.screen ?? NSScreen.main else { return }
@@ -296,12 +296,12 @@ extension HUD {
     }
 
     /// The main answer glows while the page in front is read to its end and a hand-over question
-    /// waits: the next move is there. Called on every refresh tick by {@link HUD.updateAsk}.
-    func updateAskBreathing() {
+    /// waits: the next move is there. Called on every refresh tick by {@link HUD.updateDialog}.
+    func updateDialogBreathing() {
         let page = explainer.basePage
-        let ready = !askID.isEmpty && askIconText == "🙋" && settings.isOn("reading.marks")
+        let ready = !dialog.id.isEmpty && dialog.iconText == "🙋" && settings.isOn("reading.marks")
             && (reading.pages[page]?.isComplete ?? false)
             && explainer.panel.isVisible && explainer.panel.isOnActiveSpace && !explainer.isCovered
-        if askOK.isBreathing != ready { askOK.isBreathing = ready }
+        if dialog.okButton.isBreathing != ready { dialog.okButton.isBreathing = ready }
     }
 }

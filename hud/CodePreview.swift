@@ -57,8 +57,8 @@ struct CodePreviewContent {
 
 /// A text in a preview's header that acts when it is clicked and moves the window when it is dragged.
 ///
-/// Why it exists: the header is the preview's drag handle from edge to edge, and the path and the
-/// lines in it are controls too. A view takes a mouse-down either as a drag ({@link DragHandle}) or
+/// Why it exists: the header is the preview's Grip from edge to edge, and the path and the
+/// lines in it are controls too. A view takes a mouse-down either as a drag ({@link Grip}) or
 /// as a press, so this one waits: a pointer that moves 3 pt with the button down drags the window,
 /// one that is released in place presses. Used by {@link CodePreviewPanel} for the path (opens the
 /// link) and for the lines (returns to them).
@@ -68,7 +68,7 @@ final class CodeHeaderControl: HoverCursorView {
 
     /// Called for a press: a click, or VoiceOver's press.
     var onPress: (() -> Void)?
-    /// False when there is nothing to act on (e.g. header lines for a notice): acts as a plain label and drag handle.
+    /// False when there is nothing to act on (e.g. header lines for a notice): acts as a plain label and Grip.
     var isInteractive = true {
         didSet {
             if oldValue != isInteractive {
@@ -104,7 +104,7 @@ final class CodeHeaderControl: HoverCursorView {
         translatesAutoresizingMaskIntoConstraints = false
         label.translatesAutoresizingMaskIntoConstraints = false
         label.lineBreakMode = breakMode
-        // As wide as its text and no wider: the header beside it is the drag handle
+        // As wide as its text and no wider: the header beside it is the Grip
         label.setContentHuggingPriority(.required, for: .horizontal)
         label.setContentCompressionResistancePriority(yields ? .defaultLow : .required, for: .horizontal)
         addSubview(label)
@@ -196,7 +196,7 @@ struct CodePreviewRelease {
 }
 
 /// The panel never needs a first click to activate it.
-private final class CodeEditorButton: NSButton {
+private final class EditorButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
@@ -204,7 +204,7 @@ private final class CodeEditorButton: NSButton {
 ///
 /// Why it exists: a page of the explainer names code by a link to its lines, and reading those lines
 /// meant leaving the page for the browser. The panel shows them beside the page while the pointer
-/// rests on the link. It is built like the note ({@link NotePopup}): a panel that never takes the
+/// rests on the link. It is built like the note ({@link NotePanel}): a panel that never takes the
 /// keyboard, a header to drag it by, a page in a web view. Created, placed and closed by
 /// {@link CodePreviews}; it decides nothing about when or where it shows.
 final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, NSWindowDelegate {
@@ -230,7 +230,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     /// Where the link this preview shows was read: the Note (`note-<id>`) or the Explainer's page (`page-<n>`). A
     /// pinned preview keeps it, so its editor button opens the `--local` file that Note or page gave (issue 176).
     var origin: String?
-    let editorRow = NSStackView()
+    let editorButtons = NSStackView()
     private lazy var pageBottom = webView.bottomAnchor.constraint(equalTo: root.bottomAnchor)
     /// The editors the row offers now, in its order.
     private(set) var editors: [CodeEditor] = []
@@ -239,15 +239,15 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     private let root = NSView()
     private let strip = NSView()
     private let rule = NSView()
-    /// The header is a drag handle wherever it is not a control: left of the path, and right of the lines.
-    private let leadGrip = DragHandle()
-    private let grip = DragHandle()
+    /// The header is a Grip wherever it is not a control: left of the path, and right of the lines.
+    private let leadGrip = Grip()
+    private let grip = Grip()
     /// Displays `owner/repo@ref` quietly inside `grip`, yielding gracefully on narrow headers.
     private let repoRefLabel = NSTextField(labelWithString: "")
     private let icon = NSImageView()
-    private let pathControl = CodeHeaderControl(font: .monospacedSystemFont(ofSize: 12, weight: .regular), colour: CodePreviewPalette.path,
+    private let pathButton = CodeHeaderControl(font: .monospacedSystemFont(ofSize: 12, weight: .regular), colour: CodePreviewPalette.path,
                                                 breakMode: .byTruncatingMiddle, yields: true)
-    private let linesControl = CodeHeaderControl(font: .monospacedSystemFont(ofSize: 12, weight: .semibold), colour: explainAccent,
+    private let linesButton = CodeHeaderControl(font: .monospacedSystemFont(ofSize: 12, weight: .semibold), colour: explainAccent,
                                                  breakMode: .byClipping, yields: false)
     private lazy var pinButton = IconButton(symbol: "pin", label: Self.pinLabel, pointSize: 12, target: self, action: #selector(pinTapped))
     private lazy var closeButton = IconButton(symbol: "xmark", label: "コードを閉じる", pointSize: 12, target: self, action: #selector(closeTapped))
@@ -321,8 +321,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
 
     var link: CodeLink? { content?.link }
     /// The header's texts, as the reader sees them.
-    var pathText: String { pathControl.text }
-    var linesText: String { linesControl.text }
+    var pathText: String { pathButton.text }
+    var linesText: String { linesButton.text }
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -373,16 +373,16 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         repoRefLabel.lineBreakMode = .byTruncatingTail
         repoRefLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         repoRefLabel.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        leadGrip.toolTip = "ドラッグでコードを移動"
-        grip.toolTip = "ドラッグでコードを移動"
-        pathControl.help = "GitHub で開く"
-        pathControl.onPress = { [weak self] in
+        leadGrip.helpText = "ドラッグでコードを移動"
+        grip.helpText = "ドラッグでコードを移動"
+        pathButton.help = "GitHub で開く"
+        pathButton.onPress = { [weak self] in
             guard let self, let link = self.content?.link else { return }
             self.onOpen?(link)
         }
-        linesControl.help = "リンクの行に戻る"
-        linesControl.toolTip = "リンクの行に戻る"
-        linesControl.onPress = { [weak self] in self?.evaluate("window.dwToLines && dwToLines()") }
+        linesButton.help = "リンクの行に戻る"
+        linesButton.helpText = "リンクの行に戻る"
+        linesButton.onPress = { [weak self] in self?.evaluate("window.dwToLines && dwToLines()") }
         pinButton.activeSymbol = "pin.fill"
         // The three squares are the size their constraints say, whatever their symbol
         pinButton.hasExactFrame = true
@@ -392,9 +392,9 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         copyButton.isHidden = true
         copyButton.setAccessibilityElement(false)
 
-        editorRow.spacing = 6
-        editorRow.orientation = .horizontal
-        for view in [strip, leadGrip, grip, pathControl, linesControl, webView, copyButton, pinButton, closeButton, editorRow] as [NSView] {
+        editorButtons.spacing = 6
+        editorButtons.orientation = .horizontal
+        for view in [strip, leadGrip, grip, pathButton, linesButton, webView, copyButton, pinButton, closeButton, editorButtons] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -423,16 +423,16 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
             icon.leadingAnchor.constraint(equalTo: leadGrip.leadingAnchor, constant: 12),
             icon.trailingAnchor.constraint(equalTo: leadGrip.trailingAnchor, constant: -7),
 
-            pathControl.topAnchor.constraint(equalTo: root.topAnchor),
-            pathControl.heightAnchor.constraint(equalToConstant: header),
-            pathControl.leadingAnchor.constraint(equalTo: leadGrip.trailingAnchor),
-            linesControl.topAnchor.constraint(equalTo: root.topAnchor),
-            linesControl.heightAnchor.constraint(equalToConstant: header),
-            linesControl.leadingAnchor.constraint(equalTo: pathControl.trailingAnchor, constant: 8),
+            pathButton.topAnchor.constraint(equalTo: root.topAnchor),
+            pathButton.heightAnchor.constraint(equalToConstant: header),
+            pathButton.leadingAnchor.constraint(equalTo: leadGrip.trailingAnchor),
+            linesButton.topAnchor.constraint(equalTo: root.topAnchor),
+            linesButton.heightAnchor.constraint(equalToConstant: header),
+            linesButton.leadingAnchor.constraint(equalTo: pathButton.trailingAnchor, constant: 8),
 
             grip.topAnchor.constraint(equalTo: root.topAnchor),
             grip.heightAnchor.constraint(equalToConstant: header),
-            grip.leadingAnchor.constraint(equalTo: linesControl.trailingAnchor),
+            grip.leadingAnchor.constraint(equalTo: linesButton.trailingAnchor),
             gripToPin,
             // Never so narrow that a long path leaves nothing to drag the panel by
             grip.widthAnchor.constraint(greaterThanOrEqualToConstant: 12),
@@ -460,30 +460,33 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
             webView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             pageBottom,
-            editorRow.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -3),
-            editorRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
+            editorButtons.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -3),
+            editorButtons.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
         ])
         loading.install(over: webView)
         for edge in edges { edge.onResize = { [weak self] proposed in self.map { $0.onResize?($0, proposed) } } }
         // Under the header's buttons and the editors', which a press on them then reaches
         pinEdgeHandles(edges, to: root, below: copyButton)
         panel.contentView = root
+        // The repository and commit lie on the grip and are no part of their own: over them the preview is named
+        for (part, term) in [(root, .codePreview), (repoRefLabel, .codePreview), (pathButton, .pathButton), (linesButton, .linesButton), (copyButton, .copyButton),
+                             (pinButton, .pinButton), (closeButton, .closeButton), (editorButtons, .editorButtons)] as [(NSView, UITerm)] { part.uiTerm = term }
     }
 
     /// Rebuild the row on reuse. Each editor gets its own icon and a VoiceOver action.
     func showEditors(_ choices: [(CodeEditor, NSImage)]) {
-        for button in editorRow.arrangedSubviews { button.removeFromSuperview() }
+        for button in editorButtons.arrangedSubviews { button.removeFromSuperview() }
         editors = choices.map { $0.0 }
         pageBottom.constant = -editorHeight
         for (index, choice) in choices.enumerated() {
             let (editor, icon) = choice
-            let button = CodeEditorButton(image: icon, target: self, action: #selector(editorTapped(_:)))
+            let button = EditorButton(image: icon, target: self, action: #selector(editorTapped(_:)))
             button.tag = index
             button.isBordered = false
             button.imageScaling = .scaleProportionallyDown
-            button.toolTip = "\(editor.name) で開く"
-            button.setAccessibilityLabel(button.toolTip)
-            editorRow.addArrangedSubview(button)
+            button.helpText = "\(editor.name) で開く"
+            button.setAccessibilityLabel(button.helpText)
+            editorButtons.addArrangedSubview(button)
             button.widthAnchor.constraint(equalToConstant: Self.buttonSide).isActive = true
             button.heightAnchor.constraint(equalToConstant: Self.buttonSide).isActive = true
         }
@@ -520,23 +523,23 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         shownWatchdog = nil
         panel.title = content.link.path
         panel.setAccessibilityTitle(content.link.path)
-        pathControl.text = content.link.path
-        pathControl.toolTip = "\(content.link.path) — GitHub で開く（\(content.link.owner)/\(content.link.repo) @ \(content.link.ref.prefix(12))）"
+        pathButton.text = content.link.path
+        pathButton.helpText = "\(content.link.path) — GitHub で開く（\(content.link.owner)/\(content.link.repo) @ \(content.link.ref.prefix(12))）"
         repoRefLabel.stringValue = "\(content.link.owner)/\(content.link.repo)@\(content.link.ref.prefix(7))"
         let hasCode = content.notice == nil
         // A notice is two rows: a larger panel would show nothing more
         for edge in edges { edge.isHidden = !hasCode }
-        linesControl.text = codeLinesLabel(content.link.lines)
-        linesControl.isHidden = content.link.lines == nil
-        linesControl.isInteractive = hasCode
-        linesControl.help = hasCode ? "リンクの行に戻る" : ""
-        linesControl.toolTip = hasCode ? "リンクの行に戻る" : nil
+        linesButton.text = codeLinesLabel(content.link.lines)
+        linesButton.isHidden = content.link.lines == nil
+        linesButton.isInteractive = hasCode
+        linesButton.help = hasCode ? "リンクの行に戻る" : ""
+        linesButton.helpText = hasCode ? "リンクの行に戻る" : nil
         // The copy button: no feedback of the file shown before, what this one copies, and what it says it copies
         copyButton.endFlash()
         copyable = copyText(text: content.text, lines: content.link.lines, isNotice: content.notice != nil)
         let copyName = copyLabel(lines: content.link.lines, fileLines: codeLineCount(content.text))
         copyBaseLabel = copyName
-        copyButton.toolTip = copyToolTip(baseLabel: copyName, hasSelection: false)
+        copyButton.helpText = copyToolTip(baseLabel: copyName, hasSelection: false)
         copyButton.setAccessibilityLabel(copyName)
         showCopyButton(copyable != nil)
         isDrawn = false
@@ -673,7 +676,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         pinButton.isActive = pinned
         pinButton.state = pinned ? .on : .off
         let label = pinned ? Self.unpinLabel : Self.pinLabel
-        pinButton.toolTip = label
+        pinButton.helpText = label
         pinButton.setAccessibilityLabel(label)
         pinButton.setAccessibilityValue(NSNumber(value: pinned))
     }
@@ -752,8 +755,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         guard let copyable else { return }
         let feedback = CopyFeedback(wrote: onCopy?(copyable) ?? false)
         // The checkmark in the explainer's dark accent; the triangle of a failure in the system's yellow
-        copyButton.flash(symbol: feedback.symbol, tint: feedback == .copied ? explainAccent : .systemYellow, toolTip: feedback.label,
-                         seconds: CopyFeedback.seconds, keepToolTip: feedback == .failed)
+        copyButton.flash(symbol: feedback.symbol, tint: feedback == .copied ? explainAccent : .systemYellow, helpText: feedback.label,
+                         seconds: CopyFeedback.seconds, keepHelpText: feedback == .failed)
         onAnnounce?(feedback.label)
     }
 
@@ -833,8 +836,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         case "selection":
             let reported = body["text"] as? String ?? ""
             selection.update(text: reported)
-            if copyable != nil, !copyButton.hasFlashToolTip {
-                copyButton.toolTip = copyToolTip(baseLabel: copyBaseLabel, hasSelection: !reported.isEmpty)
+            if copyable != nil, !copyButton.hasFlashHelpText {
+                copyButton.helpText = copyToolTip(baseLabel: copyBaseLabel, hasSelection: !reported.isEmpty)
             }
         case "drag":
             // Drop any press or release still queued from a file drawn before the current one
@@ -959,7 +962,7 @@ final class CodePreviews {
     var usableFrame: (NSScreen) -> NSRect = { $0.frame }
 
     private weak var explainer: Explainer?
-    private weak var note: NotePopup?
+    private weak var note: NotePanel?
     private var linkFromNote = false
     /// Every panel made so far, in use or spare: five at most.
     private(set) var panels: [CodePreviewPanel] = []
@@ -1001,7 +1004,7 @@ final class CodePreviews {
     }
 
     /// Listen to the open Note in the same hover loop as the page.
-    func attach(to note: NotePopup) {
+    func attach(to note: NotePanel) {
         self.note = note
         note.onCodeLink = { [weak self] href, rect, pressed in self?.linkChanged(href: href, rect: rect, fromNote: true, pressed: pressed) }
         note.openInEditor = { [weak self] url in self?.openLinkInEditor(url, fromNote: true) ?? false }
@@ -1015,6 +1018,14 @@ final class CodePreviews {
             }
             if self.unpinned?.fromNote == true { self.closeUnpinned() }
         }
+    }
+
+    /// The user switched the banner or the Explainer: the previews that a surface opened go with it, pinned ones too.
+    /// Called by {@link HUD.applySetting}.
+    func surfaceSwitched() {
+        for panel in panels where panel.content != nil && !settings.isOn(panel.fromNote ? "note.on" : "explain.on") { close(panel) }
+        // A link under the pointer that waits for its rest went with its surface
+        if !settings.isOn(linkFromNote ? "note.on" : "explain.on") { forgetPageLink() }
     }
 
     /// Clearing pages leaves Notes and their pins on screen.
@@ -1044,7 +1055,9 @@ final class CodePreviews {
             hover = CodePreviewHover()
             linkFromNote = fromNote
         }
-        guard settings.isOn("explain.codePreview"), let href, let parsed = parseCodeLink(href) else {
+        // Also what a page said just before the user switched its surface off
+        guard settings.isOn("explain.codePreview"), settings.isOn(fromNote ? "note.on" : "explain.on"),
+              let href, let parsed = parseCodeLink(href) else {
             link = nil
             return
         }
@@ -1170,7 +1183,7 @@ final class CodePreviews {
     func explainerChanged(pageLoaded: Bool) {
         guard let explainer else { return }
         let page = explainer.shown
-        let wanted = page > 0 && settings.isOn("explain.visible")
+        let wanted = page > 0 && explainer.isOn && settings.isOn("explain.visible")
         if page == 0 {
             // The pages were cleared: nothing of them stays
             if lastPage != 0 { clearPagePreviews() }
@@ -1185,7 +1198,7 @@ final class CodePreviews {
         wasWanted = wanted
     }
 
-    /// Forget the page's link and the rest waited on it: a link of the next page starts over, also when the page
+    /// Forget the link and the rest waited on it: a link of the next page starts over, also when the page
     /// reports it before the next tick, as a Note's does (issue 176).
     private func forgetPageLink() {
         link = nil
@@ -1359,7 +1372,7 @@ final class CodePreviews {
     ///
     /// Why it exists: a click on a code link opened GitHub, and the editor was two steps away: a hover, a
     /// wait and a press on a small icon. The surface asks first ({@link Explainer.openInEditor},
-    /// {@link NotePopup.openInEditor}); whether it is a click for an editor is {@link CodePreviews.clickEditor}'s
+    /// {@link NotePanel.openInEditor}); whether it is a click for an editor is {@link CodePreviews.clickEditor}'s
     /// decision, from the link the page reported last ({@link CodePreviews.link}, which is none while
     /// "explain.codePreview" is off). The page reports the link at the press, before WebKit asks about the click, so that
     /// is the link clicked also right after a scroll, a page load or a Note change (issue 218). The file is looked up

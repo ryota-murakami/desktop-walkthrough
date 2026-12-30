@@ -39,7 +39,7 @@ extension ActingCheck {
 
         // Value: protects=issue 84, the Explainer and the Note covered the user's mail on another desktop: only the
         //   status bar and the screen border join every desktop; a page, a Note, a question, the Mirror, the settings
-        //   card and the Key display stay on the desktop where they were shown, and come to the active desktop only
+        //   Dialog and the Key display stay on the desktop where they were shown, and come to the active desktop only
         //   when ordered in again (transient);
         //   fails_when=a surface but the bar and the border gets canJoinAllSpaces (hudCollectionBehavior) again, or
         //   loses .transient (it would come back to its old desktop when a new page asks for it here);
@@ -49,9 +49,9 @@ extension ActingCheck {
         report.test("W123", "only the status bar and the screen border show on every desktop; the other surfaces stay on the desktop where they were shown") { expect in
             // Arrange
             var everywhere: [(String, NSWindow)] = [("the status bar", hud.panel)]
-            if let border = hud.performingBorder { everywhere.append(("the border window", border)) }
-            var staying: [(String, NSWindow)] = [("the Explainer", hud.explainer.panel), ("the Note panel", hud.notePopup.panel),
-                                                 ("the Prompt card", hud.askPanel), ("the Mirror", hud.mirror), ("the Key display", hud.keyCast.panel)]
+            if let border = hud.screenBorder { everywhere.append(("the border window", border)) }
+            var staying: [(String, NSWindow)] = [("the Explainer", hud.explainer.panel), ("the Note panel", hud.notePanel.panel),
+                                                 ("the Dialog", hud.dialog.panel), ("the Mirror", hud.mirror), ("the Key display", hud.keyDisplay.panel)]
             if let card = hud.settingsCard.list?.window { staying.append(("the settings card", card)) }
             staying += hud.codePreviews.panels.map { ("a code preview", $0.panel as NSWindow) }
             // Act & Assert
@@ -110,7 +110,7 @@ extension ActingCheck {
         //   no_claim=a click by the real pointer, and the Note and the code preview (no corner handle there)
         report.test("W127", "a click on the close button of the Explainer and of the Mirror closes, also where the corner resize handle meets it, and the corner beside it resizes") { expect in
             let explainerClose = views(IconButton.self, in: hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "解説を閉じる" }
-            for (name, panel, close) in [("the Explainer", hud.explainer.panel as NSWindow, explainerClose), ("the Mirror", hud.mirror as NSWindow, hud.closeButton)] {
+            for (name, panel, close) in [("the Explainer", hud.explainer.panel as NSWindow, explainerClose), ("the Mirror", hud.mirror as NSWindow, hud.mirrorCloseButton)] {
                 // Arrange: the panel laid out, its close button and its top-right corner handle, in the window's coordinates
                 guard let root = panel.contentView, let close,
                       let corner = views(EdgeResizeHandle.self, in: root).first(where: { $0.edges == [.right, .top] }) else {

@@ -26,7 +26,7 @@ enum StatusLineLayoutRule {
 ///
 /// Why it exists: a check that shows the real HUD plays its sounds too, on this Mac or in a VM beside whoever works or
 /// sleeps there (issue 264). scripts/gui-lock, which every such check goes through, sets DW_HUD_MUTE=1; the user's own
-/// HUD never has it. Read by {@link SoundPlayer}, the Prompt card and its notification.
+/// HUD never has it. Read by {@link SoundPlayer}, the Dialog and its notification.
 enum SoundRule {
     /// @param environment - The HUD's own environment.
     static func isMuted(_ environment: [String: String]) -> Bool { environment["DW_HUD_MUTE"] == "1" }
@@ -60,8 +60,8 @@ enum BridgeAckRule {
     struct FailedDelivery: Equatable {
         /// The message as the Bridge read it from the inbox.
         let text: String
-        /// True for a press on a Prompt card: its words are the card's, not text the user typed.
-        let isCard: Bool
+        /// True for a press on a Dialog: its words are the Dialog's, not text the user typed.
+        let isDialog: Bool
         /// Where the message's line ends in the inbox.
         let lineEnd: Int
         /// When the Bridge gave it up.
@@ -84,7 +84,7 @@ enum BridgeAckRule {
               let failed = obj["failed"] as? [[String: Any]] else { return nil }
         return failed.compactMap { entry in
             guard let lineEnd = entry["offset"] as? Int, let at = entry["at"] as? Double else { return nil }
-            return FailedDelivery(text: entry["text"] as? String ?? "", isCard: entry["card"] as? Bool ?? false,
+            return FailedDelivery(text: entry["text"] as? String ?? "", isDialog: entry["card"] as? Bool ?? false,
                                   lineEnd: lineEnd, at: Date(timeIntervalSince1970: at / 1000))
         }
     }
@@ -314,8 +314,8 @@ enum ActivityRule {
     ///     or `nil` for an older Bridge without `tools: true` (preserves pre-tool-running rules).
     ///   - toolClass: Trimmed contents of `bridge/tool-class` (`"skill"`, `"waiting"`, `"other"`, or `""`).
     ///   - demonstrating: A current demonstration request from dw act.
-    ///   - askOpen: True when a Prompt card is open.
-    ///   - answering: The reading card stayed open after a Prompt ended the wait.
+    ///   - askOpen: True when a Dialog is open.
+    ///   - answering: The Next dialog stayed open after a Prompt ended the wait.
     static func raw(stopped: Bool, busy: Bool?, toolRunning: Bool?, toolClass: String,
                     demonstrating: Bool, askOpen: Bool, answering: Bool = false) -> Activity {
         if stopped { return .stopped }
@@ -502,7 +502,7 @@ enum ActingTiming {
 /// What shows, and what is said, while the walkthrough acts.
 ///
 /// Why it exists: the screen border, the acting label and VoiceOver must agree about who has the
-/// Mac, and each used to be decided where it was drawn. Asked by {@link HUD.updatePerformingBorder}
+/// Mac, and each used to be decided where it was drawn. Asked by {@link HUD.updateScreenBorder}
 /// and {@link HUD.applyActivity} on every refresh tick; U18, U20 and U21 hold each rule.
 enum ActingRule {
     /// What VoiceOver hears when the agent takes the Mac.
@@ -569,7 +569,7 @@ enum ActingRule {
     /// @param performing - The session state is `.performing`.
     /// @param typing - The HUD's mode is `typing`.
     /// @param labelShown - True when the full acting plate is already visible.
-    /// @param markUnderNotch - True when the compact mark itself lies under a display notch.
+    /// @param markUnderNotch - True when the Compact acting mark itself lies under a display notch.
     /// @param hudHidden - True while the HUD is hidden with its shortcut.
     /// @returns True while the agent has the Mac, the full plate is hidden, and the mark is visible.
     static func showsCompactMark(performing: Bool, typing: Bool, labelShown: Bool, markUnderNotch: Bool, hudHidden: Bool = false) -> Bool {
@@ -620,7 +620,7 @@ enum ActingRule {
     /// at its top left), widened by {@link ActingRule.notchMargin} on either side.
     ///
     /// Why it exists: with the bar at the top of a MacBook's screen the status line ran under the notch
-    /// and part of it could not be read. `StatusLabel` leaves this span empty and goes on after it.
+    /// and part of it could not be read. `SentenceLabel` leaves this span empty and goes on after it.
     /// Called by {@link HUD.notchHole} at every refresh.
     ///
     /// @param text - The status label's rectangle on screen, in screen points (bottom-left origin).
@@ -743,6 +743,26 @@ extension ActingRule {
     }
 }
 
+/// Which words the Status bar's Answer buttons carry: 質問の回答を準備中 and 回答が届きました, or 準備中 and 回答.
+///
+/// Why it exists: the buttons grow to the left from the Dialog button or the Explainer's button, and on a bar beside the display
+/// notch the long words of both reached under it (issue 353). Asked by {@link HUD.updateAnswerButtons} at every refresh.
+enum AnswerWordsRule {
+    /// True when the long words have room.
+    ///
+    /// @param bar - The bar's frame, in screen points.
+    /// @param trailing - Where the buttons end, in screen points.
+    /// @param width - Width of the buttons that show with the long words, and of ⌄ with its gap also while ⌄ is hidden:
+    ///   the words then stay the same when it comes and goes, and it cannot come and go because of them.
+    /// @param notches - The display notches, as {@link HUD.notchRects} returns them.
+    /// @returns False on a bar of 980 pt or less, and where the buttons would reach under a notch or its margin.
+    static func areLong(bar: CGRect, trailing: Double, width: Double, notches: [CGRect]) -> Bool {
+        guard bar.width > 980 else { return false }
+        let place = CGRect(x: trailing - width, y: Double(bar.minY), width: width, height: Double(bar.height))
+        return !ActingRule.underAnyNotch(rect: place, notches: notches)
+    }
+}
+
 /// Widths at the trailing end of the bar: the slot that holds the acting label with the stop
 /// button, or the state badge.
 ///
@@ -800,7 +820,7 @@ enum TrailingSlot {
     struct NotchControlPlan: Equatable {
         /// True when the trailing slot keeps the full width (241 pt+); false for compact (132 pt).
         let useFullSlot: Bool
-        /// Extra points between `trailingSlot` and `resizeHandle` to move the stop button clear of a notch.
+        /// Extra points between `trailingSlot` and `barResizeHandle` to move the stop button clear of a notch.
         let slotTrailingInset: Double
         /// Extra points between `settingsButton` and `divider` to move the icon buttons clear of a notch.
         let controlsExtraGap: Double
@@ -815,14 +835,14 @@ enum TrailingSlot {
     ///
     /// @param barFrame - The bar's frame in screen points.
     /// @param plateWidth - Wider of the acting and preparing plate widths.
-    /// @param hasAskButton - True while the prompt hand button is shown on the bar.
+    /// @param hasDialogButton - True while the prompt Dialog button is shown on the bar.
     /// @param hasVoiceButton - True while the microphone is (`voice.mode`, issue 323).
     /// @param notches - Notch rectangles of every display the bar touches, in screen points.
     /// @param margin - Horizontal clearance around each notch ({@link ActingRule.notchMargin}).
     /// @returns Plan describing whether to keep the full slot and any notch-avoidance offsets.
-    static func plan(barFrame: CGRect, plateWidth: Double, hasAskButton: Bool, hasVoiceButton: Bool = false,
+    static func plan(barFrame: CGRect, plateWidth: Double, hasDialogButton: Bool, hasVoiceButton: Bool = false,
                      notches: [CGRect], margin: Double = ActingRule.notchMargin) -> NotchControlPlan {
-        // fixedChrome has room for the hand, not for the microphone
+        // fixedChrome has room for the Dialog button, not for the microphone
         let baseFits = labelFits(barWidth: Double(barFrame.width) - (hasVoiceButton ? 44 : 0), plateWidth: plateWidth)
         let activeNotches = notches.filter { barFrame.minY < $0.maxY && barFrame.maxY > $0.minY }
         guard !activeNotches.isEmpty else {
@@ -830,8 +850,8 @@ enum TrailingSlot {
         }
 
         // Fixed bar layout constants matching buildStatusBar():
-        // resizeHandle(12) + gap(6) + slot + gap(12) + divider(1) + gap(12) + icons(126, and 44 for each of the hand and the microphone) + gap(12) + status + gap(4) + grip(34)
-        let iconsWidth = 126.0 + (hasAskButton ? 44.0 : 0.0) + (hasVoiceButton ? 44.0 : 0.0)
+        // barResizeHandle(12) + gap(6) + slot + gap(12) + divider(1) + gap(12) + icons(126, and 44 for each of the Dialog button and the microphone) + gap(12) + status + gap(4) + grip(34)
+        let iconsWidth = 126.0 + (hasDialogButton ? 44.0 : 0.0) + (hasVoiceButton ? 44.0 : 0.0)
         let minControlsX = Double(barFrame.minX) + 34.0 + 4.0 + 12.0
 
         func stopRect(trailingInset: Double) -> CGRect {
@@ -849,7 +869,7 @@ enum TrailingSlot {
             let statusMinX = Double(barFrame.minX) + 38.0
             let statusMaxX = Double(iconsRect(slotW: slotW, trailingInset: trailingInset, extraGap: extraGap).minX) - 12.0
             guard statusMaxX > statusMinX + 24.0 else { return false }
-            // Check every notch against the status span using StatusLabel's 24 pt minimum readable span
+            // Check every notch against the status span using SentenceLabel's 24 pt minimum readable span
             for notch in activeNotches {
                 let holeMin = Double(notch.minX) - margin
                 let holeMax = Double(notch.maxX) + margin

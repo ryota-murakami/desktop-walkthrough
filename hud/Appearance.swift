@@ -43,7 +43,7 @@ extension NSColor {
 let accent = NSColor.systemBlue
 /// Fill of the main answer and of a switch that is on: the system's colour for the primary control.
 let primaryFill = NSColor.controlAccentColor
-/// Border and highlight colour of the explainer, on the Status bar's book button and in the Code preview too.
+/// Border and highlight colour of the explainer, on the Status bar's Explainer button and in the Code preview too.
 let explainAccent = NSColor(rgba: AppearanceRule.explainAccent)
 /// Border colour of the note, so it is not mistaken for the explainer or the mirror.
 let noteAccent = NSColor.systemYellow
@@ -57,9 +57,9 @@ enum CodePreviewPalette {
 }
 /// Heading text/icon colour of the note: bright yellow on its dark surface.
 let noteHeadingColor = NSColor(rgba: AppearanceRule.noteHeadingColor)
-/// Corner radius of every floating surface (explainer, note, mirror, prompt card, settings card).
+/// Corner radius of every floating surface (explainer, note, mirror, Dialog, settings card).
 let surfaceCornerRadius: CGFloat = 14
-/// Width of the outline of every surface (bar, explainer, note, mirror, prompt card, settings card):
+/// Width of the outline of every surface (bar, explainer, note, mirror, Dialog, settings card):
 /// one point. The colour says which surface it is; the line itself stays as thin as a window's edge.
 let surfaceBorderWidth: CGFloat = 1
 

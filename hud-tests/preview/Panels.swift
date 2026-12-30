@@ -1,7 +1,7 @@
 // The preview check's cases of the reading panels around the code previews (issue 84): every edge and grip
 // sets its cursor from an always-active tracking area (W50), one outline width for every surface (W51), a click
-// in the Explainer sends a Prompt card behind it (W52), Command-C in an Explainer page and in a Note (W53), the
-// book button lit only while the Explainer is in sight (W54, with a window of another process over the panel),
+// in the Explainer sends a Dialog behind it (W52), Command-C in an Explainer page and in a Note (W53), the
+// Explainer button lit only while the Explainer is in sight (W54, with a window of another process over the panel),
 // a number in a table cell kept on one line (W55), the window server told that the HUD sets the pointer's
 // shape while another app is active (W56), and a click on a code link that starts an editor, in an Explainer
 // page and in a Note (W68). Read from the HUD's own objects and pages.
@@ -53,7 +53,7 @@ extension PreviewCheck {
     func readingPanels() {
         showsCursorsFromAlwaysActiveAreas()
         drawsOneOutlineWidth()
-        sendsTheCardBehindAtAClick()
+        sendsTheDialogBehindAtAClick()
         copiesFromAPageAndANote()
         litsTheBookButtonOnlyInSight()
         keepsANumberInATableOnOneLine()
@@ -90,7 +90,7 @@ extension PreviewCheck {
     private func noteAnswer(_ script: String) -> String {
         var value: Any?
         var answered = false
-        hud.notePopup.evaluate(script) { result in
+        hud.notePanel.evaluate(script) { result in
             value = result
             answered = true
         }
@@ -112,13 +112,13 @@ extension PreviewCheck {
             .write(toFile: notePagePath, atomically: true, encoding: .utf8)
         try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": 1, \"anchor\": [120, 160, 300, 40]}"
             .write(toFile: notePath, atomically: true, encoding: .utf8)
-        return reach(within: 10) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id }
+        return reach(within: 10) { self.hud.notePanel.panel.isVisible && self.hud.notePanel.openID == id }
     }
 
     /// Take the Note away, as `dw note --clear` removes its file.
     private func clearNote() {
         try? FileManager.default.removeItem(atPath: notePath)
-        reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+        reach(within: 5) { !self.hud.notePanel.panel.isVisible }
     }
 
 
@@ -143,7 +143,7 @@ extension PreviewCheck {
                 startOver()
             }
             let page = hover(Fixture.board)
-            let pageLabels = page?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? []
+            let pageLabels = page?.editorButtons.arrangedSubviews.compactMap(\.toolTip) ?? []
             let expected = CodeEditor.running(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier), last: lastCodeEditor)
             expect.equal(pageLabels, expected.map { $0.name + " で開く" }, "page buttons")
             startOver()
@@ -171,8 +171,8 @@ extension PreviewCheck {
             let preview = restInNote("board")
             expect.equal(preview?.link?.lines, 289...307, "Note link")
             guard let preview else { return }
-            expect.equal(preview.panel.frame.intersects(hud.notePopup.panel.frame), false, "beside the Note")
-            let labels = preview.editorRow.arrangedSubviews.compactMap(\.toolTip)
+            expect.equal(preview.panel.frame.intersects(hud.notePanel.panel.frame), false, "beside the Note")
+            let labels = preview.editorButtons.arrangedSubviews.compactMap(\.toolTip)
             expect.equal(labels, pageLabels, "Note editor buttons")
             expect.equal(NSWorkspace.shared.frontmostApplication?.processIdentifier, front, "foreground app")
             _ = showPage(2)
@@ -210,7 +210,7 @@ extension PreviewCheck {
         try? page.write(toFile: "\(noteKeptDir)/\(id).html", atomically: true, encoding: .utf8)
         try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": \(seq), \"anchor\": [120, 160, 300, 40]}"
             .write(toFile: "\(noteKeptDir)/\(id).json", atomically: true, encoding: .utf8)
-        return reach(within: 10) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id }
+        return reach(within: 10) { self.hud.notePanel.panel.isVisible && self.hud.notePanel.openID == id }
     }
 
     /// Rest the held pointer on the only link of the open Note for 0.3 s, once the Note's page reports that link: a
@@ -242,7 +242,7 @@ extension PreviewCheck {
     /// Press the first editor button of a preview and wait for the file the press opens.
     private func fileItsEditorOpens(_ preview: CodePreviewPanel, _ started: () -> [String]) -> String? {
         let before = started().count
-        guard let button = preview.editorRow.arrangedSubviews.first as? NSButton else { return nil }
+        guard let button = preview.editorButtons.arrangedSubviews.first as? NSButton else { return nil }
         button.performClick(nil)
         guard reach(within: 5, { started().count > before }) else { return nil }
         return started().last
@@ -272,17 +272,17 @@ extension PreviewCheck {
                 startOver()
             }
             let preview = hover(Fixture.board)
-            let buttonsBefore = preview?.editorRow.arrangedSubviews.count
+            let buttonsBefore = preview?.editorButtons.arrangedSubviews.count
 
             // Act: dw stores the link's pair once the page is on screen
             try? "acme/shop@\(Fixture.commit):src/board/Board.tsx\t\(codeFilesDir)/0001.txt\n".write(toFile: table, atomically: true, encoding: .utf8)
-            let gotItsButton = reach(within: 3) { (preview?.editorRow.arrangedSubviews.count ?? 0) == 1 }
+            let gotItsButton = reach(within: 3) { (preview?.editorButtons.arrangedSubviews.count ?? 0) == 1 }
 
             // Assert
             expect.equal(buttonsBefore, 0, "editor buttons before the pair is stored")
-            expect.isTrue(gotItsButton, found: "\(preview?.editorRow.arrangedSubviews.count ?? -1) editor buttons",
+            expect.isTrue(gotItsButton, found: "\(preview?.editorButtons.arrangedSubviews.count ?? -1) editor buttons",
                           expected: "the button of the editor that runs once the pair is stored")
-            expect.equal(preview?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? [], ["PhpStorm で開く"], "its button")
+            expect.equal(preview?.editorButtons.arrangedSubviews.compactMap(\.toolTip) ?? [], ["PhpStorm で開く"], "its button")
             expect.equal(preview != nil && previews.unpinned === preview, true, "the same preview still follows the pointer")
         }
     }
@@ -329,7 +329,7 @@ extension PreviewCheck {
                 }
                 try? FileManager.default.removeItem(atPath: tables)
                 try? FileManager.default.removeItem(atPath: "\(explainDir)/code/local.tsv")
-                reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+                reach(within: 5) { !self.hud.notePanel.panel.isVisible }
                 startOver()
             }
             let firstLink = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
@@ -349,8 +349,8 @@ extension PreviewCheck {
             let fromSecond = secondPreview.flatMap { fileItsEditorOpens($0, { started }) }
             // The first Note's pin closed and its row opened again: its link's preview, opened anew, opens its file too
             if let firstPreview { press("コードを閉じる", in: firstPreview) }
-            hud.notePopup.open("first")
-            let reopened = reach(within: 5) { self.hud.notePopup.openID == "first" } ? restOnTheOpenNotesLink(289...307) : nil
+            hud.notePanel.open("first")
+            let reopened = reach(within: 5) { self.hud.notePanel.openID == "first" } ? restOnTheOpenNotesLink(289...307) : nil
             let reopenedLines = reopened?.link?.lines
             let fromReopened = reopened.flatMap { fileItsEditorOpens($0, { started }) }
 
@@ -397,8 +397,8 @@ extension PreviewCheck {
                 .write(toFile: notePagePath, atomically: true, encoding: .utf8)
             try? "{\"id\": \"after\", \"title\": \"after\", \"width\": 420, \"seq\": 2, \"anchor\": [120, 160, 300, 40]}"
                 .write(toFile: notePath, atomically: true, encoding: .utf8)
-            hud.notePopup.refresh()
-            let replaced = hud.notePopup.openID
+            hud.notePanel.refresh()
+            let replaced = hud.notePanel.openID
             previews.linkChanged(href: href, rect: box, fromNote: true)
             letTicksRun()
             advance(0.31)
@@ -490,7 +490,7 @@ extension PreviewCheck {
                 }
                 try? FileManager.default.removeItem(atPath: tables)
                 try? FileManager.default.removeItem(atPath: "\(explainDir)/code/local.tsv")
-                reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+                reach(within: 5) { !self.hud.notePanel.panel.isVisible }
                 startOver()
             }
             let link = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
@@ -607,7 +607,7 @@ extension PreviewCheck {
                 }
                 try? FileManager.default.removeItem(atPath: tables)
                 try? FileManager.default.removeItem(atPath: "\(explainDir)/code/local.tsv")
-                reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+                reach(within: 5) { !self.hud.notePanel.panel.isVisible }
                 startOver()
             }
             let link = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
@@ -662,7 +662,7 @@ extension PreviewCheck {
         //   U482 hands CodeLink.localFile its rows as text and packages/dw reads the rows dw writes, so no case read
         //   worktrees.tsv through the HUD's own lookup;
         //   seam=CodePreviews.runningApps lists PhpStorm alone, with no icon, and CodePreviews.startEditor, Explainer.open
-        //   and NotePopup.openLink keep what they were given (hold); every click is preceded by previews.mouseDown(), which
+        //   and NotePanel.openLink keep what they were given (hold); every click is preceded by previews.mouseDown(), which
         //   the HUD's click watcher calls at the first thing of a real click (the watcher is off here, as in W48); the
         //   setting is switched off through the store, as W10 does, and the pointer is brought to the link with it off;
         //   local.tsv names a copy of the kept Board.tsx with three rows added at its top for Board.tsx and for
@@ -784,7 +784,7 @@ extension PreviewCheck {
                 .write(toFile: table, atomically: true, encoding: .utf8)
             let atFile = marked()
             let panel = hover(board)
-            let buttons = panel?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? []
+            let buttons = panel?.editorButtons.arrangedSubviews.compactMap(\.toolTip) ?? []
             clickInPage(board)
             startOver()
             let noteWithFile = clickInNote("click-with-file", board)
@@ -826,7 +826,7 @@ extension PreviewCheck {
             startOver()
             let atNotice = marked()
             let noticePanel = hover(missing)
-            let noticeButtons = noticePanel?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? []
+            let noticeButtons = noticePanel?.editorButtons.arrangedSubviews.compactMap(\.toolTip) ?? []
             let noticeRows = noticePanel?.content?.notice ?? []
             clickInPage(missing)
             startOver()
@@ -870,7 +870,7 @@ extension PreviewCheck {
             hover(board)
             clickInPage(board)
             let notStarted = since(atNoStart)
-            let noStartNotice = hud.notePopup.noticeLine()
+            let noStartNotice = hud.notePanel.noticeLine()
             previews.startEditor = launcher
             // Act: local.tsv names a copy whose row 290, one of the linked rows, was changed on this Mac. From the page
             startOver()
@@ -882,7 +882,7 @@ extension PreviewCheck {
             hover(board)
             clickInPage(board)
             let unmatched = since(atUnmatched)
-            let unmatchedNotice = hud.notePopup.noticeLine()
+            let unmatchedNotice = hud.notePanel.noticeLine()
             let atLinkedLine = EditorLaunch(editor: "PhpStorm", file: URL(fileURLWithPath: copyChanged).resolvingSymlinksInPath().path, line: 289)
             // Act: the same file, and the launcher that does not start the editor. From the page
             startOver()
@@ -894,7 +894,7 @@ extension PreviewCheck {
             hover(board)
             clickInPage(board)
             let unmatchedNotStarted = since(atUnmatchedNoStart)
-            let unmatchedNoStartNotice = hud.notePopup.noticeLine()
+            let unmatchedNoStartNotice = hud.notePanel.noticeLine()
             previews.startEditor = launcher
 
             // Assert
@@ -974,21 +974,21 @@ extension PreviewCheck {
 
     private func drawsOneOutlineWidth() {
         // Value: protects=issue 84, the outlines of the panels were two or three points thick and each one different: the
-        //   bar, the Explainer, the Note panel, the Mirror, the Prompt card, the settings card and a code preview draw their
+        //   bar, the Explainer, the Note panel, the Mirror, the Dialog, the settings card and a code preview draw their
         //   outline one point wide;
         //   fails_when=the outline of one of these surfaces is not one point wide;
         //   why_new=no case read an outline's width;
         //   seam=the layers of the surfaces' own root views, as the surfaces set them;
         //   no_claim=the outlines' colours (they tell the surfaces apart), and the Key display (no outline);
-        //   detail=the bar, the Explainer, the Note panel, the Mirror, the Prompt card, the settings card and a code
+        //   detail=the bar, the Explainer, the Note panel, the Mirror, the Dialog, the settings card and a code
         //   preview draw their outline one point wide (`surfaceBorderWidth`)
         report.test("W51", "every surface draws its outline one point wide") { expect in
             // Arrange: a code preview made, so its panel exists
             startOver()
             _ = hover(Fixture.board)
             let layers: [(String, CALayer?)] = [("the bar", hud.box.layer), ("the Explainer", explainer.panel.contentView?.layer),
-                                                ("the Note panel", hud.notePopup.panel.contentView?.layer), ("the Mirror", hud.mirrorRoot.layer),
-                                                ("the Prompt card", hud.askPanel.contentView?.layer),
+                                                ("the Note panel", hud.notePanel.panel.contentView?.layer), ("the Mirror", hud.mirrorRoot.layer),
+                                                ("the Dialog", hud.dialog.panel.contentView?.layer),
                                                 ("the settings card", hud.settingsCard.list?.window?.contentView?.layer)]
                 + previews.panels.prefix(1).map { ("a code preview", $0.panel.contentView?.layer) }
             // Act
@@ -1002,58 +1002,58 @@ extension PreviewCheck {
         }
     }
 
-    private func sendsTheCardBehindAtAClick() {
-        // Value: protects=issue 84, the prompt card stayed over the page being read: a click in the Explainer sends a card
+    private func sendsTheDialogBehindAtAClick() {
+        // Value: protects=issue 84, the Dialog stayed over the page being read: a click in the Explainer sends a Dialog
         //   that covers the page behind it (the Explainer's level, ordered under it), and it stays there at the next
-        //   refresh; a new question puts the card above every window again;
-        //   fails_when=the Explainer's panel does not call onMouseDown (HUD.tuckAsk) at a click, tuckAsk leaves the card at
+        //   refresh; a new question puts the Dialog above every window again;
+        //   fails_when=the Explainer's panel does not call onMouseDown (HUD.tuckDialog) at a click, tuckDialog leaves the Dialog at
         //   the status bar's level, or a new question leaves it behind;
-        //   why_new=U264 holds the hand button's press on a card behind the page, not the click that sends it there;
+        //   why_new=U264 holds the Dialog button's press on a Dialog behind the page, not the click that sends it there;
         //   seam=a mouse-down handed to the Explainer's panel (ReadingPanel.sendEvent, the path of every click in it) at a
         //   point of its window no view lies under; ask.json and ask-position written as dw ask and a drag leave them; the
         //   order read from the window server;
-        //   no_claim=the other ways back on top (the card or the hand button clicked, the Explainer closed, moved off or
+        //   no_claim=the other ways back on top (the Dialog or the Dialog button clicked, the Explainer closed, moved off or
         //   covered), and a click by the real pointer;
-        //   detail=a new question puts the card at the status bar's level again (`HUD.tuckAsk`, `HUD.raiseAsk`)
-        report.test("W52", "a click in the Explainer sends a Prompt card that covers the page behind it, and a new question puts the card on top again") { expect in
-            // Arrange: page 1 in front, and a question whose card the user dropped over the page
+        //   detail=a new question puts the Dialog at the status bar's level again (`HUD.tuckDialog`, `HUD.raiseDialog`)
+        report.test("W52", "a click in the Explainer sends a Dialog that covers the page behind it, and a new question puts the Dialog on top again") { expect in
+            // Arrange: page 1 in front, and a question whose Dialog the user dropped over the page
             startOver()
             _ = showPage(1)
             explainer.bringToFront()
             let page = explainer.panel.frame
-            try? "\((page.midX - 150).rounded()),\(page.midY.rounded())".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
-            try? "{\"id\": \"tuck-1\", \"text\": \"確認の質問\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-            let opened = reach(within: 5) { self.hud.askPanel.isVisible && self.hud.askID == "tuck-1" && self.hud.askPanel.frame.intersects(self.explainer.panel.frame) }
-            let levelBefore = hud.askPanel.level
+            try? "\((page.midX - 150).rounded()),\(page.midY.rounded())".write(toFile: dialogPositionPath, atomically: true, encoding: .utf8)
+            try? "{\"id\": \"tuck-1\", \"text\": \"確認の質問\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            let opened = reach(within: 5) { self.hud.dialog.panel.isVisible && self.hud.dialog.id == "tuck-1" && self.hud.dialog.panel.frame.intersects(self.explainer.panel.frame) }
+            let levelBefore = hud.dialog.panel.level
             // Act: a click in the Explainer, through its panel's own event path
             if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: -20, y: -20), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                              windowNumber: explainer.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
                 explainer.panel.sendEvent(down)
             }
-            let levelBehind = hud.askPanel.level
+            let levelBehind = hud.dialog.panel.level
             // The window server lists the new order a moment after the click: waited for, not read in the same instant
             // (read at once it was the old order once in the VM)
-            let pageOverCard = reach(within: 2) { self.numbersAbove(self.hud.askPanel).contains(self.explainer.panel.windowNumber) }
+            let pageOverDialog = reach(within: 2) { self.numbersAbove(self.hud.dialog.panel).contains(self.explainer.panel.windowNumber) }
             spin(0.3)
-            let stillBehind = hud.askTucked
+            let stillBehind = hud.dialog.isTucked
             // Act: a new question
-            try? "{\"id\": \"tuck-2\", \"text\": \"次の確認\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-            let raised = reach(within: 5) { self.hud.askID == "tuck-2" && !self.hud.askTucked }
-            let levelAfter = hud.askPanel.level
-            let pageOverCardAfter = !reach(within: 2) { !self.numbersAbove(self.hud.askPanel).contains(self.explainer.panel.windowNumber) }
-            try? FileManager.default.removeItem(atPath: askPath)
-            try? FileManager.default.removeItem(atPath: askPositionPath)
-            hud.resetAskPosition()
-            reach { !self.hud.askPanel.isVisible }
+            try? "{\"id\": \"tuck-2\", \"text\": \"次の確認\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+            let raised = reach(within: 5) { self.hud.dialog.id == "tuck-2" && !self.hud.dialog.isTucked }
+            let levelAfter = hud.dialog.panel.level
+            let pageOverDialogAfter = !reach(within: 2) { !self.numbersAbove(self.hud.dialog.panel).contains(self.explainer.panel.windowNumber) }
+            try? FileManager.default.removeItem(atPath: dialogPath)
+            try? FileManager.default.removeItem(atPath: dialogPositionPath)
+            hud.resetDialogPosition()
+            reach { !self.hud.dialog.panel.isVisible }
             // Assert
-            expect.equal(opened, true, "the card on screen over the page")
-            expect.equal(levelBefore, .statusBar, "the card's level before the click")
-            expect.equal(levelBehind, explainer.panel.level, "the card's level after a click in the Explainer")
-            expect.equal(pageOverCard, true, "the Explainer listed in front of the card after the click")
-            expect.equal(stillBehind, true, "the card behind the page at the next refresh")
-            expect.equal(raised, true, "the card on top for the next question")
-            expect.equal(levelAfter, .statusBar, "the card's level for the next question")
-            expect.equal(pageOverCardAfter, false, "the Explainer listed in front of the card for the next question")
+            expect.equal(opened, true, "the Dialog on screen over the page")
+            expect.equal(levelBefore, .statusBar, "the Dialog's level before the click")
+            expect.equal(levelBehind, explainer.panel.level, "the Dialog's level after a click in the Explainer")
+            expect.equal(pageOverDialog, true, "the Explainer listed in front of the Dialog after the click")
+            expect.equal(stillBehind, true, "the Dialog behind the page at the next refresh")
+            expect.equal(raised, true, "the Dialog on top for the next question")
+            expect.equal(levelAfter, .statusBar, "the Dialog's level for the next question")
+            expect.equal(pageOverDialogAfter, false, "the Explainer listed in front of the Dialog for the next question")
         }
     }
 
@@ -1109,8 +1109,8 @@ extension PreviewCheck {
             // Arrange: a Note with a paragraph
             let shown = showNote("copy-note", markdown: "Command-C でこの段落を写せます。")
             let rendered = shown && reach(within: 5) { !self.noteAnswer("(document.querySelector('p') || {}).textContent || ''").isEmpty }
-            let noteSelection = hud.notePopup.selection
-            let onNote = NSPoint(x: hud.notePopup.panel.frame.midX, y: hud.notePopup.panel.frame.midY)
+            let noteSelection = hud.notePanel.selection
+            let onNote = NSPoint(x: hud.notePanel.panel.frame.midX, y: hud.notePanel.panel.frame.midY)
             noteSelection.pointer = { onNote }
             noteSelection.pasteboard = { [unowned self] in self.previews.pasteboard }
             noteSelection.clicked(inside: true)
@@ -1121,7 +1121,7 @@ extension PreviewCheck {
             hud.copyHotKey.onPress?()
             let noteCopied = clipboard
             // The same for the Note: the pointer away, the text still selected, and back
-            let offNote = NSPoint(x: hud.notePopup.panel.frame.minX - 200, y: hud.notePopup.panel.frame.minY - 200)
+            let offNote = NSPoint(x: hud.notePanel.panel.frame.minX - 200, y: hud.notePanel.panel.frame.minY - 200)
             noteSelection.pointer = { offNote }
             let noteGivesKeyAway = reach { self.hud.updateCopyHotKey(); return !self.hud.copyHotKey.isEnabled }
             noteSelection.pointer = { onNote }
@@ -1146,24 +1146,24 @@ extension PreviewCheck {
     }
 
     private func litsTheBookButtonOnlyInSight() {
-        // Value: protects=issue 84, the book button stayed lit while the Explainer was out of sight behind an app's window:
+        // Value: protects=issue 84, the Explainer button stayed lit while the Explainer was out of sight behind an app's window:
         //   it is lit while the page is before the reader, unlit once a window of another process lies over the panel
         //   (explain.visible still on), and a press brings the covered panel forward, lit again, without closing it;
         //   fails_when=HUD.refresh lights the button from the switch (explain.visible) again, or a press on the unlit
         //   button closes the covered panel instead of bringing it forward (HUD.toggleExplainer);
-        //   why_new=no case read the book button;
+        //   why_new=no case read the Explainer button;
         //   seam=a plain window of another process (this program in its --cover form, Explainer.isCovered counts other
         //   processes only) over the panel; the button's own action (performClick);
-        //   no_claim=another desktop (no case switches desktops), and the chat button's rule for a Mirror on another desktop;
-        //   detail=the book button is lit while the Explainer is in sight, unlit while a window of another process (the
+        //   no_claim=another desktop (no case switches desktops), and the Mirror button's rule for a Mirror on another desktop;
+        //   detail=the Explainer button is lit while the Explainer is in sight, unlit while a window of another process (the
         //   check's program as `--cover`) lies over it with `explain.visible` still on, and a press brings the panel
         //   forward, lit, without closing it (`Explainer.isInSight`, `HUD.toggleExplainer`)
-        report.test("W54", "the book button is lit while the Explainer is in sight, unlit while another app's window covers it, and a press brings the panel forward lit") { expect in
+        report.test("W54", "the Explainer button is lit while the Explainer is in sight, unlit while another app's window covers it, and a press brings the panel forward lit") { expect in
             // Arrange: page 1 in front and in sight
             startOver()
             _ = showPage(1)
             explainer.bringToFront()
-            let inSight = reach { self.explainer.isInSight && self.hud.explainButton.isActive }
+            let inSight = reach { self.explainer.isInSight && self.hud.explainerButton.isActive }
             // Act: a window of another process over the panel
             let frame = explainer.panel.frame
             let cover = Process()
@@ -1173,11 +1173,11 @@ extension PreviewCheck {
             cover.standardOutput = output
             let started = (try? cover.run()) != nil
             let coveredSeen = started && reach(within: 10) { !self.explainer.isInSight }
-            let unlit = reach { !self.hud.explainButton.isActive }
+            let unlit = reach { !self.hud.explainerButton.isActive }
             let switchedOn = settings.isOn("explain.visible")
             // Act: the unlit button pressed
-            hud.explainButton.performClick(nil)
-            let forward = reach { self.explainer.isInSight && self.hud.explainButton.isActive }
+            hud.explainerButton.performClick(nil)
+            let forward = reach { self.explainer.isInSight && self.hud.explainerButton.isActive }
             let stillOn = settings.isOn("explain.visible") && explainer.panel.isVisible
             if cover.isRunning { cover.terminate() }
             reach { !cover.isRunning }
@@ -1190,14 +1190,14 @@ extension PreviewCheck {
         }
     }
 
-    /// Hold the book button's window query while WebKit draws the next Explainer page.
+    /// Hold the Explainer button's window query while WebKit draws the next Explainer page.
     private func loadsAPageDuringAWindowQuery() {
         // Value: protects=issue 80, a slow window server cannot block a page's render report;
         //   fails_when=refresh blocks the main thread or queues another query while one waits;
         //   seam=the window list waits for the test to release it; no_claim=launch time or VM speed;
-        //   detail=WebKit reports the next Explainer page while the book button waits for one window list
+        //   detail=WebKit reports the next Explainer page while the Explainer button waits for one window list
         //   (`Explainer.refreshBookButton`)
-        report.test("W59", "the Explainer renders another page while the book button waits for the window server") { expect in
+        report.test("W59", "the Explainer renders another page while the Explainer button waits for the window server") { expect in
             // Arrange
             startOver()
             _ = showPage(1)

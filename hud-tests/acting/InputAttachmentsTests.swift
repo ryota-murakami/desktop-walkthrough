@@ -147,12 +147,12 @@ extension ActingCheck {
             board.setData(oversized, forType: .png)
             // Act
             _ = view.readSelection(from: board)
-            let hint = hud.inputBox.hintLabel.stringValue
+            let hint = hud.inputBox.keyHintsLabel.stringValue
             clock.now += 4
             hud.inputBox.tick()
             // Assert
             expect.equal(hint, "画像が大きすぎます（20 MB まで）", "size hint")
-            expect.equal(hud.inputBox.hintLabel.stringValue, "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "hint after four seconds")
+            expect.equal(hud.inputBox.keyHintsLabel.stringValue, "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "hint after four seconds")
             expect.equal(view.string, "下書き", "text")
             expect.equal(view.selectedRange(), NSRange(location: 1, length: 1), "selection")
             expect.equal(try? files.contentsOfDirectory(atPath: folder), before, "no new file")
@@ -203,7 +203,7 @@ extension ActingCheck {
             board.setData(png, forType: .png)
             // Act
             _ = view.readSelection(from: board)
-            let failed = [view.string, hud.inputBox.hintLabel.stringValue]
+            let failed = [view.string, hud.inputBox.keyHintsLabel.stringValue]
             unlink(folder)
             try? files.moveItem(atPath: folder + "-kept", toPath: folder)
             view.setSelectedRange(NSRange(location: 2, length: 0))
@@ -212,7 +212,7 @@ extension ActingCheck {
             expect.equal(failed, ["保持", "画像を保存できませんでした"], "a failed save")
             expect.equal(retried, true, "the retry")
             expect.equal(view.string.hasPrefix("保持 \(folder)/"), true, "the path follows the text")
-            expect.equal(hud.inputBox.hintLabel.stringValue, "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "the hint after a retry")
+            expect.equal(hud.inputBox.keyHintsLabel.stringValue, "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "the hint after a retry")
         }
     }
 }

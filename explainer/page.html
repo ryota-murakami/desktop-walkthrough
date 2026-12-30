@@ -2357,6 +2357,20 @@ function startBlocks(content) {
   }
   const { errors: valueErrors, byAddress: valuesByAddress } = drawValues(content, { handout });
   errors.push(...valueErrors);
+  // The names of the page's parts in GLOSSARY.md, for the HUD's UI term label (hud/UITermLabel.swift): a table, so that the
+  // page itself stays as it is. The pointer goes through the two of the second table: the label finds them by their place
+  if (!handout) {
+    window.dwUITerms = {
+      'Reading mark': '.rd-mark',
+      'Read button': '#rd-go',
+      'Copy button': 'button.copy',
+      'Code link': 'a[href^="https://github.com/"][href*="/blob/"]',
+      'Values': '.val, .val-block, .val-source',
+      'Diff page': '.diff-page',
+      'Block': '.rd-block',
+    };
+    window.dwUITermsThrough = { 'Reading frame': '#rd-frame', 'Reading rail': '#rd-rail' };
+  }
   // The Handout's controller adds copy buttons of its own
   if (!handout) {
     for (const code of content.querySelectorAll('pre:not(.record) > code')) {

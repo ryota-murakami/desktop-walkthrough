@@ -1,4 +1,4 @@
-// Text that comes in one character at a time (W370 to W373, issue 324): the real Explainer, Note, Caption and Prompt card
+// Text that comes in one character at a time (W370 to W373, issue 324): the real Explainer, Note, Caption and Dialog
 // with the setting on. How it looks is read from a video in the VM.
 import AppKit
 import WebKit
@@ -57,7 +57,7 @@ extension ActingCheck {
         Session.endAct()
         Session.busy(false)
         clearNotes()
-        try? FileManager.default.removeItem(atPath: askPath)
+        try? FileManager.default.removeItem(atPath: dialogPath)
         try? FileManager.default.removeItem(atPath: "\(explainDir)/pages")
         publish([])
         settings.set(WritingRule.setting, 1)
@@ -65,7 +65,7 @@ extension ActingCheck {
             settings.set(WritingRule.setting, 0)
             writingClock = { ProcessInfo.processInfo.systemUptime }
             clearNotes()
-            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: dialogPath)
             publish([])
             Session.endAct()
             hud.refresh()
@@ -119,10 +119,10 @@ extension ActingCheck {
                 try? self.filled("explainer/note.html", ["id": id, "markdown": text]).write(toFile: notePagePath, atomically: true, encoding: .utf8)
                 try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 460, \"seq\": \(seq), \"anchor\": [200, 200, 300, 40]}"
                     .write(toFile: notePath, atomically: true, encoding: .utf8)
-                reach(within: self.pageLimit) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id && exists(noteShownPath) }
+                reach(within: self.pageLimit) { self.hud.notePanel.panel.isVisible && self.hud.notePanel.openID == id && exists(noteShownPath) }
                 var answer: String?
                 reach(within: self.pageLimit) {
-                    self.hud.notePopup.evaluate("location.search + '|' + document.getElementById('content').textContent.trim()") { answer = $0 as? String }
+                    self.hud.notePanel.evaluate("location.search + '|' + document.getElementById('content').textContent.trim()") { answer = $0 as? String }
                     return answer?.contains(text) == true
                 }
                 // The height in the middle of the writing: the panel has come to rest from the Note before
@@ -131,18 +131,18 @@ extension ActingCheck {
                 var places: [Int] = []
                 reach(within: self.pageLimit) {
                     var place: Int?
-                    self.hud.notePopup.evaluate("""
+                    self.hud.notePanel.evaluate("""
                     (() => { const highlight = CSS.highlights.get('dw-unwritten'); if (!highlight) return -1; const range = document.createRange(), ahead = [...highlight][0];
                       range.setStart(document.getElementById('content'), 0); range.setEnd(ahead.startContainer, ahead.startOffset); return range.toString().trim().length; })()
                     """) { place = ($0 as? NSNumber)?.intValue ?? 0 }
                     reach(within: 2) { place != nil }
                     if let place, place > 0 { places.append(place) }
-                    if (place ?? 0) > 260 { during = self.hud.notePopup.panel.frame.height }
+                    if (place ?? 0) > 260 { during = self.hud.notePanel.panel.frame.height }
                     return place == -1
                 }
                 spin(0.5)
                 let parts = (answer ?? "|").components(separatedBy: "|")
-                return (parts[0], parts.last ?? "", [during, self.hud.notePopup.panel.frame.height], places)
+                return (parts[0], parts.last ?? "", [during, self.hud.notePanel.panel.frame.height], places)
             }
             // Act
             let first = note("w1", 30, "最初のメモです")
@@ -211,39 +211,28 @@ extension ActingCheck {
             self.hud.refresh()
         }
 
-        // Value: protects=issue 324: a reading card's sentence is written out while its buttons already work, and the next card
-        //   has its colour; a question is there at once; fails_when=次へ waits for the text, or a card keeps clear letters;
+        // Value: protects=issue 354: a Dialog has nothing to read, so its words and its buttons are there at once, also with
+        //   文を1文字ずつ表示 on; fails_when=次へ or a question is written out one character at a time, or keeps clear letters;
         //   seam=ask.json as dw writes it; no_claim=the press itself (W92)
-        report.test("W373", "a reading card writes its sentence out with 次へ ready, and a question is there at once") { expect in
-            var now: TimeInterval = 200
-            writingClock = { now }
-            func open(_ id: String, _ text: String, read: Bool) {
-                let card: [String: Any] = ["id": id, "text": text, "ok": read ? "次へ" : "続ける", "no": read ? "" : "キャンセル", "icon": read ? "📖" : "❓", "buttons": [], "read": read]
-                try? JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: askPath), options: .atomic)
-                reach(within: 5) { self.hud.askID == id && self.hud.askPanel.isVisible }
-            }
-            func colours() -> [NSColor] {
-                var found: [NSColor] = []
-                let text = self.hud.askLabel.attributedStringValue
-                text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { colour, _, _ in (colour as? NSColor).map { found.append($0) } }
-                return found
+        report.test("W373", "次へ and a question are there at once, whole, with 文を1文字ずつ表示 on") { expect in
+            func open(_ id: String, _ text: String, isNext: Bool) -> [String] {
+                let asked: [String: Any] = ["id": id, "text": text, "ok": isNext ? "次へ" : "続ける", "no": isNext ? "" : "キャンセル", "icon": "❓", "buttons": [], "read": isNext]
+                try? JSONSerialization.data(withJSONObject: asked).write(to: URL(fileURLWithPath: dialogPath), options: .atomic)
+                reach(within: 5) { self.hud.dialog.id == id && self.hud.dialog.panel.isVisible }
+                let words = self.hud.dialog.label.attributedStringValue
+                var hasClearLetters = false
+                words.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: words.length)) { colour, _, _ in
+                    if colour as? NSColor == .clear { hasClearLetters = true }
+                }
+                return [words.string, "clear letters: \(hasClearLetters)", "can press: \(self.hud.dialog.okButton.isEnabled)"]
             }
             // Act
-            open("w-read", "この行を読んでください", read: true)
-            let writing = self.hud.askWriter.isWriting, canPress = self.hud.askOK.isEnabled && !self.hud.askOK.isHidden
-            now += 1
-            self.hud.askWriter.step()
-            let done = self.hud.askWriter.isWriting
-            open("w-read-2", "次の行を読んでください", read: true)
-            open("w-ask", "削除しますか？", read: false)
-            let question = (self.hud.askWriter.isWriting, colours().contains(.clear), self.hud.askLabel.stringValue)
+            let next = open("w-next", "解説 3 を読み終えたら", isNext: true)
+            let question = open("w-ask", "削除しますか？", isNext: false)
             // Assert
-            expect.equal(writing, true, "the reading card is being written")
-            expect.equal(canPress, true, "次へ can be pressed meanwhile")
-            expect.equal(done, false, "after a second it is whole")
-            expect.equal(question.0, false, "the question is not written out")
-            expect.equal(question.1, false, "letters without colour in the question")
-            expect.equal(question.2, "削除しますか？", "its words")
+            expect.equal(settings.isOn(WritingRule.setting), true, "文を1文字ずつ表示")
+            expect.equal(next, ["解説 3 を読み終えたら", "clear letters: false", "can press: true"], "次へ")
+            expect.equal(question, ["削除しますか？", "clear letters: false", "can press: true"], "the question")
         }
     }
 }

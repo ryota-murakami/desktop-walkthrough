@@ -63,8 +63,10 @@ final class PageSheet: NSView {
         loading.install(over: webView)
         explainButton.target = self
         explainButton.action = #selector(explainTapped)
-        explainButton.toolTip = "選んだ所の説明を、このページの上に重ねて出します"
+        explainButton.helpText = "選んだ所の説明を、このページの上に重ねて出します"
         explainButton.label = ExplainRule.label
+        explainButton.uiTerm = .explainButton
+        explainWait.uiTerm = .deliveryLine
         explainButton.isHidden = true
         addSubview(explainButton)
         addSubview(explainWait)
@@ -242,7 +244,7 @@ extension HUD {
     /// The reader asks about a selection: the message goes to the session as a feedback button's does.
     ///
     /// Why it exists: a question about a word meant writing it into the Mirror and coming back to the page. An open
-    /// reading card stays open, and its wait ends with 76, as for any message. Called by the button of a {@link PageSheet}.
+    /// Next dialog stays open, and its wait ends with 76, as for any message. Called by the button of a {@link PageSheet}.
     ///
     /// @returns What the panel waits for now; nil when nothing was sent: the button stays as it was, and the bar says why.
     func explainPressed(_ selection: ExplainSelection, page: Int) -> ExplainRequest? {
@@ -250,7 +252,7 @@ extension HUD {
         // Before the line is written, so that an ack of the press is never older than the press
         let sentAt = Date()
         let id = ExplainRule.nextID(page: page, files: (try? FileManager.default.contentsOfDirectory(atPath: explainSelectionsDir)) ?? [])
-        let text = ExplainRule.message(selection, id: id, page: page, title: explainer.title(of: page), card: askID.isEmpty ? nil : askQuestion)
+        let text = ExplainRule.message(selection, id: id, page: page, title: explainer.title(of: page), dialog: dialog.id.isEmpty ? nil : dialog.question)
         let file = "\(explainSelectionsDir)/\(id).json"
         try? FileManager.default.createDirectory(atPath: explainSelectionsDir, withIntermediateDirectories: true)
         // The file first: the command in the message reads it. Marked as a press: it does not lift a Stop

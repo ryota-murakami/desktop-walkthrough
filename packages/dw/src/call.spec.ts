@@ -239,6 +239,7 @@ test('an unknown dw command prints usage, exits 2 and leaves the walkthrough unc
   // Arrange
   const scratch = makeScratch()
   scratch.write('bridge/inbox.jsonl', '{"text":"still pending"}\n')
+  rmSync(scratch.at('settings.json'))
   // Act
   const { status, output } = await scratch.dw('unknown-command')
   // Assert

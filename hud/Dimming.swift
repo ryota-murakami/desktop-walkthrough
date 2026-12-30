@@ -1,4 +1,4 @@
-// Dimming of the HUD: a dark layer over the display while a card or a Note explains something, with a bright place
+// Dimming of the HUD: a dark layer over the display while a Dialog or a Note explains something, with a bright place
 // for the thing explained and for the surfaces that explain it (issue 236). What is explained and when Dimming goes
 // are plain rules in DimmingRules.swift; this file draws them and hears the user's clicks and scrolls.
 import AppKit
@@ -6,7 +6,7 @@ import AppKit
 /// Rectangle of a screen in Cocoa's coordinates, from the `[x, y, w, h]` that `dw` writes.
 ///
 /// Why it exists: accessibility and screenshots count from the top left, AppKit from the bottom left. Called for the
-/// anchor of a Note ({@link HeldNote.read}) and of a Prompt card ({@link HUD.updateAsk}).
+/// anchor of a Note ({@link HeldNote.read}) and of a Dialog ({@link HUD.updateDialog}).
 ///
 /// @returns nil when the value is no list of four numbers.
 func cocoaRect(_ value: Any?) -> NSRect? {
@@ -46,7 +46,7 @@ final class Dimming {
     /// The acting UI's clock ({@link HUD.actingClock}), which the acting check steps by hand.
     var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Whether a click at a point of the screen lands on a surface of the HUD that floats over the apps. The Explainer is
-    /// none while it stacks with their windows. (`NSWindow.windowNumber(at:)` answered 0 for the card in some runs.)
+    /// none while it stacks with their windows. (`NSWindow.windowNumber(at:)` answered 0 for the Dialog in some runs.)
     /// The acting check answers for itself.
     var landsOnHUD: (NSPoint) -> Bool = { point in
         NSApp.windows.contains {
@@ -141,7 +141,7 @@ final class Dimming {
     ///
     /// Why it exists: a click in another app says that the user looks at something else, and after a scroll the target is
     /// somewhere else. A global monitor needs no permission for the mouse and hears other apps' events alone, so the
-    /// HUD's own cards and Notes end nothing; the Explainer is heard through the local one.
+    /// HUD's own Dialogs and Notes end nothing; the Explainer is heard through the local one.
     func listen(_ wanted: Bool) {
         if !wanted {
             monitors.forEach(NSEvent.removeMonitor)
@@ -171,7 +171,7 @@ final class Dimming {
 
     /// Take one mouse event that went to another app.
     ///
-    /// A press on the empty part of a card or a Note comes here too: the window server takes it for a drag of the window
+    /// A press on the empty part of a Dialog or a Note comes here too: the window server takes it for a drag of the window
     /// and never hands it to the HUD. The user has not turned to another app then. The same goes for the header of a lit page.
     func hear(_ type: NSEvent.EventType, at point: NSPoint) {
         guard !landsOnHUD(point), let windows = windows(), !tracker.isInPage(point, windows: windows) else { return }
@@ -231,7 +231,7 @@ final class Dimming {
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        // Over every app, the Explainer, the Mirror and the Note (whose place is cut out), under the bar and the card
+        // Over every app, the Explainer, the Mirror and the Note (whose place is cut out), under the bar and the Dialog
         panel.level = .mainMenu
         // On the Space of the explanation alone, unlike the bar
         panel.collectionBehavior = [.fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -246,6 +246,9 @@ final class Dimming {
         content.wantsLayer = true
         content.layer?.addSublayer(shape)
         panel.contentView = content
+        content.uiTerm = .dimming
+        // Only where the screen is dark: not in the bright places, and not while it lights up
+        content.uiTermArea = { [weak self] point in self.map { $0.goal == 1 && $0.shape.path?.contains(point, using: .evenOdd) == true } ?? false }
         return panel
     }
 }
@@ -253,7 +256,7 @@ final class Dimming {
 extension HUD {
     /// Decide what is explained now and show Dimming around it.
     ///
-    /// Why it exists: a card or a Note over an editor full of code left the reader to look for the lines it meant.
+    /// Why it exists: a Dialog or a Note over an editor full of code left the reader to look for the lines it meant.
     /// Called by {@link HUD.applyActivity} on every refresh tick and by {@link HUD.applySetting}.
     func updateDimming() {
         let allowed = DimmingRule.isAllowed(settingOn: settings.isOn("explain.dimming"), hudHidden: hudHidden,
@@ -264,7 +267,7 @@ extension HUD {
             return
         }
         dimming.followFrontApp()
-        let next = dimming.tracker.newest(of: DimmingRule.explanations(card: askInSight ? (askID, askAnchor) : nil,
+        let next = dimming.tracker.newest(of: DimmingRule.explanations(dialog: dialogInSight ? (dialog.id, dialog.anchor) : nil,
                                                                        note: explainedNote(), page: explainedPage(),
                                                                        annotation: explainedAnnotation(on: screen), on: screen.frame))
         // The windows are read only while they can change something
@@ -285,33 +288,34 @@ extension HUD {
     /// next one draws its page in its place, so that nothing lights up between two Notes. A Note whose page never comes
     /// must not leave the screen dark.
     private func explainedNote() -> (id: String, anchor: NSRect?)? {
-        if notePopup.panel.isVisible {
+        if notePanel.panel.isVisible {
             dimming.noteUnseenSince = nil
         } else {
+            guard settings.isOn("note.on") else { return nil }
             let since = dimming.noteUnseenSince ?? actingClock()
             dimming.noteUnseenSince = since
             guard dimming.goal == 1, actingClock() - since < 2 else { return nil }
         }
-        return notePopup.explained
+        return notePanel.explained
     }
 
-    /// The page that is explained and the Explainer's frame, for {@link HUD.updateDimming}: once the page came for its card
-    /// ({@link HUD.bringPageForCard}), and while the next page takes its place ({@link DimmingPage}). The user goes on
-    /// reading behind a card that a click in the page sent back ({@link HUD.tuckAsk}) or that waits as a strip at the edge.
+    /// The page that is explained and the Explainer's frame, for {@link HUD.updateDimming}: once the page came for its Dialog
+    /// ({@link HUD.bringPageForDialog}), and while the next page takes its place ({@link DimmingPage}). The user goes on
+    /// reading behind a Dialog that a click in the page sent back ({@link HUD.tuckDialog}) or that waits as a strip at the edge.
     private func explainedPage() -> (id: String, anchor: NSRect?)? {
         let panel = explainer.panel
-        // The user stopped the agent, or the card was answered and the agent turned to an app or the user closed the page:
-        // the next card starts afresh
-        if isStopOn() || (askID.isEmpty && (explainer.isAside || !panel.isVisible)) {
+        // The user stopped the agent, or the Dialog was answered and the agent turned to an app or the user closed the page:
+        // the next Dialog starts afresh
+        if isStopOn() || (dialog.id.isEmpty && (explainer.isAside || !panel.isVisible)) {
             dimming.page = DimmingPage()
             return nil
         }
-        // A card answered before its page came explained none: nothing goes dark after 次へ
-        guard let card = dimming.page.look(card: askID.isEmpty ? nil : askID, isForPage: askIsForPage && askPageCameFor == askID,
+        // A Dialog answered before its page came explained none: nothing goes dark after 次へ
+        guard let explained = dimming.page.look(dialog: dialog.id.isEmpty ? nil : dialog.id, isForPage: dialog.isForPage && dialog.pageCameFor == dialog.id,
                                            arrivals: explainer.arrivals, stepRuns: preparedStepIsActing, now: actingClock()),
-              askID.isEmpty || (askPanel.isVisible && askPanel.isOnActiveSpace),
+              dialog.id.isEmpty || (dialog.panel.isVisible && dialog.panel.isOnActiveSpace),
               panel.isVisible, panel.alphaValue > 0, panel.isOnActiveSpace else { return nil }
-        return (card, panel.frame)
+        return (explained, panel.frame)
     }
 
     /// Follow the HUD's own surfaces between two refresh ticks: a Note being dragged, a Code preview that opens or goes, the
@@ -337,9 +341,9 @@ extension HUD {
         guard let shown = dimming.tracker.shown else { return }
         let isPage = dimming.tracker.explanation?.isPage == true
         var own = codePreviews.panelsOnScreen
-        own.append(notePopup.panel)
+        own.append(notePanel.panel)
         // Behind the page it lies under the dark layer: what shows of it stays readable
-        if isPage, askTucked { own.append(askPanel) }
+        if isPage, dialog.isTucked { own.append(dialog.panel) }
         // The user writes a question about the target, waits for its Answer or reads in the Mirror
         if inputBox.surface.hasKeyboard { dimming.useMirror() }
         let mirrorIsLit = dimming.isMirrorInUse || !answers.preparing.isEmpty || !answers.unread.isEmpty

@@ -1,6 +1,7 @@
 import type { Row } from '@dw/protocol'
 import { memo } from 'react'
 
+import { UITerm } from '../UITerm'
 import { CommandOutputRow } from './CommandOutputRow'
 import { LogRow } from './LogRow'
 import { NoticeRow } from './NoticeRow'
@@ -21,12 +22,21 @@ import { TurnDurationRow } from './TurnDurationRow'
  *
  * @param props.row - The Row from the protocol.
  */
+// The three kinds that can draw nothing name themselves in their own files, so that nothing stays nothing
 export const RowView = memo(function RowView({ row }: { row: Row }) {
   switch (row.kind) {
     case 'prompt':
-      return <PromptRow row={row} />
+      return (
+        <UITerm name="Prompt row">
+          <PromptRow row={row} />
+        </UITerm>
+      )
     case 'reply':
-      return <ReplyRow row={row} />
+      return (
+        <UITerm name="Reply row">
+          <ReplyRow row={row} />
+        </UITerm>
+      )
     case 'tool':
       return <ToolRow row={row} />
     case 'tool-group':
@@ -34,10 +44,22 @@ export const RowView = memo(function RowView({ row }: { row: Row }) {
     case 'command-output':
       return <CommandOutputRow row={row} />
     case 'turn-duration':
-      return <TurnDurationRow row={row} />
+      return (
+        <UITerm name="Turn duration row">
+          <TurnDurationRow row={row} />
+        </UITerm>
+      )
     case 'notice':
-      return <NoticeRow row={row} />
+      return (
+        <UITerm name="Notice row">
+          <NoticeRow row={row} />
+        </UITerm>
+      )
     case 'log':
-      return <LogRow row={row} />
+      return (
+        <UITerm name="Log row">
+          <LogRow row={row} />
+        </UITerm>
+      )
   }
 })

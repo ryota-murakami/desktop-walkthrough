@@ -205,6 +205,8 @@
 
   // `sent` is how many effects the HUD has asked for: it comes back with "nothing left", so the HUD
   // keeps the window when another effect is already on its way
+  // The names of what plays, in GLOSSARY.md, for the HUD's UI term label (hud/UITermLabel.swift)
+  window.dwUITerms = { 'Clear banner': '.banner .strip', 'Achievement': '.toast' };
   window.fx = { banner, toast, burst, ring, sent: 0 };
   post({ type: 'fx-ready' });
 })();

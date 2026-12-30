@@ -111,6 +111,7 @@ final class QuestionField: NSObject, InputTextOwner, NSTextViewDelegate {
         root.layer?.borderColor = accent.hudCG
         root.layer?.borderWidth = 1.5
         panel.contentView = root
+        root.uiTerm = .questionField
         textView.box = self
         textView.delegate = self
         textView.placeholder = QuestionFieldRule.placeholder
