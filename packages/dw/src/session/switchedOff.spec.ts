@@ -53,7 +53,7 @@ test('a page that is switched off between two looks of dw explain counts as not 
 
 // Value: protects=issue 377: the same for a Note, whichever of its looks at the settings the press comes after
 //   fails_when=dw note takes a frame that came after the switch for a Note on the screen
-//   why_two=dw note looks twice each time: at the grant of a dw ask --banner, then at the switch
+//   why_new=dw note reads the settings twice at each look, for the grant of a dw ask --banner and for the switch
 //   seam=the press and the report come right after dw has read the settings, once the Note is in its place
 //   no_claim=how the HUD draws the Note
 test.each([1, 2, 3, 4])(
