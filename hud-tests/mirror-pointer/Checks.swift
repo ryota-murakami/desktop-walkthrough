@@ -967,7 +967,8 @@ final class MirrorPointerCheck {
         // Value: protects=issue 374: a click on the words of a Status bar over the menu bar opens no menu of the app in front, and
         //   a press there does not move the bar;
         //   fails_when=the bar lets the click through there, or its panel can be dragged by the words; seam=real clicks and a real
-        //   drag, the menu bar of TextEdit; no_claim=the icons at the other end of the menu bar (P32), a menu bar that hides itself (U701)
+        //   drag, the menu bar of TextEdit; no_claim=the icons at the other end of the menu bar (P32), a menu bar that hides itself
+        //   (U108, U109)
         let menus = "with the Status bar over the menu bar, a click on its words opens no menu of the app in front"
         if let title = fileTitle() {
             report.test("P31", menus) { expect in
@@ -983,7 +984,8 @@ final class MirrorPointerCheck {
                 let covered = self.openMenus()
                 let front = self.other.front
                 if self.wantsCaptures { capture(self.hud.panel, as: "bar-over-menu-bar", in: self.scratch) }
-                self.hands.key(CGKeyCode(kVK_Escape), flags: [])
+                // A menu that opened all the same would be in the way of the next case
+                if covered > 0 { self.hands.key(CGKeyCode(kVK_Escape), flags: []) }
                 let place = self.hud.panel.frame
                 self.hands.drag(from: title, to: NSPoint(x: title.x + 60, y: title.y - 60), rest: 0.1)
                 // Assert
