@@ -406,7 +406,7 @@ extension ActingCheck {
             hud.refresh()
             status("failed", "もう一度送る")
             expect.equal(answerPage("document.querySelector('.answer-controls span')?.innerText"), "Answer 2/2", "pager")
-            _ = page(window, "document.querySelector('[aria-label=この Answer を閉じる]').click()")
+            _ = page(window, "document.querySelector('[aria-label=\"この Answer を閉じる\"]').click()")
             expect.equal(answerPage("document.body.innerText.includes('元に戻す')"), "true", "undo close")
             _ = hud.submitPrompt("接続していますか？")
             Session.busy(false)
