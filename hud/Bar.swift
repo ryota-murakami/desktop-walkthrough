@@ -85,6 +85,10 @@ final class SentenceLabel: NSView {
     var wholeLineButtonSpace: CGFloat = 0 {
         didSet { if oldValue != wholeLineButtonSpace && originalWasCut { relayout() } }
     }
+    /// {@link SentenceLabel.hole} as it would be with that room: a button left of the notch gives back room on both sides of it.
+    var holeWithoutButton: NSRect? {
+        didSet { if oldValue != holeWithoutButton && originalWasCut { relayout() } }
+    }
     private(set) var needsWholeLine = false
     /// The age mark the last layout kept. Empty when the mark was left out or there was none.
     private(set) var laidOutMark = ""
@@ -151,7 +155,7 @@ final class SentenceLabel: NSView {
             StatusLineLayoutRule.fitsAgeMark(width: markWidth, remaining: last.spanEnd - (last.originX + last.width))
         }
         // Lay the text out in `rows` rows; nil when it needs more rows than that
-        func layout(rows: Int, mustFit: Bool, labelWidth: CGFloat) -> [Piece]? {
+        func layout(rows: Int, mustFit: Bool, labelWidth: CGFloat, hole: NSRect?) -> [Piece]? {
             let top = (bounds.height - CGFloat(rows) * lineHeight) / 2
             var pieces: [Piece] = []
             var start = 0
@@ -226,17 +230,17 @@ final class SentenceLabel: NSView {
             return pieces
         }
         // Test the original heading at both widths before shortening it for display.
-        func fittedPieces(width: CGFloat) -> [Piece] {
+        func fittedPieces(width: CGFloat, hole: NSRect?) -> [Piece] {
             for rows in 1...maxRows {
-                if let fitted = layout(rows: rows, mustFit: rows < maxRows, labelWidth: width) { return fitted }
+                if let fitted = layout(rows: rows, mustFit: rows < maxRows, labelWidth: width, hole: hole) { return fitted }
             }
             return []
         }
-        var pieces = fittedPieces(width: bounds.width)
+        var pieces = fittedPieces(width: bounds.width, hole: hole)
         originalWasCut = pieces.last?.truncated ?? true
         needsWholeLine = originalWasCut
         if originalWasCut && wholeLineButtonSpace > 0 {
-            needsWholeLine = fittedPieces(width: bounds.width + wholeLineButtonSpace).last?.truncated ?? true
+            needsWholeLine = fittedPieces(width: bounds.width + wholeLineButtonSpace, hole: holeWithoutButton).last?.truncated ?? true
         }
         // A long section heading yields its space to the sentence before we cut the latter.
         if pieces.last?.truncated == true, flat.first == "【", let end = flat.range(of: "】 ") {
@@ -245,7 +249,7 @@ final class SentenceLabel: NSView {
                 let short = "【" + String(section.prefix(10)) + "…】 " + flat[end.upperBound...]
                 source = short as NSString
                 typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: short, attributes: [.font: font]))
-                pieces = layout(rows: maxRows, mustFit: false, labelWidth: bounds.width) ?? pieces
+                pieces = layout(rows: maxRows, mustFit: false, labelWidth: bounds.width, hole: hole) ?? pieces
             }
         }
         sentenceWasCut = pieces.last?.truncated == true || pieces.isEmpty
@@ -408,7 +412,7 @@ extension HUD {
         compactActingMark.isHidden = true
         applyActingLabelLook()
         answerButtons.orientation = .horizontal
-        answerButtons.spacing = 6
+        answerButtons.spacing = CGFloat(AnswerPlaceRule.spacing)
         wholeLineButton.title = "⌄"
         wholeLineButton.helpText = "全文を表示"
         wholeLineButton.setAccessibilityLabel("全文を表示")
@@ -476,7 +480,7 @@ extension HUD {
         // Nor does the Explainer button while the Explainer is switched off
         let explainSlot = explainerButton.widthAnchor.constraint(equalToConstant: 38)
         explainButtonWidth = explainSlot
-        // Nor do the buttons about the user's questions, and ⌄, while none of them shows (updateAnswersGap)
+        // Nor do the buttons about the user's questions, and ⌄, while none of them shows (placeAnswerButtons)
         let answersGap = answerButtons.trailingAnchor.constraint(equalTo: dialogButton.leadingAnchor)
         self.answersGap = answersGap
         // The leading symbol takes room only while a line has one
@@ -671,12 +675,15 @@ extension HUD {
         // and keep the stop button, icon buttons and status line clear of any display notch
         preparingLabel.showPreparing(shortcut: settings.isOn("stop.hotkey") ? ShortcutConflictRule.stopDisplay : nil)
         let plate = Double(max(actingLabel.plateWidth, preparingLabel.plateWidth))
-        let notchPlan = TrailingSlot.plan(barFrame: panel.frame, plateWidth: plate,
-                                          hasDialogButton: !dialogButton.isHidden, hasVoiceButton: !voiceButton.isHidden, notches: notchRects())
+        let notches = sentenceNotches()
+        let notchPlan = TrailingSlot.plan(barFrame: panel.frame, plateWidth: plate, hasDialogButton: !dialogButton.isHidden,
+                                          hasVoiceButton: !voiceButton.isHidden, answers: answerWidths, notches: notches)
         actingLabelFits = notchPlan.useFullSlot
         slotWidth?.constant = CGFloat(TrailingSlot.width(plateWidth: plate, labelFits: actingLabelFits))
         slotTrailingGap?.constant = -CGFloat(6.0 + notchPlan.slotTrailingInset)
         controlsDividerGap?.constant = -CGFloat(12.0 + notchPlan.controlsExtraGap)
+        // The button beside them may have moved, and the bar with all of them
+        if !notches.isEmpty { placeAnswerButtons() }
         // At once, not on the next tick: a plate left showing would lie over the buttons of a bar made narrower
         updateActingLabelVisibility()
         updatePreparingLabelVisibility()
@@ -922,7 +929,7 @@ extension HUD {
             dialogButton.badgeColor = nil
         }
         // Showing or hiding the prompt button changes the icon cluster's width near the display notch
-        if !notchRects().isEmpty { layoutBarForHeight() }
+        if !sentenceNotches().isEmpty { layoutBarForHeight() }
     }
 
     /// Take the Explainer button off the bar while the Explainer is switched off, and put it back with it.
@@ -932,8 +939,8 @@ extension HUD {
         explainerButton.isHidden = !explainer.isOn
         explainButtonWidth?.constant = explainer.isOn ? 38 : 0
         layoutDialogGap()
-        updateAnswersGap()
-        if !notchRects().isEmpty { layoutBarForHeight() }
+        placeAnswerButtons()
+        if !sentenceNotches().isEmpty { layoutBarForHeight() }
     }
 
     /// The gap right of the Dialog button: none while it is hidden, nor beside a Explainer button that takes no room.
@@ -988,12 +995,54 @@ extension HUD {
     static let wholeLineButtonWidth: CGFloat = 26
 
     /// Set {@link HUD.answerButtons} off from the button on their right while one of them shows, as far as they stand from
-    /// each other. With all of them hidden the status line keeps that room. Called where one of them shows or hides:
-    /// {@link HUD.updateAnswerButtons} and {@link HUD.updateWholeLine}.
-    func updateAnswersGap() {
-        let isEmpty = answerButtons.arrangedSubviews.allSatisfy(\.isHidden)
+    /// each other, and out from under the display notch ({@link AnswerPlaceRule}). With all of them hidden the status line keeps
+    /// that room. Called where one of them shows or hides ({@link HUD.updateAnswerButtons}, {@link HUD.updateWholeLine}) and,
+    /// beside a notch, where the bar or a button on it moves ({@link HUD.layoutBarForHeight}).
+    func placeAnswerButtons() {
+        let shown = answerButtons.arrangedSubviews.reversed().filter { !$0.isHidden }
         // Without the Dialog button and the Explainer button the next button's own gap is there already
-        answersGap?.constant = isEmpty || (dialogButton.isHidden && explainerButton.isHidden) ? 0 : -answerButtons.spacing
+        let ownGap = dialogButton.isHidden && explainerButton.isHidden ? AnswerPlaceRule.spacing : 0
+        func set(_ gaps: [Double]) {
+            answersGap?.constant = -CGFloat((gaps.first ?? ownGap) - ownGap)
+            for (button, gap) in zip(shown, gaps).dropFirst() { answerButtons.setCustomSpacing(CGFloat(gap), after: button) }
+        }
+        var gaps = shown.map { _ in AnswerPlaceRule.spacing }
+        set(gaps)
+        let notches = sentenceNotches()
+        if !notches.isEmpty, !shown.isEmpty {
+            // Read with the buttons side by side: with the steps of another row, one that no longer fits, the row would be too
+            // long for the bar and push the button beside them away
+            box.layoutSubtreeIfNeeded()
+            gaps = AnswerPlaceRule.gaps(widths: shown.map { Double(($0 as? AnswerButton)?.intrinsicContentSize.width ?? Self.wholeLineButtonWidth) },
+                                        trailing: Double(screenRect(of: besideAnswers).minX), leading: Double(panel.frame.minX) + AnswerPlaceRule.sentenceStart,
+                                        bar: panel.frame, notches: notches)
+            // The sentence's width is read next, for its hole and for ⌄: with the steps it is narrower
+            if gaps.contains(where: { $0 != AnswerPlaceRule.spacing }) {
+                set(gaps)
+                box.layoutSubtreeIfNeeded()
+            }
+        }
+        // ⌄ is the left one: the sentence gets its width and its gap when it goes
+        wholeLineRoom = wholeLineButton.isHidden ? 0 : Self.wholeLineButtonWidth + CGFloat((gaps.last ?? ownGap) - (shown.count == 1 ? ownGap : 0))
+    }
+
+    /// Leave the part of the sentence empty that the notch hides, or a window that hangs from it: as the sentence stands now, and
+    /// as it would stand without ⌄. Called by {@link HUD.refresh} and once ⌄ has come or gone.
+    func updateSentenceHole() {
+        let notches = sentenceNotches()
+        // A display without a notch does not ask which windows cover the band
+        guard !notches.isEmpty else {
+            (sentenceLabel.hole, sentenceLabel.holeWithoutButton) = (nil, nil)
+            return
+        }
+        let text = screenRect(of: sentenceLabel)
+        // The list of windows is read once at most
+        lazy var cover = sentenceCover()
+        func hole(_ text: NSRect) -> NSRect? {
+            NotchBandRule.hole(text: text, cover: cover, hardwareNotches: notches, plainOutsideNotch: settings.isOn("bar.plainOutsideNotch"))
+        }
+        sentenceLabel.hole = hole(text)
+        sentenceLabel.holeWithoutButton = wholeLineRoom > 0 ? hole(NSRect(x: text.minX, y: text.minY, width: text.width + wholeLineRoom, height: text.height)) : nil
     }
 
     /// The button right of the Answer buttons: the Dialog button while a Dialog is open, else the Explainer button, else the next one that shows.
@@ -1004,13 +1053,13 @@ extension HUD {
 
     /// Keep clicks on the text going through to the app. Only the button can open this panel.
     func updateWholeLine(mouse: NSPoint? = nil, now: Date = Date()) {
-        // The room the sentence gets when ⌄ goes: its width and one gap, to the button beside it or, for the last one, to the
-        // hand or the Explainer's button. With less, ⌄ would stay for a sentence that fits without it
-        sentenceLabel.wholeLineButtonSpace = wholeLineButton.isHidden ? 0 : Self.wholeLineButtonWidth + answerButtons.spacing
+        // The room the sentence gets when ⌄ goes. With less, ⌄ would stay for a sentence that fits without it
+        sentenceLabel.wholeLineButtonSpace = wholeLineRoom
         if sentenceLabel.needsWholeLine == wholeLineButton.isHidden {
             wholeLineButton.isHidden = !sentenceLabel.needsWholeLine
-            updateAnswersGap()
+            placeAnswerButtons()
             box.layoutSubtreeIfNeeded()
+            updateSentenceHole()
         }
         if wholeLine.isVisible && sentenceLabel.stringValue != wholeLineLabel.stringValue { wholePinned = false; wholeHover = nil }
         guard !hudHidden, !wholeLineButton.isHidden, let screen = panel.screen else {

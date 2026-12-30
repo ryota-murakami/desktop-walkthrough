@@ -763,6 +763,60 @@ enum AnswerWordsRule {
     }
 }
 
+/// Where the Answer buttons and ⌄ stand beside the display notch.
+///
+/// Why it exists: on a bar narrower than Default Layout's they reached under the notch even with the short words, as
+/// {@link TrailingSlot.plan} knows nothing of them (issue 358). Asked by {@link HUD.placeAnswerButtons}, for the buttons that show.
+enum AnswerPlaceRule {
+    /// Room between two buttons that stand side by side, as the bar's other buttons have it.
+    static let spacing = 6.0
+    /// From the bar's left end to where an Answer button may begin: the grip, the sentence's symbol with its gaps, and the gap
+    /// between the sentence and the buttons.
+    static let sentenceStart = 78.0
+
+    /// The gap on the right of each button.
+    ///
+    /// Each stands {@link AnswerPlaceRule.spacing} from the one on its right. One that would reach under a notch or its
+    /// margin goes to the left of that notch, and those left of it follow: what is clear of the notch stays where it was.
+    ///
+    /// @param widths - Widths of the buttons that show, from the right one to the left one.
+    /// @param trailing - Where the button beside them begins, in screen points.
+    /// @param leading - The first place a button may begin at: left of it is the sentence.
+    /// @param bar - The bar's frame, in screen points.
+    /// @param notches - The display notches, as {@link HUD.notchRects} returns them.
+    /// @returns One gap for each width. A button with no room left of the notch stays beside the one on its right.
+    ///
+    /// @example
+    /// ```swift
+    /// // 回答, 準備中 and ⌄ end at 1000 beside a notch that takes 761.5 to 966.5
+    /// AnswerPlaceRule.gaps(widths: [42, 55, 26], trailing: 1020, leading: 80, bar: bar, notches: [notch]) // [6, 211, 6]
+    /// ```
+    static func gaps(widths: [Double], trailing: Double, leading: Double, bar: CGRect, notches: [CGRect]) -> [Double] {
+        var beside = trailing
+        return widths.map { width in
+            var end = beside - spacing
+            let place = CGRect(x: end - width, y: Double(bar.minY), width: width, height: Double(bar.height))
+            if let notch = notches.first(where: { ActingRule.underNotch(plate: place, notch: $0, margin: ActingRule.notchMargin) }) {
+                // A whole point: between two pixels the button would be drawn into the margin
+                let left = min(end, (Double(notch.minX) - ActingRule.notchMargin).rounded(.down))
+                if left - width >= leading { end = left }
+            }
+            defer { beside = end - width }
+            return beside - end
+        }
+    }
+
+    /// True when every button has a place clear of the notches and right of where the sentence begins.
+    static func haveRoom(widths: [Double], trailing: Double, leading: Double, bar: CGRect, notches: [CGRect]) -> Bool {
+        var beside = trailing
+        return zip(widths, gaps(widths: widths, trailing: trailing, leading: leading, bar: bar, notches: notches)).allSatisfy { width, gap in
+            beside -= gap + width
+            let place = CGRect(x: beside, y: Double(bar.minY), width: width, height: Double(bar.height))
+            return beside >= leading && !ActingRule.underAnyNotch(rect: place, notches: notches)
+        }
+    }
+}
+
 /// Widths at the trailing end of the bar: the slot that holds the acting label with the stop
 /// button, or the state badge.
 ///
@@ -837,10 +891,12 @@ enum TrailingSlot {
     /// @param plateWidth - Wider of the acting and preparing plate widths.
     /// @param hasDialogButton - True while the prompt Dialog button is shown on the bar.
     /// @param hasVoiceButton - True while the microphone is (`voice.mode`, issue 323).
+    /// @param answers - Widths of the Answer buttons that show, with the short words, and of ⌄, from the right one to the left
+    ///   one: the full slot gives way where they would have no place beside a notch (issue 358).
     /// @param notches - Notch rectangles of every display the bar touches, in screen points.
     /// @param margin - Horizontal clearance around each notch ({@link ActingRule.notchMargin}).
     /// @returns Plan describing whether to keep the full slot and any notch-avoidance offsets.
-    static func plan(barFrame: CGRect, plateWidth: Double, hasDialogButton: Bool, hasVoiceButton: Bool = false,
+    static func plan(barFrame: CGRect, plateWidth: Double, hasDialogButton: Bool, hasVoiceButton: Bool = false, answers: [Double] = [],
                      notches: [CGRect], margin: Double = ActingRule.notchMargin) -> NotchControlPlan {
         // fixedChrome has room for the Dialog button, not for the microphone
         let baseFits = labelFits(barWidth: Double(barFrame.width) - (hasVoiceButton ? 44 : 0), plateWidth: plateWidth)
@@ -882,6 +938,11 @@ enum TrailingSlot {
             return true
         }
 
+        func answersHaveRoom(slotW: Double) -> Bool {
+            AnswerPlaceRule.haveRoom(widths: answers, trailing: Double(iconsRect(slotW: slotW, trailingInset: 0, extraGap: 0).minX),
+                                     leading: Double(barFrame.minX) + AnswerPlaceRule.sentenceStart, bar: barFrame, notches: activeNotches)
+        }
+
         // 1. If the stop button lies under a notch, shift the trailing slot left of that notch
         let rawStop = stopRect(trailingInset: 0)
         if let hitNotch = activeNotches.first(where: { ActingRule.underNotch(plate: rawStop, notch: $0, margin: margin) }) {
@@ -892,8 +953,8 @@ enum TrailingSlot {
             }
         }
 
-        // 2. Stop button clears the notch: check whether full slot pushes icon buttons into a notch
-        //    or leaves the status line completely swallowed by the notch
+        // 2. Stop button clears the notch: check whether full slot pushes icon buttons into a notch, leaves the status line
+        //    completely swallowed by the notch, or leaves the Answer buttons no place beside it
         var useFull = baseFits
         let fullW = width(plateWidth: plateWidth, labelFits: true)
         if useFull {
@@ -901,7 +962,8 @@ enum TrailingSlot {
             let fullIconsHit = activeNotches.contains { ActingRule.underNotch(plate: fullIcons, notch: $0, margin: margin) }
             let fullStatusBlocked = !statusHasReadableSpan(slotW: fullW, trailingInset: 0, extraGap: 0)
                 && statusHasReadableSpan(slotW: badgeWidth, trailingInset: 0, extraGap: 0)
-            if fullIconsHit || fullStatusBlocked {
+            let answersBlocked = !answersHaveRoom(slotW: fullW) && answersHaveRoom(slotW: badgeWidth)
+            if fullIconsHit || fullStatusBlocked || answersBlocked {
                 useFull = false
             }
         }

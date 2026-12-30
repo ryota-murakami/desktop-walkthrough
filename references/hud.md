@@ -91,7 +91,7 @@ The wait of a Next dialog stays open until the user sends a Prompt. A sent Promp
 
 In Claude Code the Answer groups Prompts and replies until you wait for the user in the foreground or end the turn. Background waits leave it open. The bar and the Dialog show progress. When the Answer is ready, 回答が届きました opens it on this Space without moving the keyboard. A new Prompt leaves unread Answers alone. A press inside an Answer reads it. If the Bridge could not deliver a Prompt, もう一度送る retries it. 入力欄に戻す puts a Prompt with no reply back into the Input box.
 
-A long Status bar line gives space to its sentence first. When the sentence ends in an ellipsis, hover over or press 全文を表示 to read the Whole line.
+A long Status bar line gives space to its sentence first. When the sentence ends in an ellipsis, hover over or press 全文を表示 to read the Whole line. On a bar that runs past the display notch, an Answer button or 全文を表示 that would lie under the notch stands left of it, and the sentence ends before it.
 
 `ノッチの外では、ノッチに合わせず文を表示` (settings → ステータスバー, on by default) acts on a sentence clear of the display notch, as in Default Layout. On, the sentence uses the full width, and a window that hangs from the notch can hide part of it. Off, the sentence leaves a gap for that window, unless less than 160 pt would stay free on both sides of the window. A sentence that crosses the notch leaves the gap either way.
 

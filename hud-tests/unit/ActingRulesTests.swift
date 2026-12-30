@@ -948,6 +948,78 @@ func actingFollowupTests(_ report: TestReport) {
         expect.equal(narrow, false, "a bar of 980 pt")
     }
 
+    // Value: protects=issue 358: on every bar of 980 pt or more beside this Mac's notch, wherever it stands on the display, no
+    //   Answer button and not ⌄ lies under the camera housing, and one of them with ⌄ leaves the sentence its place;
+    //   fails_when=the buttons grow to the left as if there were no notch (on a bar of 1592.8 pt at x 5 with the Dialog button
+    //   準備中 begins at 944.8 and ⌄ at 912.8, both under it), or the full slot stays on a bar that begins beside the notch and
+    //   leaves them no place;
+    //   seam=the numbers of the bar and the notch by hand, TrailingSlot.plan as the bar asks it; no_claim=the real views (W527)
+    report.test("U704", "no Answer button lies under the notch on any bar of 980 pt or more, wherever the bar stands") { expect in
+        // Arrange: the notch [771.5, 956.5]; ⌄ alone, with 回答, with 準備中, with both, and with both and their numbers
+        let notches = [CGRect(x: 771.5, y: 1085, width: 185, height: 32)]
+        let shown: [[Double]] = [[26], [42, 26], [55, 26], [42, 55, 26], [54, 67, 26]]
+        let parts: [(hand: Bool, voice: Bool, plate: Double)] = [(false, false, 145), (true, false, 145), (true, true, 145), (true, true, 241)]
+        var under: [String] = [], overGrip: [String] = []
+        for width in stride(from: 980.0, through: 1728, by: 4) {
+            for x in stride(from: 0.0, through: 1728 - width, by: 4) {
+                let bar = CGRect(x: x, y: 1084, width: width, height: 33)
+                for part in parts {
+                    for widths in shown {
+                        // Act
+                        let plan = TrailingSlot.plan(barFrame: bar, plateWidth: part.plate, hasDialogButton: part.hand, hasVoiceButton: part.voice,
+                                                     answers: widths, notches: notches)
+                        let slot = TrailingSlot.width(plateWidth: part.plate, labelFits: plan.useFullSlot)
+                        let icons = 126 + (part.hand ? 44.0 : 0) + (part.voice ? 44.0 : 0)
+                        let end = Double(bar.maxX) - 18 - plan.slotTrailingInset
+                        let trailing = end - slot - 25 - plan.controlsExtraGap - icons, leading = x + AnswerPlaceRule.sentenceStart
+                        var right = trailing
+                        for (button, gap) in zip(widths, AnswerPlaceRule.gaps(widths: widths, trailing: trailing, leading: leading, bar: bar, notches: notches)) {
+                            right -= gap + button
+                            let what = "\(widths) on \(width) pt at \(x), \(part): from \(right)"
+                            if ActingRule.underAnyNotch(rect: CGRect(x: right, y: 1084, width: button, height: 33), notches: notches) { under.append(what) }
+                            if widths.count < 3, right < leading { overGrip.append(what) }
+                        }
+                    }
+                }
+            }
+        }
+        // Assert
+        expect.equal(Array(under.prefix(5)), [], "\(under.count) under the notch")
+        expect.equal(Array(overGrip.prefix(5)), [], "\(overGrip.count) over the grip or the sentence's symbol")
+    }
+
+    // Value: protects=issue 358: a button that is clear of the notch stays where it was: in Default Layout nothing moves, and of a
+    //   row that reaches the notch only what lies under it goes to its other side;
+    //   fails_when=the whole row jumps, a bar below the notch or a display without one moves its buttons, or a button is put
+    //   over the grip where there is no room left of the notch;
+    //   seam=the numbers by hand; no_claim=the real views (W527)
+    report.test("U705", "an Answer button goes to the left of the notch only when it would lie under it and has room there") { expect in
+        // Arrange
+        let notches = [CGRect(x: 771.5, y: 1085, width: 185, height: 32)]
+        let bar = CGRect(x: 5, y: 1084, width: 1592.8, height: 33)
+        let widths = [42.0, 55, 26]
+        func gaps(to trailing: Double, bar: CGRect = bar, leading: Double = 83, notches: [CGRect]) -> [Double] {
+            AnswerPlaceRule.gaps(widths: widths, trailing: trailing, leading: leading, bar: bar, notches: notches)
+        }
+        func slot(_ answers: [Double], x: Double = 0, width: Double = 1728) -> Bool {
+            TrailingSlot.plan(barFrame: CGRect(x: x, y: 1084, width: width, height: 33), plateWidth: 241, hasDialogButton: true, hasVoiceButton: true,
+                              answers: answers, notches: notches).useFullSlot
+        }
+        // Act
+        let defaultLayout = gaps(to: 1268, notches: notches)
+        let oneRight = gaps(to: 1020, notches: notches), touching = gaps(to: 1107.5, notches: notches), inMargin = gaps(to: 1107, notches: notches)
+        let below = gaps(to: 1020, bar: bar.offsetBy(dx: 0, dy: -200), notches: notches), noNotch = gaps(to: 1020, notches: [])
+        let noRoom = gaps(to: 1020, bar: CGRect(x: 700, y: 1084, width: 1028, height: 33), leading: 778, notches: notches)
+        let fullSlot = [slot([26]), slot(widths), slot([26], x: 648, width: 984), slot(widths, x: 648, width: 984)]
+        // Assert
+        expect.equal(defaultLayout, [6, 6, 6], "Default Layout with the Dialog button")
+        expect.equal(fullSlot, [true, true, true, false], "the full slot in Default Layout without and with questions, and on a bar of 984 pt that begins beside the notch")
+        expect.equal(oneRight, [6, 211, 6], "回答 from 972 stays; 準備中 ends at 761, and ⌄ beside it")
+        expect.equal([touching, inMargin], [[6, 6, 6], [6, 6, 237]], "⌄ from 966.5, and from 966")
+        expect.equal([below, noNotch], [[6, 6, 6], [6, 6, 6]], "a bar below the notch, and a display without one")
+        expect.equal(noRoom, [6, 6, 6], "a bar that begins beside the notch")
+    }
+
     // Value: protects=when the stop button or compact icon buttons still intersect the notch, TrailingSlot.plan
     //   shifts them left of the notch with exact slotTrailingInset or controlsExtraGap;
     //   fails_when=stop or icon buttons remain behind the camera housing;

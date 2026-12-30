@@ -223,7 +223,7 @@ extension HUD {
             voiceButtonWidth?.constant = isShown ? 38 : 0
             voiceButtonGap?.constant = isShown ? -6 : 0
             // One button more or less beside the display's notch
-            if !notchRects().isEmpty { layoutBarForHeight() }
+            if !sentenceNotches().isEmpty { layoutBarForHeight() }
         }
         guard isShown else { return }
         let look: (symbol: String, tint: NSColor?, tip: String)
