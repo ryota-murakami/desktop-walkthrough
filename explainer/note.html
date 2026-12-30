@@ -108,7 +108,7 @@
 </style>
 </head>
 <body>
-<nav id="stepper" aria-label="ステップ" hidden>
+<nav id="stepper" aria-label="Stepper" hidden>
   <div id="stepper-head"><span id="stepper-count"></span><button type="button" id="stepper-fold" aria-expanded="true" hidden>たたむ</button></div>
   <ol id="stepper-rows"></ol>
 </nav>
@@ -258,7 +258,7 @@
     const list = document.getElementById('stepper-rows');
     const fold = document.getElementById('stepper-fold');
     const current = rowOf(steps.current);
-    count.textContent = 'ステップ ' + steps.current + (steps.total ? '/' + steps.total : '');
+    count.textContent = 'Stepper ' + steps.current + (steps.total ? '/' + steps.total : '');
     list.textContent = '';
     // A run of one step with nothing planned: the count is enough (the Note's title is the step's name)
     const alone = steps.rows.length === 1;

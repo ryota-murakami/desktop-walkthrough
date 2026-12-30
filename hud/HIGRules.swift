@@ -818,8 +818,8 @@ enum DialogNotificationRule {
     ///
     /// @example
     /// ```swift
-    /// lateAnswerMessage(question: "🙋 解説 2 を読む", label: "中断", secondAnswer: true, isNext: true)
-    /// // "[HUD] 🙋 解説 2 を読む → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"
+    /// lateAnswerMessage(question: "🙋 ページ 2 を読む", label: "中断", secondAnswer: true, isNext: true)
+    /// // "[HUD] 🙋 ページ 2 を読む → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"
     /// ```
     static func lateAnswerMessage(question: String, label: String, secondAnswer: Bool, isNext: Bool) -> String {
         let pressed = "[HUD] \(question) → 「\(label)」を押しました"
@@ -836,10 +836,10 @@ enum DialogNotificationRule {
     /// @example
     /// ```swift
     /// DialogNotificationRule.feedbackMessage(question: "🙋 ページ 4 を読んでください", label: "読んでいます")
-    /// // "[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）"
+    /// // "[HUD] フィードバック「読んでいます」（Dialog「🙋 ページ 4 を読んでください」は開いたままです）"
     /// ```
     static func feedbackMessage(question: String, label: String) -> String {
-        "[HUD] フィードバック「\(label)」（確認「\(question)」は開いたままです）"
+        "[HUD] フィードバック「\(label)」（Dialog「\(question)」は開いたままです）"
     }
 
     /// Where a press on a Dialog goes, and whether the Dialog's `ask.json` goes with it.
@@ -875,7 +875,7 @@ enum DialogNotificationRule {
     static func lateAnswerJournalLine(question: String, label: String, route: AnswerRoute, replacedByAnotherDialog: Bool) -> String {
         // The open Dialog answered late: the last question entry above it in the journal is its own
         guard route == .lateAnswerToReplacedDialog else { return "  → 「\(label)」（待ち受けが無かったので、メッセージで届けた）" }
-        let why = replacedByAnotherDialog ? "確認が差し替わっていた" : "確認が取り下げられていた"
+        let why = replacedByAnotherDialog ? "Dialog が差し替わっていた" : "Dialog が取り下げられていた"
         return "  → 「\(label)」（「\(question)」への答え。\(why)ので、メッセージで届けた）"
     }
 

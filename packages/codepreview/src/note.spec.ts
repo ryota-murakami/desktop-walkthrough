@@ -171,7 +171,7 @@ describe('the Stepper says where the explanation is in the run', () => {
 
     // Assert
     expect(byId('stepper').hidden).toBe(false)
-    expect(byId('stepper-count').textContent).toBe('ステップ 3/5')
+    expect(byId('stepper-count').textContent).toBe('Stepper 3/5')
     expect(stepperRows()).toEqual([
       {
         text: '1 OrderController::store OrderController.php:42-58',
@@ -221,7 +221,7 @@ describe('the Stepper says where the explanation is in the run', () => {
     mountNotePage(data)
 
     // Assert
-    expect(byId('stepper-count').textContent).toBe('ステップ 3')
+    expect(byId('stepper-count').textContent).toBe('Stepper 3')
   })
 
   // Value: protects=the first Note of a run is not topped by a list of one row: the count and the place are one
@@ -235,7 +235,7 @@ describe('the Stepper says where the explanation is in the run', () => {
     mountNotePage(data)
 
     // Assert
-    expect(byId('stepper-count').textContent).toBe('ステップ 1 ・ Frame1.php:10')
+    expect(byId('stepper-count').textContent).toBe('Stepper 1 ・ Frame1.php:10')
     expect(byId('stepper-rows').hidden).toBe(true)
     expect(stepperRows()).toEqual([])
   })

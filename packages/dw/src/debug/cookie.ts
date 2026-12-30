@@ -55,7 +55,7 @@ export async function cookie(dw: Dw, args: string[]): Promise<number> {
         await runDebug(dw, ['cookie', name, ...place], { input: value, stdout: 'inherit' })
       : await runDebug(dw, ['cookie', `${name}=${given}`, ...place], { stdout: 'inherit' })
   if (set.status !== 0) return 1
-  journal(dw, `🍪 デバッグブラウザに cookie「${name}」を設定`)
+  journal(dw, `🍪 Debug browser に cookie「${name}」を設定`)
   return 0
 }
 

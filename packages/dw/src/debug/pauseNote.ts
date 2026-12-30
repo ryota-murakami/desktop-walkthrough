@@ -15,7 +15,7 @@ export interface ShownPause {
   status: number
   /** The id of the Note that this call put on screen */
   note?: string
-  /** The page came to the front in place of the Note: the user has switched the banner off */
+  /** The page came to the front in place of the Note: the user has switched the Note off */
   isPageAlone?: boolean
 }
 

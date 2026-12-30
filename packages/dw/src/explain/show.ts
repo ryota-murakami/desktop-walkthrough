@@ -27,6 +27,7 @@ import { stopGate } from '../session/stop.ts'
 import { offLine, surfaceOn, SURFACE_OFF } from '../session/surfaces.ts'
 import type { PageRequest } from './arguments.ts'
 import { filterMarkdown, firstHeading, problemLines } from './filter.ts'
+import { numberedTitle } from './numberedTitle.ts'
 import { buildPage, templateFile } from './page.ts'
 import {
   EMPTY_INDEX,
@@ -212,7 +213,7 @@ export async function publishPage(
   if (!written) {
     die(`the page could not be written to ${markdown}: page ${number} stays as it was`)
   }
-  const title = request.title ?? (firstHeading(text.toString('utf8'), 'hud') || `解説 ${number}`)
+  const title = request.title ?? (firstHeading(text.toString('utf8'), 'hud') || numberedTitle(number))
   markNarration(dw)
   // A Note belongs to what the page before was about. Every Note stays under a Stacked page: the reader comes back to
   // where they were

@@ -193,6 +193,6 @@ extension MirrorFocusRule {
     static func typingLine(for hold: DraftHold, summon: String?) -> String {
         guard hold == .waiting else { return "入力中：Enter で送信。画面操作は待機中です" }
         // The way back is named only while a shortcut summons the Mirror
-        return "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます" + (summon.map { "（\($0) で戻る）" } ?? "")
+        return "Mirror の Input box に Draft があります。画面操作は 30 秒待ちます" + (summon.map { "（\($0) で戻る）" } ?? "")
     }
 }

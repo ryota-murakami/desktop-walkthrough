@@ -183,7 +183,7 @@ extension PreviewCheck {
             expect.equal(previews.unpinned == nil, true, "closed with Note")
             let again = restInNote("again")
             expect.equal(again != nil, true, "second Note")
-            if let again { press("コードをピン留め", in: again) }
+            if let again { press("Code preview をピン留め", in: again) }
             clearNote()
             expect.equal(previews.pinned.count, 1, "pin survives")
             _ = showPage(1)
@@ -340,15 +340,15 @@ extension PreviewCheck {
             let firstPreview = restOnTheOpenNotesLink(289...307)
             // A panel shows nothing once it is closed below: what each preview showed is read now
             let firstLines = firstPreview?.link?.lines
-            if let firstPreview { press("コードをピン留め", in: firstPreview) }
+            if let firstPreview { press("Code preview をピン留め", in: firstPreview) }
             keepNote("second", seq: 2, markdown: secondLink)
             let secondPreview = restOnTheOpenNotesLink(10...12)
             let secondLines = secondPreview?.link?.lines
-            if let secondPreview { press("コードをピン留め", in: secondPreview) }
+            if let secondPreview { press("Code preview をピン留め", in: secondPreview) }
             let fromFirst = firstPreview.flatMap { fileItsEditorOpens($0, { started }) }
             let fromSecond = secondPreview.flatMap { fileItsEditorOpens($0, { started }) }
             // The first Note's pin closed and its row opened again: its link's preview, opened anew, opens its file too
-            if let firstPreview { press("コードを閉じる", in: firstPreview) }
+            if let firstPreview { press("Code preview を閉じる", in: firstPreview) }
             hud.notePanel.open("first")
             let reopened = reach(within: 5) { self.hud.notePanel.openID == "first" } ? restOnTheOpenNotesLink(289...307) : nil
             let reopenedLines = reopened?.link?.lines
@@ -498,7 +498,7 @@ extension PreviewCheck {
             // Act: the first Note's preview pinned; then the same link in the second Note, and each preview's editor button
             keepNote("twin-a", seq: 1, markdown: link)
             let firstPreview = restOnTheOpenNotesLink(289...307)
-            if let firstPreview { press("コードをピン留め", in: firstPreview) }
+            if let firstPreview { press("Code preview をピン留め", in: firstPreview) }
             keepNote("twin-b", seq: 2, markdown: link)
             let secondPreview = restOnTheOpenNotesLink(289...307)
             let ownPreview = secondPreview != nil && secondPreview !== firstPreview
@@ -541,7 +541,7 @@ extension PreviewCheck {
             let text = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
             showNote("lone", markdown: text)
             let notePreview = restOnTheOpenNotesLink(289...307)
-            if let notePreview { press("コードをピン留め", in: notePreview) }
+            if let notePreview { press("Code preview をピン留め", in: notePreview) }
             let pagePreview = hover(Fixture.card)
             let cleared = writeIndex(Data("{\"current\":0,\"pages\":[]}\n".utf8)) && reach(within: 5) { self.explainer.shown == 0 }
             if let notePreview { press("ピン留めを外す", in: notePreview) }
@@ -616,7 +616,7 @@ extension PreviewCheck {
             // the pointer; then the pointer rests on the second Note's link, which is the same
             keepNote("follow-a", seq: 1, markdown: link)
             let firstPreview = restOnTheOpenNotesLink(289...307)
-            if let firstPreview { press("コードをピン留め", in: firstPreview) }
+            if let firstPreview { press("Code preview をピン留め", in: firstPreview) }
             keepNote("follow-b", seq: 2, markdown: link)
             if let firstPreview { press("ピン留めを外す", in: firstPreview) }
             let followingBefore = previews.unpinned?.origin

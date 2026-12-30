@@ -24,6 +24,12 @@ export interface FilteredPage {
  */
 export const HUD_WORDS = [
   'HUD',
+  'Explainer',
+  'Status bar',
+  'Mirror',
+  'Settings card',
+  'Screen border',
+  // Their names on the screen until issue 382: the pages of a Record from before still have them
   '解説パネル',
   'このパネル',
   '右のパネル',

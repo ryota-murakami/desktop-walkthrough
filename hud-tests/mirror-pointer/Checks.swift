@@ -775,7 +775,7 @@ final class MirrorPointerCheck {
         p19.equal(composing.2, false, "the send button enabled while the composition is open")
         p19.equal(confirmed.text, "日本語", "the text after Space and a held Return that confirms (\(confirmed))")
         p19.equal(sentByConfirming, 0, "inbox lines written by the held Return that confirms")
-        p19.equal(hintAfterConfirming, "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "the hint row after the conversion was confirmed")
+        p19.equal(hintAfterConfirming, "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去", "the hint row after the conversion was confirmed")
         p19.equal(threeLines.text, "日本語\n日本語\n日本語", "the text after two more lines joined by Shift+Return (\(threeLines))")
         p19.equal(sentByThreeLines, 0, "inbox lines written before the last Return")
         p19.equal(sent, ["日本語\n日本語\n日本語"], "the inbox lines the last Return wrote")
@@ -881,7 +881,7 @@ final class MirrorPointerCheck {
         p12.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == "入力中：Enter で送信。画面操作は待機中です" },
                    found: "typing \(exists(typingPath)), line \(hud.sentenceLabel.stringValue)", expected: "typing and the typing line while the box has the keyboard")
         other.bringToFront()
-        let notice = "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"
+        let notice = "Mirror の Input box に Draft があります。画面操作は 30 秒待ちます"
         p12.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == notice },
                    found: "typing \(exists(typingPath)), line \(hud.sentenceLabel.stringValue)", expected: "typing and the draft's notice once TextEdit is in front")
         if wantsCaptures { capture(hud.panel, as: "bar-draft-notice", in: scratch) }

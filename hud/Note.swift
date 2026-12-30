@@ -79,7 +79,7 @@ final class NoteHeader: HoverCursorView {
     /// Shown once the reader pressed "理解した" in the open row (see Reading.swift).
     let readingMark = NSTextField(labelWithString: "✓ 理解")
     private var readingMarkWidth: NSLayoutConstraint?
-    private(set) lazy var closeButton = IconButton(symbol: "xmark", label: "説明バナーを閉じる", pointSize: 12, target: self, action: #selector(closeTapped))
+    private(set) lazy var closeButton = IconButton(symbol: "xmark", label: "Note を閉じる", pointSize: 12, target: self, action: #selector(closeTapped))
     private(set) var isOpen = false
     /// Where the press began and where the panel was then; nil while no press is held.
     private var press: (pointer: NSPoint, origin: NSPoint)?
@@ -403,7 +403,7 @@ final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         // user is looking at when `dw note` runs: the one of the app it points into
         // A row the reader opens in a panel on screen keeps the panel there while its page loads: only a Note that
         // arrives waits out of sight for its height
-        // Never while the user has the banner switched off, whatever dw wrote (issue 354)
+        // Never while the user has the Note switched off, whatever dw wrote (issue 354)
         let wanted = settings.isOn("note.on")
             && (openID.map { (heights[$0] ?? 0) > 0 || (panel.isVisible && !placesBesideAnchor) } ?? false)
         // Out of the way while `dw click-xy` clicks: a floating panel would swallow a click that lands on it.

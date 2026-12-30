@@ -143,7 +143,7 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
       ref={area}
       className="answers"
       data-ui-term="Answers area"
-      aria-label="回答欄"
+      aria-label="Answers area"
       tabIndex={-1}
       data-unread={!!unread}
       data-open={expanded || undo !== undefined}
@@ -177,11 +177,11 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
           read()
         }}
       >
-        回答 {answers.length} 件（未読 {unread}）▲
+        Answer {answers.length} 件（未読 {unread}）▲
       </button>
       {undo !== undefined && (
         <div>
-          回答を閉じました{' '}
+          Answer を閉じました{' '}
           <button
             ref={undoButton}
             onClick={() => {
@@ -197,21 +197,23 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
       {current && (
         <>
           <div className="answer-controls" data-ui-term="Answer controls">
-            <span>回答{answers.length > 1 ? ' ' + (index + 1) + '/' + answers.length : ''}</span>
+            <span>Answer{answers.length > 1 ? ' ' + (index + 1) + '/' + answers.length : ''}</span>
             {!!unread && <span className="answer-unread">● 未読 {unread}</span>}
-            {newest?.unread && newest !== current && <button onClick={() => show(newest)}>新しい回答</button>}
-            <button aria-label="前の回答" disabled={!index} onClick={() => show(answers[index - 1])}>
+            {newest?.unread && newest !== current && (
+              <button onClick={() => show(newest)}>新しい Answer</button>
+            )}
+            <button aria-label="前の Answer" disabled={!index} onClick={() => show(answers[index - 1])}>
               ‹
             </button>
             <button
-              aria-label="次の回答"
+              aria-label="次の Answer"
               disabled={index === answers.length - 1}
               onClick={() => show(answers[index + 1])}
             >
               ›
             </button>
             <button
-              aria-label={expanded ? '回答欄を戻す' : '回答欄を広げる'}
+              aria-label={expanded ? 'Answers area を戻す' : 'Answers area を広げる'}
               onClick={() => {
                 read()
                 setExpanded(!expanded)
@@ -220,7 +222,7 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
               ⤢
             </button>
             {(current.end || failure) && (
-              <button aria-label="この回答を閉じる" onClick={close}>
+              <button aria-label="この Answer を閉じる" onClick={close}>
                 ×
               </button>
             )}
@@ -254,7 +256,7 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
                         aria-describedby={'answer-prompt-' + item.id}
                         onClick={() => send('restore', item.id)}
                       >
-                        入力欄に戻す
+                        Input box に戻す
                       </button>
                     )}
                   </div>
@@ -265,7 +267,7 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
                   </div>
                 ),
               )}
-              {current.isCut && <div>…（続きはこの上の会話にあります）</div>}
+              {current.isCut && <div>…（続きはこの上の Transcript にあります）</div>}
               {current.shown.map((surface) => (
                 <button key={surface.key} onClick={() => send('surface', current.id, surface.key)}>
                   {surface.title}
@@ -284,7 +286,7 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
               <button onClick={() => send('retry', current.id)}>もう一度送る</button>
             )}
             {failure && !restoreEach && (
-              <button onClick={() => send('restore', current.id)}>入力欄に戻す</button>
+              <button onClick={() => send('restore', current.id)}>Input box に戻す</button>
             )}
           </div>
         </>

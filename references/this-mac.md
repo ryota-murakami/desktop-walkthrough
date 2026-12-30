@@ -10,7 +10,7 @@ The skill is used on one machine by one person, so what was learned about that m
 - Terminal.app opens `fish`. `dw term` installs its exit-status hook for it.
 - The chat can run inside herdr (a terminal multiplexer) in a Terminal.app tab. The agent's tty is then herdr's, so `dw focus-chat` finds no tab with it and answers `the chat is not in Terminal.app`: say in the chat that a reply is wanted there, and keep everything a button can answer on the HUD.
 - The Bash tool runs `zsh`: `local path=…` empties `PATH` inside a function (`path` is tied to it). Write helper scripts for `/bin/bash` and run them as files. `set -- $var` does not split (`SH_WORD_SPLIT` is off), and every expansion passed to `dw say` is quoted.
-- macOS counts the HUD's microphone (`声で質問する`) to the terminal app that ran `dw`, not to StatusHUD: `dw doctor` names it and says whether it is allowed.
+- macOS counts the HUD's microphone (`Spoken question`) to the terminal app that ran `dw`, not to StatusHUD: `dw doctor` names it and says whether it is allowed.
 - `agent-desktop list-windows` does not list the HUD's own panels (Status bar, Mirror, Explainer, Dialog). Look at them with `screencapture -x -R x,y,w,h file.png`; their frames are in the state folder (`hud-position`, `explain-frame`, `ask-position`, bottom-left origin).
 
 ## PhpStorm (2026.3)
@@ -87,12 +87,12 @@ The skill is used on one machine by one person, so what was learned about that m
 ## How the user arranges a walkthrough
 
 - With pages: PhpStorm maximized, the Explainer over its right side and widened to about two thirds of the screen while reading. The panel must not sit on top of the code: it stacks like a window. A walkthrough that chose no pages does not `$DW stage` and has no Explainer.
-- When the user chose pages and code is the thing to read: PhpStorm in front at the line, and a few words written beside it (`$DW annotate`; with 説明バナー ON a Note beside the selected lines). The long page stays behind and comes forward with the Explainer button. When they chose no pages, the words on the screen are the explanation and there is no page.
+- When the user chose pages and code is the thing to read: PhpStorm in front at the line, and a few words written beside it (`$DW annotate`; with Note ON a Note beside the selected lines). The long page stays behind and comes forward with the Explainer button. When they chose no pages, the words on the screen are the explanation and there is no page.
 - The bar must say what is going on: the stop button only while the walkthrough acts, a state label otherwise. With the blue border around the screen the user keeps their hands off; without it they check mail or chat, also in the middle of a walkthrough.
 - Other apps are used between demonstrations, including Slack and the chat.
 - The status bar directly under the menu bar, across the whole screen and about as high as the menu bar (Default Layout). The Dialog parked at the left edge.
 - Wants every explanation as a few words written beside one thing after the other while the screen moves, replies too, and no stop between sections. Said so on 2026-12-26 after 20 minutes of Skydive, and on 2026-12-29 of whole walkthroughs: a card or a Note with sentences is a burden to read, and an answer in the Mirror alone goes unseen.
 - Presses 読んでいます while reading. Writes questions, and feedback about the HUD, in the Mirror's Input box.
-- Asks short questions and follow-ups while reading. One sentence of text first, then the answer on the screen (`$DW annotate`). If the user pastes code, answer before the demonstration that shows it in the editor. With 説明バナー ON, `dw note <answer.md> --keep --code <file> --match <file of the pasted lines> --in <w-ID>` marks the lines there even if the editor had another file open.
+- Asks short questions and follow-ups while reading. One sentence of text first, then the answer on the screen (`$DW annotate`). If the user pastes code, answer before the demonstration that shows it in the editor. With Note ON, `dw note <answer.md> --keep --code <file> --match <file of the pasted lines> --in <w-ID>` marks the lines there even if the editor had another file open.
 - Asks small things while something runs or a page is read, and wants the answer at once, beside what they look at, in a few words: a Side question (`右⇧右⌘`). A long explanation is a page.
 - While an answer or a fix to the skill is being prepared, moves between desktops (the chat, Slack) and quits the HUD from its settings; asks for the walkthrough to go on in the chat, which takes `dw go <record>`.

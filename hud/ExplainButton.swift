@@ -264,7 +264,7 @@ extension HUD {
             return nil
         }
         rememberSent(ExplainRule.label, inboxText: text, inboxEnd: lineEnd, at: sentAt)
-        appendJournal("💬 \(ExplainRule.label)「\(selection.inOneLine(60))」（解説 \(page)）")
+        appendJournal("💬 \(ExplainRule.label)「\(selection.inOneLine(60))」（Explainer のページ \(page)）")
         sounds.play("tick")
         let request = ExplainRequest(id: id, label: selection.inOneLine(24), page: page, newest: explainer.pages.map(\.n).max() ?? 0,
                                      inboxEnd: lineEnd, at: sentAt)

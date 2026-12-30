@@ -1213,6 +1213,11 @@ function F(t) {
 */
 var HUD_WORDS = [
 	"HUD",
+	"Explainer",
+	"Status bar",
+	"Mirror",
+	"Settings card",
+	"Screen border",
 	"解説パネル",
 	"このパネル",
 	"右のパネル",
@@ -3226,10 +3231,10 @@ async function readInputLine() {
 * chose, and when settings.json cannot be read.
 */
 var SURFACES = {
-	banner: {
+	note: {
 		setting: "note.on",
 		usual: false,
-		name: "説明バナー"
+		name: "Note"
 	},
 	explainer: {
 		setting: "explain.on",
@@ -3238,24 +3243,24 @@ var SURFACES = {
 	}
 };
 var INSTEAD = "Fix: write it beside the thing with dw annotate, and go on. Do not ask the user to switch it on";
-/** The one question about the banner that there is. */
-var EXCEPT_FOR_CODE = ", unless code needs more words than that: then dw ask --banner";
+/** The one question about the Note that there is. */
+var EXCEPT_FOR_CODE = ", unless code needs more words than that: then dw ask --note";
 /** Whether the user lets a surface show. Read anew by every command: the user can press the switch at any moment. */
 function surfaceOn(dw, surface) {
 	const { setting, usual } = SURFACES[surface];
-	if (surface === "banner" && isGrantOver(dw)) return false;
+	if (surface === "note" && isGrantOver(dw)) return false;
 	return settingOn(dw, setting, usual);
 }
 /**
-* Whether the banner is on by the user's yes to `dw ask --banner` in a walkthrough that has ended since.
+* Whether the Note is on by the user's yes to `dw ask --note` in a walkthrough that has ended since.
 *
-* The HUD keeps that yes as the setting `note.granted`, with the name of the walkthrough in the file banner-granted. A
+* The HUD keeps that yes as the setting `note.granted`, with the name of the walkthrough in the file note-granted. A
 * start and an end take the file away (lifecycle/leftovers.ts), and the HUD then moves the switch back. Until it has, the
 * switch says too much.
 */
 function isGrantOver(dw) {
 	if (!settingOn(dw, "note.granted", false)) return false;
-	const granted = firstLine$1(path.join(dw.paths.home, "banner-granted"));
+	const granted = firstLine$1(path.join(dw.paths.home, "note-granted"));
 	return granted === "" || granted !== walkthroughNow(dw);
 }
 /** The name of the walkthrough that runs: each `dw go` writes a new one. */
@@ -3275,26 +3280,26 @@ function refuseWhenOff(dw, command, surface) {
 /**
 * Ends the command when a Pause has neither of its two surfaces: 78, as `refuseWhenOff`.
 *
-* @param noPage - The agent left the page out itself (--no-page): the banner alone counts.
+* @param noPage - The agent left the page out itself (--no-page): the Note alone counts.
 */
 function refuseWhenBothOff(dw, command, noPage) {
-	if (surfaceOn(dw, "banner") || !noPage && surfaceOn(dw, "explainer")) return;
-	throw new Exit(78, offLine(command, noPage ? ["banner"] : ["explainer", "banner"], "nothing was shown or saved"));
+	if (surfaceOn(dw, "note") || !noPage && surfaceOn(dw, "explainer")) return;
+	throw new Exit(78, offLine(command, noPage ? ["note"] : ["explainer", "note"], "nothing was shown or saved"));
 }
 /**
 * The line for a surface that is off.
 *
 * @param saved - What became of the text: `nothing was shown or saved`, or where it is.
 * @example
-* offLine('dw note', ['banner'], 'nothing was shown or saved')
-* // => "dw note: 説明バナー is OFF in the user's settings: nothing was shown or saved. Fix: write it beside …"
+* offLine('dw note', ['note'], 'nothing was shown or saved')
+* // => "dw note: Note is OFF in the user's settings: nothing was shown or saved. Fix: write it beside …"
 */
 function offLine(command, surfaces, saved) {
-	return `${command}: ${surfaces.map((surface) => SURFACES[surface].name).join(" and ")} ${surfaces.length > 1 ? "are" : "is"} OFF in the user's settings: ${saved}. ${INSTEAD}${surfaces.includes("banner") ? EXCEPT_FOR_CODE : ""}.`;
+	return `${command}: ${surfaces.map((surface) => SURFACES[surface].name).join(" and ")} ${surfaces.length > 1 ? "are" : "is"} OFF in the user's settings: ${saved}. ${INSTEAD}${surfaces.includes("note") ? EXCEPT_FOR_CODE : ""}.`;
 }
-/** The switches as `dw go` prints them: `Explainer ON, 説明バナー OFF`. */
+/** The switches as `dw go` prints them: `Explainer ON, Note OFF`. */
 function surfacesText(dw) {
-	return ["explainer", "banner"].map((surface) => `${SURFACES[surface].name} ${surfaceOn(dw, surface) ? "ON" : "OFF"}`).join(", ");
+	return ["explainer", "note"].map((surface) => `${SURFACES[surface].name} ${surfaceOn(dw, surface) ? "ON" : "OFF"}`).join(", ");
 }
 var toldFile = (dw) => path.join(dw.paths.home, "surfaces-told");
 /**
@@ -3317,7 +3322,7 @@ function tellSurfaces(dw) {
 	keepToldSurfaces(dw, walkthrough, surfacesText(dw));
 }
 /**
-* Says once that the user pressed a switch since the agent was last told: `settings: 説明バナー ON (the user switched it)`.
+* Says once that the user pressed a switch since the agent was last told: `settings: Note ON (the user switched it)`.
 *
 * The file is taken by rename and judged by what was taken, so of two commands at once only one says it. Another session
 * leaves it alone. Called by the dispatcher before every command of a walkthrough, in the words of `goNotice`.
@@ -3336,10 +3341,11 @@ function sayChangedSurfaces(dw) {
 	const taken = readText(claimed) ?? "";
 	if (isChanged(taken)) {
 		const before = taken.split("\n")[1]?.split(", ") ?? [];
-		const changed = now.split(", ").filter((word) => !before.includes(word));
+		const nameOf = (word) => word.replace(/ (?:ON|OFF)$/, "");
+		const changed = now.split(", ").filter((word) => !before.includes(word) && before.some((told) => nameOf(told) === nameOf(word)));
 		const press = `settings: ${changed.join(", ")} (the user switched ${changed.length > 1 ? "them" : "it"})`;
-		const isBannerNew = changed.includes(`${SURFACES.banner.name} ON`);
-		dw.err(`${press}${isBannerNew ? ": put a Note beside what you explain now, and go on with both" : ""}\n`);
+		const isNoteNew = changed.includes(`${SURFACES.note.name} ON`);
+		if (changed.length > 0) dw.err(`${press}${isNoteNew ? ": put a Note beside what you explain now, and go on with both" : ""}\n`);
 	}
 	works(() => replaceFile(file, `${header}\n${now}\n`));
 	works(() => remove(claimed));
@@ -3468,7 +3474,7 @@ async function preparedStep(dw, command, words) {
 	const [kind, ...args] = words;
 	if (kind === "note" && opensCode(args)) throw new Exit(2, "dw wait-user: --then note cannot open code. Fix: after the wait, run dw act before dw note --code.");
 	if (command !== "wait-user" || !isStepKind(kind)) throw new Exit(2, notAStep(words.join(" ")));
-	M(kind).with("note", () => refuseWhenOff(dw, "dw wait-user --then note", "banner")).with("explain", () => refuseWhenOff(dw, "dw wait-user --then explain", "explainer")).with("pause", () => refuseWhenBothOff(dw, "dw wait-user --then pause", args.includes("--no-page"))).exhaustive();
+	M(kind).with("note", () => refuseWhenOff(dw, "dw wait-user --then note", "note")).with("explain", () => refuseWhenOff(dw, "dw wait-user --then explain", "explainer")).with("pause", () => refuseWhenBothOff(dw, "dw wait-user --then pause", args.includes("--no-page"))).exhaustive();
 	const source = await stepSource(dw, {
 		kind,
 		args,
@@ -3671,7 +3677,7 @@ async function releaseWaiter(dw, line) {
 var LOCK_S = 5;
 /** The Dialog as the HUD reads it from ask.json. */
 function askJson(id, dialog) {
-	const { text, ok, no, icon, buttons, anchor = null, next, forPage, grantsBanner } = dialog;
+	const { text, ok, no, icon, buttons, anchor = null, next, forPage, grantsNote } = dialog;
 	const shown = {
 		id,
 		text,
@@ -3683,7 +3689,7 @@ function askJson(id, dialog) {
 		anchor,
 		...next && { read: true },
 		...forPage && { page: true },
-		...grantsBanner && { grants: "note.on" }
+		...grantsNote && { grants: "note.on" }
 	};
 	return `${JSON.stringify(shown, null, 2)}\n`;
 }
@@ -3725,7 +3731,7 @@ async function openDialog(dw, dialog, step) {
 		forget();
 	}
 	logDialog(dw, dialog);
-	const { kind, ok, no, next, grantsBanner } = dialog;
+	const { kind, ok, no, next, grantsNote } = dialog;
 	return {
 		dialog: {
 			id,
@@ -3733,7 +3739,7 @@ async function openDialog(dw, dialog, step) {
 			ok,
 			no,
 			next,
-			...grantsBanner && { grantsBanner }
+			...grantsNote && { grantsNote }
 		},
 		waiter
 	};
@@ -6443,7 +6449,7 @@ async function annotate(dw, args) {
 	});
 	if (id === void 0) die("could not write the request of dw annotate");
 	const forget = dw.onExit(() => cancelRequest(dw, id));
-	journal(dw, `✎ ${parts.length} 個の注釈：${parts[0].lines[0]}`);
+	journal(dw, `✎ ${parts.length} 個の Annotation：${parts[0].lines[0]}`);
 	hiddenNote(dw, "an Annotation");
 	const status = await waitForReceipt(dw, id, parts, asked.waits, inbox);
 	forget();
@@ -6596,6 +6602,8 @@ var VALUED = {
 };
 /** Said to an agent that still has the manual from before issue 354. */
 var READ_IS_GONE = "dw wait-user: --read is gone: a Dialog holds no text to read. Fix: write the text beside the thing with dw annotate, then dw wait-user --next [--step] [--until-answered] [--then …] where the user has to press 次へ.";
+/** Said to an agent that still has the manual from before issue 382. */
+var BANNER_IS_GONE = "dw ask: --banner is gone: the surface has one name, Note. Fix: dw ask --note";
 var isValued = (word) => Object.hasOwn(VALUED, word);
 /**
 * Reads the arguments of dw ask and dw wait-user. Ends the command for an option without its value.
@@ -6619,12 +6627,13 @@ function dialogArguments(args) {
 			if (word === "--button") buttons.push(...value.split("\n"));
 			else values[word] = value;
 		} else if (word === "--read") throw new Exit(2, READ_IS_GONE);
+		else if (word === "--banner") throw new Exit(2, BANNER_IS_GONE);
 		else if ([
 			"--no-anchor",
 			"--next",
 			"--until-answered",
 			"--step",
-			"--banner"
+			"--note"
 		].includes(word)) flags.add(word);
 		else text = text === "" ? word : `${text} ${word}`;
 	}
@@ -6638,7 +6647,7 @@ function dialogArguments(args) {
 		noAnchor: flags.has("--no-anchor"),
 		next: flags.has("--next"),
 		ofStep: flags.has("--step"),
-		banner: flags.has("--banner"),
+		note: flags.has("--note"),
 		untilAnswered: flags.has("--until-answered"),
 		stepWords
 	};
@@ -6707,7 +6716,7 @@ function removeKept(dw, id) {
 */
 function shownLast(dw) {
 	const plain = plainNote(dw).json;
-	const note = (surfaceOn(dw, "banner") ? everyNote(dw) : []).filter(({ file, id }) => id !== "" && isOnScreen(file, id)).toSorted((one, other) => one.seq - other.seq).at(-1)?.file;
+	const note = (surfaceOn(dw, "note") ? everyNote(dw) : []).filter(({ file, id }) => id !== "" && isOnScreen(file, id)).toSorted((one, other) => one.seq - other.seq).at(-1)?.file;
 	const page = surfaceOn(dw, "explainer") ? newestPage(dw) : void 0;
 	if (note === void 0 || note === plain || page === void 0) return note ?? page;
 	return (writtenAt(note) ?? 0) > (writtenAt(page) ?? 0) ? note : page;
@@ -7008,18 +7017,18 @@ var DEFAULTS = {
 		icon: "🙋"
 	}
 };
-/** The question of dw ask --banner. */
-var BANNER_QUESTION = {
+/** The question of dw ask --note. */
+var NOTE_QUESTION = {
 	kind: "ask",
 	next: false,
 	forPage: false,
-	text: "コードの横に説明バナーも出しますか",
+	text: "コードの横に Note も出しますか",
 	ok: "出す",
 	no: "出さない",
 	icon: "❓",
 	buttons: [],
 	anchor: void 0,
-	grantsBanner: true
+	grantsNote: true
 };
 /** The feedback button of a Next dialog beside a page or a Note. */
 var READING = "読んでいます";
@@ -7050,12 +7059,12 @@ function checkNext(kind, asked) {
 	}
 	if (ofStep && !next) die("--step goes with --next: dw wait-user --next --step");
 }
-/** Refuses anything beside --banner: the question and its answers are dw's own, as they move a switch of the user's. */
-function checkBanner(kind, asked) {
+/** Refuses anything beside --note: the question and its answers are dw's own, as they move a switch of the user's. */
+function checkNoteQuestion(kind, asked) {
 	const { text, ok, no, buttons, anchor, stepWords } = asked;
-	if (kind !== "ask") die(`dw ${kind} takes no --banner`);
+	if (kind !== "ask") die(`dw ${kind} takes no --note`);
 	if (text === "" && ok === void 0 && no === void 0 && buttons.length === 0 && !anchor && !stepWords) return;
-	throw new Exit(2, "dw ask --banner takes nothing beside it: its words are dw's own. Fix: dw ask --banner [--until-answered]");
+	throw new Exit(2, "dw ask --note takes nothing beside it: its words are dw's own. Fix: dw ask --note [--until-answered]");
 }
 /** Every sign that breaks a line, and every other control character. */
 var BREAKS = String.raw`[\p{Cc}\p{Zl}\p{Zp}]`;
@@ -7080,7 +7089,7 @@ function checkText(kind, text) {
 * 236 and 243). Called by dw ask and dw wait-user once the options were checked.
 */
 function describeDialog(dw, kind, asked) {
-	if (asked.banner) return BANNER_QUESTION;
+	if (asked.note) return NOTE_QUESTION;
 	const { next, noAnchor } = asked;
 	const { DW_ASK_OK, DW_ASK_NO, DW_ASK_ICON } = dw.env;
 	const usual = DEFAULTS[kind];
@@ -7103,21 +7112,21 @@ function describeDialog(dw, kind, asked) {
 * The words of a Next dialog: what the user has before them, never what they should read about it.
 *
 * @param page - The Markdown of the Explainer's page that it is for.
-* @returns `ステップ 3/5「RuleC」` with --step, `解説 3 を読み終えたら` for a page, else `続けますか`.
+* @returns `Stepper 3/5「RuleC」` with --step, `Explainer のページ 3 を読み終えたら` for a page, else `続けますか`.
 */
 function nextText(dw, ofStep, page) {
 	if (ofStep) return stepText(dw);
-	return page === void 0 ? "続けますか" : `解説 ${Number.parseInt(path.basename(page), 10)} を読み終えたら`;
+	return page === void 0 ? "続けますか" : `Explainer のページ ${Number.parseInt(path.basename(page), 10)} を読み終えたら`;
 }
 /**
-* The step on screen: `ステップ 3/5「RuleC」`.
+* The step on screen, as the Stepper counts it: `Stepper 3/5「RuleC」`.
 *
 * From the run that dw note --step wrote, so the agent never types a count (issue 81); the total only for a planned run that
 * still fits its plan. Ends the command when the Note on screen is no step of this section's run: an aside took its place,
 * or the user closed it, and the HUD then takes note-shown.json away.
 */
 function stepText(dw) {
-	refuseWhenOff(dw, "dw wait-user --next --step", "banner");
+	refuseWhenOff(dw, "dw wait-user --next --step", "note");
 	const { json, shown } = plainNote(dw);
 	const note = readObject(json);
 	const found = runOnFile(dw);
@@ -7127,7 +7136,7 @@ function stepText(dw) {
 	if (!run || !step || step.name === "" || !isShown) die("the Note on screen is no step of this section's run (an aside took its place, the user closed it, or the section is new): show the step first (dw note <file.md> --step \"<name>\"), or wait with dw wait-user --next");
 	const { planned, steps } = run;
 	const total = planned.length > 0 && planned.length >= steps.length ? `/${planned.length}` : "";
-	const count = `ステップ ${step.n}${total}`;
+	const count = `Stepper ${step.n}${total}`;
 	return `${count}「${cutTo(step.name.replace(new RegExp(BREAKS, "gu"), " "), TEXT_COLUMNS - columnsOf(`${count}「」`))}」`;
 }
 /** A step's name as far as COLUMNS full-width characters go, with … for the rest: its Stepper has it whole. */
@@ -7153,6 +7162,23 @@ function clearedFolder(dw) {
 	for (let tries = 1; isThere(folder); tries++) folder = `${base}-${tries}`;
 	return folder;
 }
+// src/explain/numberedTitle.ts
+/**
+* The title of a page that has no heading the HUD shows and got none with --title: its number.
+*
+* Called by dw explain, and by what gives the pages of a Record their titles back.
+*/
+var numberedTitle = (number) => `ページ ${number}`;
+/**
+* Whether a title is the one `dw` gave the page itself. Records from before issue 382 hold it as `解説 3`, and their files as
+* `03-解説-3.md`.
+*
+* @example
+* isNumberedTitle('ページ 3', 3) // => true
+* isNumberedTitle('解説 3', 3)   // => true
+* isNumberedTitle('合計', 3)     // => false
+*/
+var isNumberedTitle = (title, number) => title === numberedTitle(number) || title === `解説 ${number}`;
 // src/explain/panel.ts
 /** The index of the Explainer's pages. The HUD reads it. */
 var indexFile = (dw) => path.join(dw.paths.explain, "index.json");
@@ -7455,10 +7481,10 @@ function stackedOver(record, sections, number) {
 function recordedTitle(page, sections, audience) {
 	const title = sections.get(page.number)?.given || firstHeading(page.text, audience);
 	if (title !== "") return title;
-	const numbered = `解説 ${page.number}`;
+	const numbered = numberedTitle(page.number);
 	if (audience === "handout" && firstHeading(page.text, "hud") !== "") return numbered;
 	const name = path.basename(page.file, ".md").replace(/^[^-]*-/, "");
-	return name === `解説-${page.number}` ? numbered : name;
+	return isNumberedTitle(name.replace("-", " "), page.number) ? numbered : name;
 }
 // src/record/handbook.ts
 /**
@@ -7474,13 +7500,13 @@ function rebuildHandbook(dw, record) {
 }
 function handbookText(dw, record) {
 	const sections = readSections$1(record);
-	const parts = [Buffer.from(`# ${path.basename(record)}\n\n解説パネルに表示したページを、読む順にまとめたものです（desktop-walkthrough の記録）。\n`)];
+	const parts = [Buffer.from(`# ${path.basename(record)}\n\nExplainer に表示したページを、読む順にまとめたものです（desktop-walkthrough の記録）。\n`)];
 	for (const { number, file } of recordPages(dw, record)) {
 		parts.push(Buffer.from("\n\n---\n\n"));
 		const over = stackedOver(record, sections, number);
 		if (over) {
 			const what = over.asked === "" ? `${over.page} に重ねた説明` : `${over.page} で選んだ「${over.asked}」の説明`;
-			parts.push(Buffer.from(`（解説 ${what}）\n\n`));
+			parts.push(Buffer.from(`（ページ ${what}）\n\n`));
 		}
 		parts.push(readFileSync(file));
 	}
@@ -7586,7 +7612,7 @@ function sweepRecord(dw, record) {
 /** Gives a page set aside its name again. Never over anything that has the name. */
 function putBack(pages, name, digits) {
 	const file = path.join(pages, name);
-	const heading = firstHeading(readText(file) ?? "", "hud") || `解説 ${Number(digits)}`;
+	const heading = firstHeading(readText(file) ?? "", "hud") || numberedTitle(Number(digits));
 	const place = path.join(pages, `${digits}-${titleSlug(heading)}.md`);
 	return !isThere(place) && works(() => renameSync(file, place));
 }
@@ -7713,7 +7739,7 @@ function installPage(dw, page, { file, part, index, earlier, over }) {
 	}
 	for (let at = 0; at < moved; at++) works(() => remove(aside(at)));
 	if (page.quiet) return "saved";
-	return journalTo(dw, record, `📖 解説 ${number}「${title}」${over === void 0 ? "" : `（解説 ${over} に重ねた）`} → pages/${path.basename(file)}`) ? "saved" : "journalFailed";
+	return journalTo(dw, record, `📖 Explainer のページ ${number}「${title}」${over === void 0 ? "" : `（ページ ${over} に重ねた）`} → pages/${path.basename(file)}`) ? "saved" : "journalFailed";
 }
 var padded = (number) => String(number).padStart(2, "0");
 /** A text as one field of sections.tsv: a tab or a line break in it would break the row. */
@@ -7836,11 +7862,10 @@ function heldByRecord(dw, { number, record }) {
 */
 function panelTitle(listed, number, source) {
 	const heading = firstHeading(readText(source) ?? "", "hud");
-	const numbered = `解説 ${number}`;
-	const title = (typeof listed === "number" || typeof listed === "boolean" ? String(listed) : textOf(listed)) || heading || numbered;
+	const title = (typeof listed === "number" || typeof listed === "boolean" ? String(listed) : textOf(listed)) || heading || numberedTitle(number);
 	return {
 		title,
-		given: title !== heading && (heading !== "" || title !== numbered) ? title : ""
+		given: title !== heading && (heading !== "" || !isNumberedTitle(title, number)) ? title : ""
 	};
 }
 /** Copies the page into a folder of explain/cleared/ made for it alone, and says how it comes back. */
@@ -8204,9 +8229,9 @@ function writeReceipt(dw, { id, ok, no, next }, isYes, taken) {
 */
 var say = (dw, text) => void writes("standard output", dw.err, () => dw.out(text));
 /** Tells the agent that the user said yes, or has finished. */
-function sayYes(dw, { kind, ok, grantsBanner = false }) {
+function sayYes(dw, { kind, ok, grantsNote = false }) {
 	journal(dw, `  → 「${ok}」`);
-	if (grantsBanner) return sayBannerIsOn(dw, ok);
+	if (grantsNote) return sayNoteIsOn(dw, ok);
 	say(dw, `✅ ${ok}: the user answered yes / finished\n`);
 	const brief = kind === "wait-user" ? readingBrief(dw) : "";
 	if (brief !== "") say(dw, `${brief}\n`);
@@ -8219,9 +8244,9 @@ function sayNo(dw, { kind, no, next }) {
 	else say(dw, `❌ ${no}: the user declined / could not do it: ask on the HUD what happened\n`);
 }
 /** Tells the agent what 出す changed. The HUD moved its switch before it wrote the answer. */
-function sayBannerIsOn(dw, ok) {
+function sayNoteIsOn(dw, ok) {
 	tellSurfaces(dw);
-	say(dw, surfaceOn(dw, "banner") ? `✅ ${ok}: 説明バナー is ON until this walkthrough ends. Put a Note beside the lines you explain (dw note … --code), and keep writing with dw annotate\n` : `✅ ${ok}: the user wants 説明バナー, but the HUD did not switch it on: ask them to switch it in the settings (説明)\n`);
+	say(dw, surfaceOn(dw, "note") ? `✅ ${ok}: Note is ON until this walkthrough ends. Put a Note beside the lines you explain (dw note … --code), and keep writing with dw annotate\n` : `✅ ${ok}: the user wants Notes, but the HUD did not switch it on: ask them to switch Note on in the Settings card (説明)\n`);
 }
 // src/ask/wait.ts
 /** How often a wait looks for its answer. */
@@ -8419,7 +8444,7 @@ function limitOf$2(dw, kind) {
 *
 * After a timeout (75) or a message (76) the Dialog stays on the HUD, and `dw ask --wait` waits for it again.
 *
-* `dw ask --banner` is the one question about 説明バナー, for a walkthrough about code: 出す switches it on until the
+* `dw ask --note` is the one question about the Note, for a walkthrough about code: 出す switches it on until the
 * walkthrough ends. The press is the user's, so the agent cannot switch it on by itself (issue 354).
 */
 var ask = (dw, args) => askUser(dw, "ask", args);
@@ -8439,14 +8464,14 @@ async function askUser(dw, kind, args) {
 		refuseStepOfAnother(dw);
 	}
 	checkNext(kind, asked);
-	if (asked.banner) {
-		checkBanner(kind, asked);
-		if (surfaceOn(dw, "banner")) {
-			dw.out("説明バナー is ON already: nobody was asked. Put a Note beside the lines you explain (dw note … --code)\n");
+	if (asked.note) {
+		checkNoteQuestion(kind, asked);
+		if (surfaceOn(dw, "note")) {
+			dw.out("Note is ON already: nobody was asked. Put a Note beside the lines you explain (dw note … --code)\n");
 			return 0;
 		}
 	}
-	if (!asked.again && !asked.next && !asked.banner) checkText(kind, asked.text);
+	if (!asked.again && !asked.next && !asked.note) checkText(kind, asked.text);
 	const described = asked.again ? void 0 : describeDialog(dw, kind, asked);
 	if (step && stopOn(dw)) return givesWay(dw, 130);
 	if (described?.text === "") die(`usage: dw ${kind} "<text>" | dw ${kind} --wait`);
@@ -8515,7 +8540,7 @@ async function dialogOnHud(dw, kind) {
 		ok: labelOf(ok, "続ける"),
 		no: labelOf(no, "キャンセル"),
 		next: read === true,
-		...grants === "note.on" && { grantsBanner: true }
+		...grants === "note.on" && { grantsNote: true }
 	};
 }
 /** The label of an answer. A Next dialog has '' for the second one. */
@@ -8533,10 +8558,10 @@ window, a session blocked on a slow command, a HUD nobody could dismiss). Called
 following SKILL.md. The programs it runs are the fixed paths of scripts/tools; window ids, shells and owners
 are read at run time.
 
-Exit 78: the user has switched the surface off in the settings (Explainer, 説明バナー): go on with dw annotate.
+Exit 78: the user has switched the surface off in the settings (Explainer, Note): go on with dw annotate.
 
 Usage: dw <command> [args]
-  doctor                         check agent-desktop install, permissions (the microphone's too, for 声で質問する), tools
+  doctor                         check agent-desktop install, permissions (the microphone's too, for Spoken question), tools
   rules [NAME]                   the rule files of a walkthrough (scripts/rules), which the plugin hands to the agent
                                  by itself: the list and the last hand-over, or with NAME the text of one file
   build [--background]           prepare the HUD and the Explainer libraries before the first request
@@ -8657,14 +8682,14 @@ Usage: dw <command> [args]
   ask "<question>" | ask --wait  a Dialog with one short question: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
-  ask --banner                   the one question about 説明バナー, for a walkthrough about code: コードの横に説明バナーも
+  ask --note                     the one question about the Note, for a walkthrough about code: コードの横に Note も
                                  出しますか. 出す (0) switches it ON until the walkthrough ends, 出さない is 1. Nobody is
                                  asked while it is ON (0)
     both take one line of 60 full-width characters at most: what it is about stands beside the thing (dw annotate),
     not in the Dialog. 1 is the second answer and nothing else: a longer text or any other mistake ends with 2
-  wait-user --next               次へ alone (exit 0), in dw's own words: 解説 3 を読み終えたら when the page is what you showed
-                                 last, else 続けますか. A question comes from the mirror (76)
-  wait-user --next --step        the same for the step on screen: ステップ 3/5「<name>」 from the run (dw note --step)
+  wait-user --next               次へ alone (exit 0), in dw's own words: Explainer のページ 3 を読み終えたら when the page is
+                                 what you showed last, else 続けますか. A question comes from the Mirror (76)
+  wait-user --next --step        the same for the step on screen: Stepper 3/5「<name>」 from the run (dw note --step)
     all take:  --ok "<label>" --no "<label>"   rename the answers. No --no with --next
                --anchor X,Y,W,H                what the Dialog is about on the screen (points from the top-left corner):
                                                the HUD keeps it and the Dialog lit and the rest dark. Without it the
@@ -8709,7 +8734,7 @@ Usage: dw <command> [args]
   debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note] [--no-step]
                                  show the Pause on what the user has ON: a Note under the browser, with an explainer
                                  page (the line's meaning, the code with its run-time values, a picture of the browser)
-                                 behind the Explainer button. With 説明バナー OFF the page is in front; with nothing left to
+                                 behind the Explainer button. With Note OFF the page is in front; with nothing left to
                                  show it on the Pause is printed (78). --no-note, --no-page: without the one
   debug resume <name> [--wait SECONDS] [--keep-note]
                                  let the session run on (--wait: then wait for the next Pause of any session)
@@ -8986,7 +9011,7 @@ async function cookie(dw, args) {
 		`${name}=${given}`,
 		...place
 	], { stdout: "inherit" })).status !== 0) return 1;
-	journal(dw, `🍪 デバッグブラウザに cookie「${name}」を設定`);
+	journal(dw, `🍪 Debug browser に cookie「${name}」を設定`);
 	return 0;
 }
 function cookieAsk(args) {
@@ -10086,7 +10111,7 @@ function stageNote(dw, ask, content) {
 		run: step?.run
 	};
 }
-var closedTitle = ({ title }) => title || "説明バナー";
+var closedTitle = ({ title }) => title || "Note";
 /**
 * Puts the run and then the Note in place. False, with the reason said, when the run could not take the step; ends the
 * command when the Note could not be put there.
@@ -10135,7 +10160,7 @@ function keepNote(dw, ask, text) {
 		const { length } = readdirSync(folder, { recursive: true }).filter((one) => String(one).endsWith(".md"));
 		name = `${String(length + 1).padStart(3, "0")}-${titleSlug(titleOf(ask) || "note")}.md`;
 		writeFileSync(path.join(folder, name), text);
-	})) journal(dw, `💡 説明バナー「${title}」 → notes/${name}`);
+	})) journal(dw, `💡 Note「${title}」 → notes/${name}`);
 	else dw.err(`dw: the note is shown, but the record could not keep it (${folder}): check that folder's permissions\n`);
 }
 // src/note/show.ts
@@ -10193,8 +10218,8 @@ async function showNote(dw, ask, wasFile, lines) {
 		keepNote(dw, ask, text);
 		const frame = await frameOnScreen(dw, files, id);
 		if (frame === void 0) {
-			if (!surfaceOn(dw, "banner")) {
-				dw.err(`${offLine("dw note", ["banner"], "the text is kept and is not on the screen")}\n`);
+			if (!surfaceOn(dw, "note")) {
+				dw.err(`${offLine("dw note", ["note"], "the text is kept and is not on the screen")}\n`);
 				return 78;
 			}
 			dw.out("note: written, but the popup did not confirm it is on screen (HUD closed?)\n");
@@ -10258,7 +10283,7 @@ var placeOf$1 = (ask, lines) => lines ? `${path.basename(lines.file)}:${rangeTex
 async function frameOnScreen(dw, { shown }, id) {
 	for (let look = 0; look <= LOOKS; look++) {
 		const report = readObject(shown);
-		if (!surfaceOn(dw, "banner")) return void 0;
+		if (!surfaceOn(dw, "note")) return void 0;
 		if (report?.["id"] === id) return frameText(report["frame"]);
 		if (look < LOOKS) await dw.sleep(50);
 	}
@@ -10287,7 +10312,7 @@ async function note(dw, args, context = {}) {
 	if (ask.clear !== void 0) return clearNotes(dw, ask.clear);
 	if (ask.source === "") die(USAGE$6);
 	stopGate(dw);
-	refuseWhenOff(dw, "dw note", "banner");
+	refuseWhenOff(dw, "dw note", "note");
 	const wasFile = ask.source !== "-" && isFile(ask.source);
 	const template = path.join(dw.paths.plugin, "explainer/note.html");
 	if (!isFile(template)) die(`note template missing: ${template}`);
@@ -10637,7 +10662,7 @@ async function publishPage(dw, request, { text, build, began }) {
 		mkdirSync(path.dirname(markdown), { recursive: true });
 		replaceFile(markdown, text, 384);
 	})) die(`the page could not be written to ${markdown}: page ${number} stays as it was`);
-	const title = request.title ?? (firstHeading(text.toString("utf8"), "hud") || `解説 ${number}`);
+	const title = request.title ?? (firstHeading(text.toString("utf8"), "hud") || numberedTitle(number));
 	markNarration(dw);
 	if (request.page === void 0 && under === void 0) works(() => clearUnkeptNote(dw));
 	if (request.back) works(() => writeFileSync(path.join(explain, "visibility-request"), "back"));
@@ -10861,7 +10886,7 @@ async function hidePause(dw, { number, build }) {
 * Asks the HUD to put the page of this Pause in front again. False while another page is the panel's, or when it could not
 * be asked: the Pause is not what the user would see.
 *
-* Called when the user switched the banner off after the page went behind the Explainer button (issue 354).
+* Called when the user switched the Note off after the page went behind the Explainer button (issue 354).
 */
 async function raisePause(dw, number) {
 	const { explain } = dw.paths;
@@ -11035,7 +11060,7 @@ async function showPause(dw, asked, expected) {
 		}, expected)) return { status: 4 };
 		yieldToUser(dw);
 		const page = asked.page && surfaceOn(dw, "explainer");
-		const note = asked.note && surfaceOn(dw, "banner");
+		const note = asked.note && surfaceOn(dw, "note");
 		if (!page && !note && (asked.page || asked.note)) return await tellPause(dw, whole, place, folder);
 		const ask = {
 			...whole,
@@ -11045,7 +11070,7 @@ async function showPause(dw, asked, expected) {
 		};
 		const shown = await surfaces(dw, ask, pause, folder);
 		if (shown.status === 78) return await tellPause(dw, whole, place, folder);
-		journal(dw, `⏸ 停止 ${pause.n}「${ask.title}」 ${place}（${ask.session}）`);
+		journal(dw, `⏸ Pause ${pause.n}「${ask.title}」 ${place}（${ask.session}）`);
 		dw.out(`debug show: pause ${pause.n} ${place}\n${holdLine(dw, ask.session, pause)}`);
 		return shown;
 	} finally {
@@ -11060,7 +11085,7 @@ async function showPause(dw, asked, expected) {
 async function tellPause(dw, asked, place, folder) {
 	if (!await writeMarkdown(dw, asked, folder)) return { status: 1 };
 	dw.out(`paused: ${place}\n${readText(path.join(folder, "note.md")) ?? ""}\n`);
-	const off = [...asked.page ? ["explainer"] : [], ...asked.note ? ["banner"] : []].filter((surface) => !surfaceOn(dw, surface));
+	const off = [...asked.page ? ["explainer"] : [], ...asked.note ? ["note"] : []].filter((surface) => !surfaceOn(dw, surface));
 	dw.err(`${offLine("dw debug show", off, "the Pause is printed above and is not on the screen")}\n`);
 	return { status: 78 };
 }
@@ -12266,7 +12291,7 @@ async function microphoneLines(dw) {
 	if (program === void 0 || !knowsMode(program, "--microphone")) return [];
 	const [state = "", app = ""] = (await dw.run(program, ["--microphone"], { stderr: "ignore" })).stdout.trimEnd().split("	");
 	if (state === "") return [];
-	return [M(state).with("authorized", () => `✓ microphone: allowed for ${app}`).with("notDetermined", () => `• microphone: macOS will ask for ${app} when 声で質問する is switched on`).otherwise(() => `• microphone: ${state} for ${app} (System Settings → Privacy & Security → Microphone; only 声で質問する needs it)`)];
+	return [M(state).with("authorized", () => `✓ microphone: allowed for ${app}`).with("notDetermined", () => `• microphone: macOS will ask for ${app} when Spoken question is switched on`).otherwise(() => `• microphone: ${state} for ${app} (System Settings → Privacy & Security → Microphone; only Spoken question needs it)`)];
 }
 function realOf(program) {
 	try {
@@ -12463,7 +12488,7 @@ async function clearRecord(dw) {
 		lock.release();
 	}
 	const place = `pages/${path.basename(archive)}/`;
-	if (!journalTo(dw, record, `🧹 解説をすべて消去：${moved} 枚を ${place} に移した`)) dw.err(`dw: explain --clear: the journal could not be written; the pages are in ${place}\n`);
+	if (!journalTo(dw, record, `🧹 Explainer のページをすべて消去：${moved} 枚を ${place} に移した`)) dw.err(`dw: explain --clear: the journal could not be written; the pages are in ${place}\n`);
 	if (cleared === "part") dw.err(`dw: explain --clear: the pages are in ${place}, but sections.tsv could not be emptied (check its permissions): it still lists them, and the panel is left as it was; empty sections.tsv, then clear again\n`);
 	return cleared;
 }
@@ -13243,7 +13268,7 @@ var OF_A_WALKTHROUGH = [
 	"go-notice",
 	"go-checks",
 	"go-rules",
-	"banner-granted",
+	"note-granted",
 	"surfaces-told",
 	".surfaces-told.*",
 	"bridge/acting",
@@ -13634,7 +13659,7 @@ function restorePage(dw, record, { number, file }, sections, buildId) {
 function showStandIn(dw, page) {
 	const { number, title, section } = page;
 	const standIn = path.join(dw.paths.explain, "pages", `.stand-in.${process.pid}`);
-	const text = `# 解説 ${number}
+	const text = `# ${numberedTitle(number)}
 
 このページは、目印（\`<!-- hud-only -->\` など）の対応が崩れているため表示できません。直したページを \`dw explain <file> --page ${number}\` で表示し直します。
 `;
@@ -13922,7 +13947,7 @@ function journalResumed(dw, record, count, next) {
 	const file = path.join(record, "journal.md");
 	const now = dw.now();
 	writes(file, dw.err, () => appendFileSync(file, `\n## 再開 ${dayOf(now)} ${hourMinute(now)}\n\n`));
-	journalTo(dw, record, `⏯ 再開：解説 ${count} 枚をパネルに戻した（次のページは ${next}）`);
+	journalTo(dw, record, `⏯ 再開：Explainer のページ ${count} 枚を戻した（次のページは ${next}）`);
 }
 /**
 * Where the walkthrough stopped: the last `## Resume` section of the Record's README on one line, 2000 bytes at most, no
@@ -13977,14 +14002,14 @@ desktop-walkthrough が記録したウォークスルーです（開始 ${began}
 
 | ファイル | 内容 |
 | --- | --- |
-| \`handout.html\` | 共有用：全ページを解説パネルと同じ見た目で 1 ファイルにまとめたもの（\`dw handout\` で作る） |
-| \`handbook.md\` | 解説パネルに出した全ページの Markdown を、読む順に 1 本につないだもの（原文のまま） |
-| \`pages/\` | 解説ページ 1 枚ずつの Markdown |
+| \`handout.html\` | 共有用：全ページを Explainer と同じ見た目で 1 ファイルにまとめたもの（\`dw handout\` で作る） |
+| \`handbook.md\` | Explainer に出した全ページの Markdown を、読む順に 1 本につないだもの（原文のまま） |
+| \`pages/\` | Explainer のページ 1 枚ずつの Markdown |
 | \`journal.md\` | 時系列の記録：章、操作の説明、実行したコマンドと結果、確認とその答え |
 
-## もう一度実演するには
+## もう一度見せるには
 
-エージェントに「${record} のウォークスルーをもう一度実演して」と頼みます。
+エージェントに「${record} のウォークスルーをもう一度見せて」と頼みます。
 エージェントは journal.md の順に同じ操作を行い、pages/ のページを同じ順に表示します。
 
 <!-- ここから下に、このウォークスルーに固有の前提・準備・片付けをエージェントが書き足す -->
@@ -16387,7 +16412,7 @@ var COMMANDS = {
 		demonstration: (dw, args) => {
 			if (!opensCode(args)) return "none";
 			stopGate(dw);
-			refuseWhenOff(dw, "dw note", "banner");
+			refuseWhenOff(dw, "dw note", "note");
 			return "acts";
 		}
 	},

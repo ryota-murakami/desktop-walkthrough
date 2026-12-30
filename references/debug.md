@@ -18,8 +18,8 @@ $DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --t
 2. `dw debug wait` (60 s unless `--timeout`, 90 s at most). Exit 75 with a `running <names>` line: say so and wait again; without it, the user is typing or sent a message: do what its line says (`dw gate` waits for them), read any message, then wait again. Exit 130: stop pressed.
 3. `dw act "<what paused>" --as-is "dw debug layout の並びのまま"`, then `dw front <the IDE window of the paused session>`; end it once the IDE is in front. Any other screen in `dw act` takes the free strip that `dw debug layout` keeps for the Note.
 4. Show the Pause with `dw debug show <name> --title "<what runs here>" --meaning <file.md>`. It uses what the user has ON.
-   - Without pages add `--no-page`. With 説明バナー ON the Note beside the line says it all.
-   - With pages and 説明バナー OFF the page comes to the front.
+   - Without pages add `--no-page`. With Note ON the Note beside the line says it all.
+   - With pages and Note OFF the page comes to the front.
    - With neither it ends with 78 and prints `paused: <file>:<line>`, the meaning and the values: write them beside the line with `dw annotate`, and go on.
 
    In a few sentences: what the line does, why it runs now, what changes on screen next. Each Pause is a step of the Note's Stepper: leave the count out of the title. `--no-step` shows a Pause outside the run; showing a Pause again rewrites its step.

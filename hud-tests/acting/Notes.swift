@@ -224,8 +224,8 @@ extension ActingCheck {
             expect.equal(popup.headers["p2"]?.placeLabel.stringValue, "", "the place of the Note without --keep")
         }
 
-        // Value: protects=issue 78: VoiceOver hears a Note that arrives (説明バナー「…」（2 件中 2）), a folded row is a button
-        //   named 説明バナー 1/2、<title> that is not expanded, and after a sixth kept Note the bar says 古い説明バナー「…」を閉じました
+        // Value: protects=issue 78: VoiceOver hears a Note that arrives (Note「…」（2 件中 2）), a folded row is a button
+        //   named Note 1/2、<title> that is not expanded, and after a sixth kept Note the bar says 古い Note「…」を閉じました
         //   for 4 s, then the narration again;
         //   fails_when=the arrival is silent, the row reads as text, or the bar's line stays or never shows;
         //   why_new=one Note had nothing to announce;
@@ -238,15 +238,15 @@ extension ActingCheck {
             // Act
             keepNote("k6", seq: 6, title: "六つ目", height: 90, closed: "最初の質問")
             let opened = noteOpen("k6", rows: 3)
-            let line = reach(within: 3) { self.hud.sentenceLabel.stringValue == "古い説明バナー「最初の質問」を閉じました" }
+            let line = reach(within: 3) { self.hud.sentenceLabel.stringValue == "古い Note「最初の質問」を閉じました" }
             clock.now += 4.1
             let back = reach(within: 3) { self.hud.sentenceLabel.stringValue == raw }
             let folded = popup.headers["k1"]
             // Assert
             expect.equal([opened, line, back], [true, true, true], "the Note open, the bar's line shown, the narration back after 4 s")
-            expect.equal(spoken.contains("説明バナー「六つ目」（2 件中 2）"), true, "the arrival in what VoiceOver heard: \(spoken)")
+            expect.equal(spoken.contains("Note「六つ目」（2 件中 2）"), true, "the arrival in what VoiceOver heard: \(spoken)")
             expect.equal([folded?.accessibilityRole()?.rawValue, folded?.accessibilityLabel(), folded?.isAccessibilityExpanded().description],
-                         ["AXButton", "説明バナー 1/2、最初の質問", "false"], "the folded row for VoiceOver")
+                         ["AXButton", "Note 1/2、最初の質問", "false"], "the folded row for VoiceOver")
         }
 
         // Value: protects=issue 81: in the HUD's own web view, a Note of a run draws its Stepper above its text and the

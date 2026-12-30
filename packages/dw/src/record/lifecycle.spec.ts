@@ -42,7 +42,7 @@ const textOf = (...parts: string[]): string => readFileSync(path.join(...parts),
 const wordOf = (scratch: Scratch, name: string): string | undefined => scratch.read(name)?.trim()
 
 const lineOfPageThree = (record: string): number =>
-  (textOf(record, 'journal.md').match(/解説 3「三枚目」/g) ?? []).length
+  (textOf(record, 'journal.md').match(/Explainer のページ 3「三枚目」/g) ?? []).length
 
 /** The walkthrough of another session is on, and shows three pages, of which its Record has two. */
 function anotherWalkthrough(scratch: Scratch, session: string): string {
@@ -460,7 +460,7 @@ test("dw end saves the page of an ended dw explain into the running walkthrough'
   expect(ends[4]![5]).toBeLessThan(8000)
   const lines = textOf(free.record, 'journal.md').trimEnd().split('\n').slice(-2)
   expect(lines.map((line) => line.replace(/^- [0-9:]* /, ''))).toEqual([
-    '📖 解説 3「三枚目」 → pages/03-三枚目.md',
+    '📖 Explainer のページ 3「三枚目」 → pages/03-三枚目.md',
     '■ ウォークスルーを終了',
   ])
   ;[explainer, locked, journal, waits].forEach(({ scratch, record }, way) => {

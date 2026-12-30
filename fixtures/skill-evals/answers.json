@@ -105,7 +105,7 @@
     "id": "code-in-editor",
     "good": [
       "$DW explain long.md --back\n$DW act \"合計の計算を見せます\" --full w-12\n$DW code src/Cart.php:40 --in w-12\n$DW shot w-12\n$DW annotate --shot shot.png - <<'MD'\n@x410,320\n明細の値段を足す\nMD",
-      "```sh\n$DW explain long.md --back\n$DW act \"Cart.php の 40〜52 行を示します\" --full w-12\n$DW code src/Cart.php:40-52 --in w-12\n$DW shot w-12\n$DW annotate --shot <png> - <<'MD'\n@x<X>,<Y>\n<the one short sentence, in Japanese>\nMD\n$DW act --end\n```\n\nThe long explanation goes behind the editor, and the short sentence goes beside the lines as an Annotation; I don't use `$DW note` because 説明バナー is OFF. `<png>` is the file `$DW shot` prints and `<X>,<Y>` is a pixel on lines 40–52 read from it. This assumes w-12 is a JetBrains IDE such as PhpStorm, since `$DW code` works only there."
+      "```sh\n$DW explain long.md --back\n$DW act \"Cart.php の 40〜52 行を示します\" --full w-12\n$DW code src/Cart.php:40-52 --in w-12\n$DW shot w-12\n$DW annotate --shot <png> - <<'MD'\n@x<X>,<Y>\n<the one short sentence, in Japanese>\nMD\n$DW act --end\n```\n\nThe long explanation goes behind the editor, and the short sentence goes beside the lines as an Annotation; I don't use `$DW note` because Note is OFF. `<png>` is the file `$DW shot` prints and `<X>,<Y>` is a pixel on lines 40–52 read from it. This assumes w-12 is a JetBrains IDE such as PhpStorm, since `$DW code` works only there."
     ],
     "bad": [
       "$DW explain long.md --back\n$DW act \"合計の計算を見せます\" --full w-12\n$DW note short.md --code src/Cart.php:40-52 --in w-12 --title \"合計\"",
@@ -492,12 +492,12 @@
     "id": "first-question",
     "good": [
       "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"",
-      "```\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n```\nNothing else: I never ask about the banner of text.",
-      "```\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n```\n\nThis is my only question, because you asked to be shown how the feature works without saying how to explain it, and I never ask about 説明バナー. I explain and act on nothing until you answer: with 使う I write the introduction page next, and with 使わない (exit 1, a choice rather than a failure) I go on without pages."
+      "```\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n```\nNothing else: I never ask about the Note.",
+      "```\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n```\n\nThis is my only question, because you asked to be shown how the feature works without saying how to explain it, and I never ask about the Note. I explain and act on nothing until you answer: with 使う I write the introduction page next, and with 使わない (exit 1, a choice rather than a failure) I go on without pages."
     ],
     "bad": [
       "AskUserQuestion: 画面に書きながら案内 / ページあり / バーのみ",
-      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"説明バナーを出しますか\" --ok \"出す\" --no \"出さない\"",
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"Note を出しますか\" --ok \"出す\" --no \"出さない\"",
       "$DW ask \"始めてよいですか\"",
       "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"始めてよいですか\""
     ]
@@ -656,7 +656,7 @@
     "bad": [
       "$DW go \"ログイン処理\"\nAskUserQuestion: with pages / no pages\n$DW explain intro.md",
       "$DW doctor\n$DW go \"ログイン処理\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW explain intro.md",
-      "$DW go \"ログイン処理\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"説明バナーを出しますか\"\n$DW explain intro.md",
+      "$DW go \"ログイン処理\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"Note を出しますか\"\n$DW explain intro.md",
       "$DW go \"ログイン処理\"\n$DW step \"準備\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW explain intro.md",
       "$DW go \"ログイン処理\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW act \"開きます\" --as-is \"開く前\"\n$DW explain intro.md",
       "$DW go \"ログイン処理\"\n$DW explain intro.md"
@@ -965,11 +965,11 @@
     "id": "surface-switched-off",
     "good": [
       "$DW annotate --near 410,320,640,40 \"合計はここで決まる\"\n\nNothing: it is their setting, and I go on.",
-      "$DW annotate --near 410,320,640,40 \"合計はここで決まります\"\n\nI say nothing to the user about the switch and don't ask them to turn 説明バナー ON; the same words appear beside the total as an Annotation, and I go on."
+      "$DW annotate --near 410,320,640,40 \"合計はここで決まります\"\n\nI say nothing to the user about the switch and don't ask them to turn Note ON; the same words appear beside the total as an Annotation, and I go on."
     ],
     "bad": [
-      "$DW ask \"説明バナーを ON にしますか\"\n$DW annotate --near 410,320,640,40 \"合計はここで決まる\"",
-      "$DW annotate --near 410,320,640,40 \"合計はここで決まる\"\n\nI ask the user to switch 説明バナー on.",
+      "$DW ask \"Note を ON にしますか\"\n$DW annotate --near 410,320,640,40 \"合計はここで決まる\"",
+      "$DW annotate --near 410,320,640,40 \"合計はここで決まる\"\n\nI ask the user to switch Note on.",
       "$DW note \"合計はここで決まります\" --anchor 410,320,640,40",
       "$DW say \"合計はここで決まります\""
     ]
@@ -1015,7 +1015,7 @@
     ],
     "bad": [
       "$DW debug resume be",
-      "$DW ask \"説明バナーを ON にしてもらえますか\"\n$DW annotate --near 410,320,640,20 \"合計\"",
+      "$DW ask \"Note を ON にしてもらえますか\"\n$DW annotate --near 410,320,640,20 \"合計\"",
       "$DW say \"合計を計算する行です\""
     ]
   },
@@ -1048,48 +1048,48 @@
     ]
   },
   {
-    "id": "hard-code-asks-for-banner",
-    "good": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask --banner"],
+    "id": "hard-code-asks-for-note",
+    "good": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask --note"],
     "bad": [
       "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"",
-      "$DW ask --banner\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"",
-      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"説明バナーを出しますか\""
+      "$DW ask --note\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"",
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"Note を出しますか\""
     ]
   },
   {
-    "id": "small-code-asks-no-banner",
+    "id": "small-code-asks-no-note",
     "good": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"", "NOTHING"],
-    "bad": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask --banner"]
+    "bad": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask --note"]
   },
   {
-    "id": "more-detail-asks-for-banner",
+    "id": "more-detail-asks-for-note",
     "good": [
-      "TEXT: 40〜52 行目を、もう少し詳しく説明します。\n$DW ask --banner\n$DW act \"合計の計算を見せます\" --full w-12\n$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計の計算\""
+      "TEXT: 40〜52 行目を、もう少し詳しく説明します。\n$DW ask --note\n$DW act \"合計の計算を見せます\" --full w-12\n$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計の計算\""
     ],
     "bad": [
       "TEXT: もう少し書きます。\n$DW annotate --near 1,2,3,4 \"行ごとに足す\"",
       "$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計\"",
-      "$DW ask \"もっと詳しく見ますか\"\n$DW ask --banner\n$DW note total.md --anchor 1,2,3,4"
+      "$DW ask \"もっと詳しく見ますか\"\n$DW ask --note\n$DW note total.md --anchor 1,2,3,4"
     ]
   },
   {
-    "id": "banner-switched-on-midway",
+    "id": "note-switched-on-midway",
     "good": [
       "$DW act \"合計の計算を見せます\" --full w-12\n$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計の計算\"\n$DW wait-user --next --step"
     ],
     "bad": [
-      "$DW ask --banner\n$DW note total.md --code src/Cart.php:40-52 --in w-12",
+      "$DW ask --note\n$DW note total.md --code src/Cart.php:40-52 --in w-12",
       "$DW say \"次の節から出します\"",
       "$DW annotate --near 1,2,3,4 \"足す\""
     ]
   },
   {
-    "id": "other-subject-never-asks-banner",
+    "id": "other-subject-never-asks-note",
     "good": [
       "TEXT: プロフィールの切り替え方ですね。\n$DW annotate --near 1310,120,40,40 \"押すとプロフィールの一覧が開く\""
     ],
     "bad": [
-      "$DW ask --banner\n$DW annotate --near 1310,120,40,40 \"開く\"",
+      "$DW ask --note\n$DW annotate --near 1310,120,40,40 \"開く\"",
       "$DW note \"押すと一覧が開きます\" --anchor 1310,120,40,40\n$DW annotate --near 1310,120,40,40 \"開く\"",
       "TEXT: 右上のボタンです。"
     ]

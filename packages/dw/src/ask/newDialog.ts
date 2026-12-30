@@ -17,18 +17,18 @@ const DEFAULTS = {
   'wait-user': { ok: '完了しました', no: 'できない・中断', icon: '🙋' },
 } as const
 
-/** The question of dw ask --banner. */
-const BANNER_QUESTION: NewDialog = {
+/** The question of dw ask --note. */
+const NOTE_QUESTION: NewDialog = {
   kind: 'ask',
   next: false,
   forPage: false,
-  text: 'コードの横に説明バナーも出しますか',
+  text: 'コードの横に Note も出しますか',
   ok: '出す',
   no: '出さない',
   icon: '❓',
   buttons: [],
   anchor: undefined,
-  grantsBanner: true,
+  grantsNote: true,
 }
 
 /** The feedback button of a Next dialog beside a page or a Note. */
@@ -80,15 +80,15 @@ export function checkNext(kind: DialogKind, asked: DialogArguments): void {
   if (ofStep && !next) die('--step goes with --next: dw wait-user --next --step')
 }
 
-/** Refuses anything beside --banner: the question and its answers are dw's own, as they move a switch of the user's. */
-export function checkBanner(kind: DialogKind, asked: DialogArguments): void {
+/** Refuses anything beside --note: the question and its answers are dw's own, as they move a switch of the user's. */
+export function checkNoteQuestion(kind: DialogKind, asked: DialogArguments): void {
   const { text, ok, no, buttons, anchor, stepWords } = asked
-  if (kind !== 'ask') die(`dw ${kind} takes no --banner`)
+  if (kind !== 'ask') die(`dw ${kind} takes no --note`)
   if (text === '' && ok === undefined && no === undefined && buttons.length === 0 && !anchor && !stepWords)
     return
   throw new Exit(
     2,
-    "dw ask --banner takes nothing beside it: its words are dw's own. Fix: dw ask --banner [--until-answered]",
+    "dw ask --note takes nothing beside it: its words are dw's own. Fix: dw ask --note [--until-answered]",
   )
 }
 
@@ -125,7 +125,7 @@ export function checkText(kind: DialogKind, text: string): void {
  * 236 and 243). Called by dw ask and dw wait-user once the options were checked.
  */
 export function describeDialog(dw: Dw, kind: DialogKind, asked: DialogArguments): NewDialog {
-  if (asked.banner) return BANNER_QUESTION
+  if (asked.note) return NOTE_QUESTION
   const { next, noAnchor } = asked
   const { DW_ASK_OK, DW_ASK_NO, DW_ASK_ICON } = dw.env
   const usual = DEFAULTS[kind]
@@ -150,23 +150,25 @@ export function describeDialog(dw: Dw, kind: DialogKind, asked: DialogArguments)
  * The words of a Next dialog: what the user has before them, never what they should read about it.
  *
  * @param page - The Markdown of the Explainer's page that it is for.
- * @returns `ステップ 3/5「RuleC」` with --step, `解説 3 を読み終えたら` for a page, else `続けますか`.
+ * @returns `Stepper 3/5「RuleC」` with --step, `Explainer のページ 3 を読み終えたら` for a page, else `続けますか`.
  */
 function nextText(dw: Dw, ofStep: boolean, page: string | undefined): string {
   if (ofStep) return stepText(dw)
-  return page === undefined ? '続けますか' : `解説 ${Number.parseInt(path.basename(page), 10)} を読み終えたら`
+  return page === undefined
+    ? '続けますか'
+    : `Explainer のページ ${Number.parseInt(path.basename(page), 10)} を読み終えたら`
 }
 
 /**
- * The step on screen: `ステップ 3/5「RuleC」`.
+ * The step on screen, as the Stepper counts it: `Stepper 3/5「RuleC」`.
  *
  * From the run that dw note --step wrote, so the agent never types a count (issue 81); the total only for a planned run that
  * still fits its plan. Ends the command when the Note on screen is no step of this section's run: an aside took its place,
  * or the user closed it, and the HUD then takes note-shown.json away.
  */
 function stepText(dw: Dw): string {
-  // The files of a Note stay while the banner is switched off, and the user sees none
-  refuseWhenOff(dw, 'dw wait-user --next --step', 'banner')
+  // The files of a Note stay while the Note is switched off, and the user sees none
+  refuseWhenOff(dw, 'dw wait-user --next --step', 'note')
   const { json, shown } = plainNote(dw)
   const note = readObject(json)
   const found = runOnFile(dw)
@@ -180,7 +182,7 @@ function stepText(dw: Dw): string {
   }
   const { planned, steps } = run
   const total = planned.length > 0 && planned.length >= steps.length ? `/${planned.length}` : ''
-  const count = `ステップ ${step.n}${total}`
+  const count = `Stepper ${step.n}${total}`
   const name = step.name.replace(new RegExp(BREAKS, 'gu'), ' ')
   return `${count}「${cutTo(name, TEXT_COLUMNS - columnsOf(`${count}「」`))}」`
 }

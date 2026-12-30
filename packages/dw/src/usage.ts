@@ -10,10 +10,10 @@ window, a session blocked on a slow command, a HUD nobody could dismiss). Called
 following SKILL.md. The programs it runs are the fixed paths of scripts/tools; window ids, shells and owners
 are read at run time.
 
-Exit 78: the user has switched the surface off in the settings (Explainer, 説明バナー): go on with dw annotate.
+Exit 78: the user has switched the surface off in the settings (Explainer, Note): go on with dw annotate.
 
 Usage: dw <command> [args]
-  doctor                         check agent-desktop install, permissions (the microphone's too, for 声で質問する), tools
+  doctor                         check agent-desktop install, permissions (the microphone's too, for Spoken question), tools
   rules [NAME]                   the rule files of a walkthrough (scripts/rules), which the plugin hands to the agent
                                  by itself: the list and the last hand-over, or with NAME the text of one file
   build [--background]           prepare the HUD and the Explainer libraries before the first request
@@ -134,14 +134,14 @@ Usage: dw <command> [args]
   ask "<question>" | ask --wait  a Dialog with one short question: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
-  ask --banner                   the one question about 説明バナー, for a walkthrough about code: コードの横に説明バナーも
+  ask --note                     the one question about the Note, for a walkthrough about code: コードの横に Note も
                                  出しますか. 出す (0) switches it ON until the walkthrough ends, 出さない is 1. Nobody is
                                  asked while it is ON (0)
     both take one line of 60 full-width characters at most: what it is about stands beside the thing (dw annotate),
     not in the Dialog. 1 is the second answer and nothing else: a longer text or any other mistake ends with 2
-  wait-user --next               次へ alone (exit 0), in dw's own words: 解説 3 を読み終えたら when the page is what you showed
-                                 last, else 続けますか. A question comes from the mirror (76)
-  wait-user --next --step        the same for the step on screen: ステップ 3/5「<name>」 from the run (dw note --step)
+  wait-user --next               次へ alone (exit 0), in dw's own words: Explainer のページ 3 を読み終えたら when the page is
+                                 what you showed last, else 続けますか. A question comes from the Mirror (76)
+  wait-user --next --step        the same for the step on screen: Stepper 3/5「<name>」 from the run (dw note --step)
     all take:  --ok "<label>" --no "<label>"   rename the answers. No --no with --next
                --anchor X,Y,W,H                what the Dialog is about on the screen (points from the top-left corner):
                                                the HUD keeps it and the Dialog lit and the rest dark. Without it the
@@ -186,7 +186,7 @@ Usage: dw <command> [args]
   debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note] [--no-step]
                                  show the Pause on what the user has ON: a Note under the browser, with an explainer
                                  page (the line's meaning, the code with its run-time values, a picture of the browser)
-                                 behind the Explainer button. With 説明バナー OFF the page is in front; with nothing left to
+                                 behind the Explainer button. With Note OFF the page is in front; with nothing left to
                                  show it on the Pause is printed (78). --no-note, --no-page: without the one
   debug resume <name> [--wait SECONDS] [--keep-note]
                                  let the session run on (--wait: then wait for the next Pause of any session)

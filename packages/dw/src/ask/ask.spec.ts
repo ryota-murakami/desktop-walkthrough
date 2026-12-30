@@ -770,36 +770,36 @@ test('dw ask ends with 1 for the second answer alone: a Dialog that is gone and 
 })
 
 /** Leaves the switches as the HUD does at 出す, before it writes the answer. */
-function grantBanner(scratch: Scratch): void {
-  scratch.write('banner-granted', 'generation-1\n')
+function grantNote(scratch: Scratch): void {
+  scratch.write('note-granted', 'generation-1\n')
   scratch.write('settings.json', '{"note.granted": 1, "note.on": 1}')
 }
 
-// Value: protects=issue 354: in a walkthrough about code the agent may ask once for 説明バナー, and the user's yes lasts as long
+// Value: protects=issue 354: in a walkthrough about code the agent may ask once for Notes, and the user's yes lasts as long
 //   as the walkthrough
-//   fails_when=the agent can switch the banner on without a press, a yes outlives the walkthrough, or the next command says
+//   fails_when=the agent can switch the Note on without a press, a yes outlives the walkthrough, or the next command says
 //   the press again as news
 //   seam=the HUD's part written by hand (W511 holds it); no_claim=whether the agent asks at the right moment (skill-eval)
-test('dw ask --banner asks in words of its own, and 出す lets dw note show until the walkthrough ends', async () => {
+test('dw ask --note asks in words of its own, and 出す lets dw note show until the walkthrough ends', async () => {
   // Arrange
   const { scratch } = notesAreShown()
   scratch.write('settings.json', '{}')
-  scratch.write('surfaces-told', `generation-1 ${SESSION}\nExplainer ON, 説明バナー OFF\n`)
-  const { dialog, done } = await asking(scratch, ['ask', '--banner'])
+  scratch.write('surfaces-told', `generation-1 ${SESSION}\nExplainer ON, Note OFF\n`)
+  const { dialog, done } = await asking(scratch, ['ask', '--note'])
   // Act
-  grantBanner(scratch)
+  grantNote(scratch)
   press(scratch, dialog)
   const { status, output } = await done
   const during = await scratch.dw('note', '合計を計算する')
-  const again = await scratch.dw('ask', '--banner')
+  const again = await scratch.dw('ask', '--note')
   // The file of an earlier walkthrough that could not be removed, then none: a start or an end takes it away
-  scratch.write('banner-granted', 'generation-0\n')
+  scratch.write('note-granted', 'generation-0\n')
   const besideOld = await scratch.dw('note', '合計を計算する')
-  rmSync(scratch.at('banner-granted'))
+  rmSync(scratch.at('note-granted'))
   const afterwards = await scratch.dw('note', '合計を計算する')
   // Assert
   expect([dialog.text, dialog.ok, dialog.no, dialog.grants]).toEqual([
-    'コードの横に説明バナーも出しますか',
+    'コードの横に Note も出しますか',
     '出す',
     '出さない',
     'note.on',
@@ -813,10 +813,10 @@ test('dw ask --banner asks in words of its own, and 出す lets dw note show unt
 // Value: protects=issue 354: the words of the question that moves the user's switch are dw's own
 //   fails_when=another text, another label or a step goes with it, so that 出す says yes to something else
 test.each([
-  [['ask', '--banner', '続けますか']],
-  [['ask', '--banner', '--ok', '続ける']],
-  [['ask', '--banner', '--button', '読んでいます']],
-  [['wait-user', '--banner']],
+  [['ask', '--note', '続けますか']],
+  [['ask', '--note', '--ok', '続ける']],
+  [['ask', '--note', '--button', '読んでいます']],
+  [['wait-user', '--note']],
 ])('dw %j is refused', async (args) => {
   // Arrange
   const { scratch } = dialogWalkthrough()
@@ -826,15 +826,27 @@ test.each([
   expect([status, dialogOf(scratch)]).toEqual([2, undefined])
 })
 
+// Value: protects=issue 382: an agent that still has the manual from before the Note had one name learns the new option
+//   fails_when=--banner opens a Dialog of its own, or is taken for a word of the question
+test('dw ask --banner is refused and names dw ask --note', async () => {
+  // Arrange
+  const { scratch } = dialogWalkthrough()
+  // Act
+  const { status, stderr } = await scratch.dw('ask', '--banner')
+  // Assert
+  expect([status, dialogOf(scratch)]).toEqual([2, undefined])
+  expect(stderr).toContain('Fix: dw ask --note')
+})
+
 // Value: protects=issue 354: a walkthrough that began while an earlier one's question was answered still hears of its own switches
 //   fails_when=the answer of the earlier session is kept as what the new session was told, which then never hears a press
 //   seam=the new walkthrough's files written by hand; no_claim=two sessions that write at the same instant
-test('the answer to dw ask --banner leaves alone what another session was told of the switches', async () => {
+test('the answer to dw ask --note leaves alone what another session was told of the switches', async () => {
   // Arrange
   const { scratch } = dialogWalkthrough()
   scratch.write('settings.json', '{}')
-  const { dialog, done } = await asking(scratch, ['ask', '--banner'])
-  const toldToAnother = 'generation-2 another-session\nExplainer ON, 説明バナー OFF\n'
+  const { dialog, done } = await asking(scratch, ['ask', '--note'])
+  const toldToAnother = 'generation-2 another-session\nExplainer ON, Note OFF\n'
   scratch.write('surfaces-told', toldToAnother)
   // Act
   press(scratch, dialog)

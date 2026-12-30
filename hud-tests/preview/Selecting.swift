@@ -340,7 +340,7 @@ extension PreviewCheck {
         report.test("W35", "a selection dragged out of a pinned preview and let go 100 pt left of it: Command-C copies it with the pointer still there") { expect in
             // Arrange: the preview of Board.tsx#L289-L307, pinned with its pin
             startOver()
-            guard let panel = hover(Fixture.board), press("コードをピン留め", in: panel), panel.isPinned else {
+            guard let panel = hover(Fixture.board), press("Code preview をピン留め", in: panel), panel.isPinned else {
                 expect.isTrue(false, found: "no preview of Board.tsx#L289-L307, or its pin did not pin it", expected: "the preview, pinned")
                 startOver()
                 return

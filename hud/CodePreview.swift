@@ -208,7 +208,7 @@ private final class EditorButton: NSButton {
 /// keyboard, a header to drag it by, a page in a web view. Created, placed and closed by
 /// {@link CodePreviews}; it decides nothing about when or where it shows.
 final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, NSWindowDelegate {
-    private static let pinLabel = "コードをピン留め"
+    private static let pinLabel = "Code preview をピン留め"
     private static let unpinLabel = "ピン留めを外す"
     /// Side of the pin and close buttons' squares, in the 32 pt header.
     private static let buttonSide: CGFloat = 26
@@ -250,7 +250,7 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     private let linesButton = CodeHeaderControl(font: .monospacedSystemFont(ofSize: 12, weight: .semibold), colour: explainAccent,
                                                  breakMode: .byClipping, yields: false)
     private lazy var pinButton = IconButton(symbol: "pin", label: Self.pinLabel, pointSize: 12, target: self, action: #selector(pinTapped))
-    private lazy var closeButton = IconButton(symbol: "xmark", label: "コードを閉じる", pointSize: 12, target: self, action: #selector(closeTapped))
+    private lazy var closeButton = IconButton(symbol: "xmark", label: "Code preview を閉じる", pointSize: 12, target: self, action: #selector(closeTapped))
     /// Copies the code the link points at ({@link copyText}); hidden while there is none to copy. Its
     /// label says what it copies ({@link copyLabel}); `present` sets it. Read by the preview check.
     private(set) lazy var copyButton = IconButton(symbol: "doc.on.doc", label: "", pointSize: 12, target: self, action: #selector(copyTapped))
@@ -373,8 +373,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         repoRefLabel.lineBreakMode = .byTruncatingTail
         repoRefLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         repoRefLabel.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        leadGrip.helpText = "ドラッグでコードを移動"
-        grip.helpText = "ドラッグでコードを移動"
+        leadGrip.helpText = "ドラッグで Code preview を移動"
+        grip.helpText = "ドラッグで Code preview を移動"
         pathButton.help = "GitHub で開く"
         pathButton.onPress = { [weak self] in
             guard let self, let link = self.content?.link else { return }
@@ -1020,7 +1020,7 @@ final class CodePreviews {
         }
     }
 
-    /// The user switched the banner or the Explainer: the previews that a surface opened go with it, pinned ones too.
+    /// The user switched the Note or the Explainer: the previews that a surface opened go with it, pinned ones too.
     /// Called by {@link HUD.applySetting}.
     func surfaceSwitched() {
         for panel in panels where panel.content != nil && !settings.isOn(panel.fromNote ? "note.on" : "explain.on") { close(panel) }

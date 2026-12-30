@@ -426,7 +426,7 @@ test('a page whose only heading is hud-only has its number for a title in the Ha
   await scratch.dw('handout', 'hud-heading')
   // Assert
   const input = seenInput(scratch)
-  expect(input?.pages.map(({ title }) => title)).toEqual(['一枚目', '解説 2'])
+  expect(input?.pages.map(({ title }) => title)).toEqual(['一枚目', 'ページ 2'])
   expect(JSON.stringify(input)).not.toContain('取引先の名前')
 })
 

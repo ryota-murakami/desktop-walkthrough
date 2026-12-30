@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
 import { firstHeading } from '../explain/filter.ts'
+import { numberedTitle } from '../explain/numberedTitle.ts'
 import { isFile, isThere, readText, remove, works } from '../os/files.ts'
 import { holdsPage, isAside, pageNames } from './entries.ts'
 import { titleSlug } from './slug.ts'
@@ -44,7 +45,7 @@ export function sweepRecord(dw: Dw, record: string): boolean {
 /** Gives a page set aside its name again. Never over anything that has the name. */
 function putBack(pages: string, name: string, digits: string): boolean {
   const file = path.join(pages, name)
-  const heading = firstHeading(readText(file) ?? '', 'hud') || `解説 ${Number(digits)}`
+  const heading = firstHeading(readText(file) ?? '', 'hud') || numberedTitle(Number(digits))
   const place = path.join(pages, `${digits}-${titleSlug(heading)}.md`)
   return !isThere(place) && works(() => renameSync(file, place))
 }

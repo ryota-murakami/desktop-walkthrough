@@ -554,7 +554,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     let panel = ReadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let root = NSView()
     private let grip = Grip()
-    private let heading = NSTextField(labelWithString: "⠿ 解説")
+    private let heading = NSTextField(labelWithString: "⠿ Explainer")
     var loading: NavigationLoad { top.loading }
     private let pageLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
@@ -570,9 +570,9 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// The sheet the reader has before them.
     private var top: PageSheet { stacked.last ?? base }
     private var webView: ReadingWebView { top.webView }
-    private lazy var pageListButton = IconButton(symbol: "list.bullet", label: "解説の一覧", pointSize: 12, target: self, action: #selector(listTapped))
-    private lazy var previousPageButton = IconButton(symbol: "chevron.left", label: "前の解説", pointSize: 12, target: self, action: #selector(prevTapped))
-    private lazy var nextPageButton = IconButton(symbol: "chevron.right", label: "次の解説", pointSize: 12, target: self, action: #selector(nextTapped))
+    private lazy var pageListButton = IconButton(symbol: "list.bullet", label: "ページの一覧", pointSize: 12, target: self, action: #selector(listTapped))
+    private lazy var previousPageButton = IconButton(symbol: "chevron.left", label: "前のページ", pointSize: 12, target: self, action: #selector(prevTapped))
+    private lazy var nextPageButton = IconButton(symbol: "chevron.right", label: "次のページ", pointSize: 12, target: self, action: #selector(nextTapped))
     private lazy var zoomOut = IconButton(symbol: "minus", label: "文字を小さく", pointSize: 12, target: self, action: #selector(zoomOutTapped))
     private lazy var zoomIn = IconButton(symbol: "plus", label: "文字を大きく", pointSize: 12, target: self, action: #selector(zoomInTapped))
     private lazy var closeButton = IconButton(symbol: "xmark", label: NavigationRule.closeExplainer, pointSize: 12, target: self, action: #selector(closeTapped))
@@ -701,7 +701,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         zoomLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         zoomLabel.textColor = .secondaryLabelColor
         zoomLabel.alignment = .center
-        grip.helpText = "ドラッグで解説パネルを移動"
+        grip.helpText = "ドラッグで Explainer を移動"
         grip.onDragEnd = { [weak self] in self?.handleDragged() }
         // Invisible borders on every side and corner: drag any of them to resize
         for h in handles { h.onResize = { [weak self] r in self?.resize(to: r) } }

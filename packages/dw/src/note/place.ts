@@ -98,7 +98,7 @@ export function stageNote(dw: Dw, ask: NoteAsk, content: NoteContent): StagedNot
   return { id, files, page, json, text: content.text, oldest, run: step?.run }
 }
 
-const closedTitle = ({ title }: NoteEntry): string => title || '説明バナー'
+const closedTitle = ({ title }: NoteEntry): string => title || 'Note'
 
 /**
  * Puts the run and then the Note in place. False, with the reason said, when the run could not take the step; ends the
@@ -166,7 +166,7 @@ export function keepNote(dw: Dw, ask: NoteAsk, text: Buffer): void {
     name = `${String(length + 1).padStart(3, '0')}-${titleSlug(titleOf(ask) || 'note')}.md`
     writeFileSync(path.join(folder, name), text)
   })
-  if (kept) journal(dw, `💡 説明バナー「${title}」 → notes/${name}`)
+  if (kept) journal(dw, `💡 Note「${title}」 → notes/${name}`)
   else {
     dw.err(
       `dw: the note is shown, but the record could not keep it (${folder}): check that folder's permissions\n`,

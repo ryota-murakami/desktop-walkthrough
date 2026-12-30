@@ -17,7 +17,7 @@
 // - Hide: right Command with right Option, pressed together and let go (the user can record other
 //   keys in the settings), takes every surface off the screen and brings it back; the HUD keeps
 //   running meanwhile.
-// - Menu bar item: optional NSStatusItem (off by default, settings → ステータスバー) showing the
+// - Menu bar item: optional NSStatusItem (off by default, Settings card → Status bar) showing the
 //   session state as a compact SF Symbol with a standard menu.
 //
 // The status bar never takes focus. Clicking the mirror makes the HUD the frontmost app so dictation
@@ -150,9 +150,9 @@ let dialogHeldPath = "\(stateDir)/.ask-pressed.json"
 /// @param dialogID - The id of the Dialog answered, as `ask.json` holds it.
 /// @returns `ask-answer.<id>` in the state folder.
 func dialogAnswerPath(for dialogID: String) -> String { "\(stateDir)/ask-answer.\(dialogID)" }
-/// The walkthrough in which the user's 出す to `dw ask --banner` counts, as {@link walkthroughPath} names it. A start and an
+/// The walkthrough in which the user's 出す to `dw ask --note` counts, as {@link walkthroughPath} names it. A start and an
 /// end of a walkthrough take it away (issue 354).
-let bannerGrantPath = "\(stateDir)/banner-granted"
+let noteGrantPath = "\(stateDir)/note-granted"
 /// The name of the walkthrough that runs: each `dw go` writes a new one, and an end takes the file away.
 let walkthroughPath = "\(bridgeDir)/watch.gen"
 /// What `dw` last told the agent of the two switches, in its second line (`keepToldSurfaces`).
@@ -490,8 +490,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let menuBarItem = MenuBarItemController()
     /// The short question or 次へ that is open, its panel and its state (`dw ask`, `dw wait-user`).
     let dialog = Dialog()
-    /// The user's yes to the banner for one walkthrough, and what the agent was told of the switch (BannerGrant.swift).
-    var bannerGrant = BannerGrant()
+    /// The user's yes to Notes for one walkthrough, and what the agent was told of the switch (NoteGrant.swift).
+    var noteGrant = NoteGrant()
     /// Watches the About window's end ({@link HUD.showAbout}).
     var aboutClosing: NSObjectProtocol? { didSet { oldValue.map(NotificationCenter.default.removeObserver) } }
     /// Seam for notification delivery (tests may override this without touching Notification Center).
@@ -503,19 +503,19 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     let box = NSView()
     let sentenceLabel = SentenceLabel()
-    lazy var explainerButton = IconButton(symbol: "book", label: "解説パネルを表示／隠す", target: self, action: #selector(toggleExplainer))
+    lazy var explainerButton = IconButton(symbol: "book", label: "Explainer を表示／隠す", target: self, action: #selector(toggleExplainer))
     /// The microphone, left of the Mirror's button while a mode of `voice.mode` is chosen (issue 323).
-    lazy var voiceButton = IconButton(symbol: "microphone", label: "声で質問する", target: self, action: #selector(voiceButtonTapped))
+    lazy var voiceButton = IconButton(symbol: "microphone", label: "Spoken question", target: self, action: #selector(voiceButtonTapped))
     var voiceButtonWidth: NSLayoutConstraint?
     var voiceButtonGap: NSLayoutConstraint?
     /// The microphone, its words and why it is closed (VoiceBar.swift).
     var listening = Listening()
     /// macOS's question about the microphone is open.
     var isAskingForMicrophone = false
-    lazy var mirrorButton = IconButton(symbol: "bubble.left.and.text.bubble.right", label: "ミラーを表示／隠す", target: self, action: #selector(toggleMirror))
-    lazy var settingsButton = IconButton(symbol: "slider.horizontal.3", label: "設定", target: self, action: #selector(toggleSettings))
+    lazy var mirrorButton = IconButton(symbol: "bubble.left.and.text.bubble.right", label: "Mirror を表示／隠す", target: self, action: #selector(toggleMirror))
+    lazy var settingsButton = IconButton(symbol: "slider.horizontal.3", label: "Settings card を表示／隠す", target: self, action: #selector(toggleSettings))
     /// Shown only while a question is open: shows or hides the Dialog (see {@link HUD.showDialog}).
-    lazy var dialogButton = IconButton(symbol: "hand.raised", label: "確認の枠を表示／隠す", target: self, action: #selector(showDialog))
+    lazy var dialogButton = IconButton(symbol: "hand.raised", label: "Dialog を表示／隠す", target: self, action: #selector(showDialog))
     /// Width of {@link HUD.dialogButton} and its gap to the next button: both zero while no question is open.
     var dialogButtonWidth: NSLayoutConstraint?
     var dialogButtonGap: NSLayoutConstraint?
@@ -546,7 +546,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// Whether the user was told that the agent has the Mac at the last refresh: a change is said to VoiceOver.
     var lastHandoff = false
     /// Pending standalone VoiceOver give-back line held briefly ({@link ActingRule.giveBackDelay}) so
-    /// an incoming question (`確認：…`) replaces it instead of cutting it off mid-speech.
+    /// an incoming question (`Dialog：…`) replaces it instead of cutting it off mid-speech.
     var pendingGiveBack: (line: String, deadline: TimeInterval)?
     var lastActivity: Activity?
     /// Request read at the start of this refresh. Only this request may get an acknowledgment.
@@ -743,7 +743,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let mirrorMaterial = makeHUDMaterial(cornerRadius: surfaceCornerRadius)
     let mirrorTint = NSView()
     let mirrorGrip = Grip()
-    lazy var mirrorCloseButton = IconButton(symbol: "xmark", label: "ミラーを閉じる", pointSize: 12, target: self, action: #selector(closeMirror))
+    lazy var mirrorCloseButton = IconButton(symbol: "xmark", label: "Mirror を閉じる", pointSize: 12, target: self, action: #selector(closeMirror))
     let mirrorResizeHandles: [EdgeResizeHandle] = [
         EdgeResizeHandle([.left]), EdgeResizeHandle([.right]), EdgeResizeHandle([.top]), EdgeResizeHandle([.bottom]),
         EdgeResizeHandle([.left, .top]), EdgeResizeHandle([.right, .top]), EdgeResizeHandle([.left, .bottom]), EdgeResizeHandle([.right, .bottom]),
@@ -1055,7 +1055,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             codePreviews.surfaceSwitched()
             updateDimming()
         case "note.on":
-            if !bannerGrant.isMoving { bannerSwitchedByUser() }
+            if !noteGrant.isMoving { noteSwitchedByUser() }
             notePanel.switched()
             codePreviews.surfaceSwitched()
             updateDimming()
@@ -1440,7 +1440,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // overwrite the frames it asks for
         if !isMovingSurfaces { applyPlaceRequest() }
         syncModState()
-        followBannerGrant()
+        followNoteGrant()
         // The Dialog follows the current Note or Explainer. Read its buttons and its line
         // together before choosing the sentence for this refresh of the Status bar.
         explainer.refresh()

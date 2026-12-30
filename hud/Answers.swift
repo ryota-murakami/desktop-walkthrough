@@ -237,7 +237,7 @@ final class Answers {
         }
         for note in hud.notePanel.rows where note.kept && settings.isOn("note.on") {
             if let stamp = mtime("\(noteKeptDir)/\(note.id).json") {
-                shown.append(("note:" + note.id, "説明バナー「\(note.title.prefix(12))」を開く", stamp))
+                shown.append(("note:" + note.id, "Note「\(note.title.prefix(12))」を開く", stamp))
             }
         }
         return shown
@@ -371,13 +371,13 @@ final class Answers {
             } else if end != nil {
                 if replies || !links.isEmpty || legacy {
                     state = "there"
-                    label = legacy ? "\(AgentIdentity.label) が答えました（ミラーの会話にあります）" : "回答が届きました"
+                    label = legacy ? "\(AgentIdentity.label) が答えました（Mirror の Transcript にあります）" : "Answer が届きました"
                     if inPager && !receipts.read.contains(id) {
                         unread.append(id)
                         // Older unread Answers keep their place without dating a later arrival.
                         let arrived = Date(timeIntervalSince1970: when / 1000)
                         if unread.count == 1 || arrived > arrivedSince {
-                            arrival = legacy ? label : "回答が届きました：ミラーの回答欄"
+                            arrival = legacy ? label : "Answer が届きました：Mirror の Answers area"
                             arrivedSince = arrived
                         }
                     }
@@ -390,7 +390,7 @@ final class Answers {
                     label = "文章での返事はありません"
                 }
             } else if state == "lost" {
-                label = "回答を復元できませんでした。チャットを確認してください"
+                label = "Answer を復元できませんでした。チャットを確認してください"
             } else if lost {
                 state = "lost"
                 label = "\(AgentIdentity.app) との接続が切れました。チャットを確認してください"
@@ -399,7 +399,7 @@ final class Answers {
                 if elapsed < 8 { reconsider = min(reconsider, Date(timeIntervalSince1970: sent + 8)) }
             } else {
                 state = replies ? "writing" : "preparing"
-                label = replies ? "回答を書いています…" : "回答を準備中"
+                label = replies ? "Answer を書いています…" : "Answer を準備中"
                 if elapsed >= 30 { label += "（\(elapsed / 60) 分 \(elapsed % 60) 秒）" }
                 if inPager {
                     reconsider = min(reconsider, now.addingTimeInterval(1))
@@ -407,7 +407,7 @@ final class Answers {
                 }
                 if inPager && preparing.count == 1 {
                     let short = String(text.prefix(16)).replacingOccurrences(of: "\n", with: " ") + (text.count > 16 ? "…" : "")
-                    progress = (replies ? "回答を書いています" : "質問の回答を準備中") + "：「\(short)」"
+                    progress = (replies ? "Answer を書いています" : "質問の Answer を準備中") + "：「\(short)」"
                     let count = items.filter { $0["kind"] as? String == "prompt" }.count
                     if count > 1 { progress += " ほか \(count - 1) 件" }
                     preparingSince = Date(timeIntervalSince1970: sent)
@@ -416,7 +416,7 @@ final class Answers {
             for item in items {
                 guard let prompt = item["id"] as? Int else { continue }
                 if state == "there" {
-                    delivery[prompt] = inPager ? "回答済み・ミラーの回答欄" : "回答済み"
+                    delivery[prompt] = inPager ? "回答済み・Mirror の Answers area" : "回答済み"
                     if receipts.replied.insert(prompt).inserted { dirty = true }
                 } else if ["preparing", "writing"].contains(state) {
                     delivery[prompt] = item["readAt"] == nil ? "届きました" : "既読"
@@ -461,14 +461,14 @@ final class Answers {
                 sound?("answer")
             }
             hud.pendingGiveBack = nil
-            if !hudHidden { hud.announce("回答が届きました") }
+            if !hudHidden { hud.announce("Answer が届きました") }
             if hudHidden {
                 let group = list.first { $0["id"] as? Int == id }
                 let question = (group?["items"] as? [Fields])?.first?["text"] as? String ?? ""
                 hud.deliverDialogNotification(
                     DialogNotificationPayload(
-                        dialogID: "answer:\(id)", title: "回答が届きました",
-                        question: String(question.prefix(16)), okLabel: "回答欄を開く", noLabel: "",
+                        dialogID: "answer:\(id)", title: "Answer が届きました",
+                        question: String(question.prefix(16)), okLabel: "Answers area を開く", noLabel: "",
                         urgency: DialogNotificationRule.urgency(waiterAlive: false)))
             }
         }
@@ -549,7 +549,7 @@ extension HUD {
         if explainer.isInSight, explainer.shown > 0 {
             fields["page"] = "ページ \(explainer.shown)「\(explainer.title(of:explainer.shown).prefix(20))」"
         }
-        if notePanel.isOpenAndPlaced { fields["note"] = "説明バナー「\(notePanel.title.prefix(20))」" }
+        if notePanel.isOpenAndPlaced { fields["note"] = "Note「\(notePanel.title.prefix(20))」" }
         return fields
     }
 
@@ -604,8 +604,8 @@ extension HUD {
     /// Two small controls keep unread Answers reachable after a new Status bar sentence.
     func updateAnswerButtons() {
         let buttons = [
-            (button: answerPreparingButton, title: "質問の回答を準備中", short: "準備中", count: answers.preparing.count),
-            (button: answerArrivedButton, title: "回答が届きました", short: "回答", count: answers.unread.count),
+            (button: answerPreparingButton, title: "質問の Answer を準備中", short: "準備中", count: answers.preparing.count),
+            (button: answerArrivedButton, title: "Answer が届きました", short: "Answer", count: answers.unread.count),
         ]
         /// The words with their number, which one alone does not need.
         func words(_ text: String, _ count: Int) -> String { text + (count > 1 ? " \(count)" : "") }
@@ -629,7 +629,7 @@ extension HUD {
             let text = words(wide ? title : short, count)
             if button.title != text {
                 button.title = text
-                button.helpText = title + "・ミラーの回答欄"
+                button.helpText = title + "・Mirror の Answers area"
                 button.setAccessibilityLabel(button.helpText)
             }
             if button.isHidden != (count == 0) { button.isHidden = count == 0 }

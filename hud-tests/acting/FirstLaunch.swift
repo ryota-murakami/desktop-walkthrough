@@ -594,7 +594,7 @@ extension ActingCheck {
             expect.isTrue(same(second.bar, second.layoutBar), found: "the bar at \(second.bar) at the second launch", expected: "Default Layout's frame \(second.layoutBar)")
         }
 
-        // Value: protects=issue 14: ステータスバー → 位置と幅 → リセット puts the bar in Default Layout for the next launches
+        // Value: protects=issue 14: Status bar → 位置と幅 → リセット puts the bar in Default Layout for the next launches
         //   too: the HUD started again on the same state folder starts there, and layout.json has `top` for dw;
         //   fails_when=the reset leaves hud-position alone (windowDidMove writes it after the files were removed, for a bar
         //   whose size the reset keeps), so the next launch gives 1240 by 60 at the layout's corner, over the menu bar, and

@@ -120,7 +120,7 @@ function answerText(text: string, limit: number): string {
  */
 export function stagePrompt(id: number, text: string, line: Record<string, unknown>, afterTurn?: string) {
   const page = typeof line.page === 'string' ? line.page.match(/^ページ [0-9]+/)?.[0] : undefined
-  const context = line.note ? '説明バナー' : page
+  const context = line.note ? 'Note' : page
   const prompt: Prompt = {
     kind: 'prompt',
     id,

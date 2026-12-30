@@ -255,7 +255,7 @@ extension ActingCheck {
             // Assert
             expect.equal(hud.dialog.extras.arrangedSubviews.compactMap { ($0 as? CapsuleButton)?.label }, ["読んでいます"], "the feedback buttons")
             expect.equal(hud.dialog.noButton.isHidden, true, "no second answer")
-            expect.equal(hud.dialog.answerLine.title.hasPrefix("質問の回答を準備中"), true, "the line about the Answer (\(hud.dialog.answerLine.title))")
+            expect.equal(hud.dialog.answerLine.title.hasPrefix("質問の Answer を準備中"), true, "the line about the Answer (\(hud.dialog.answerLine.title))")
             expect.equal([twoRows.line.intersects(twoRows.extras), twoRows.line.intersects(twoRows.ok)], [false, false],
                          "the line over 読んでいます, and over 次へ, on the Dialog as it is")
             expect.equal(compact.height, 81, "one row plus the Answer")
@@ -278,7 +278,7 @@ extension ActingCheck {
             }
             writeAnswer()
             expect.equal(hud.answerPreparingButton.isHidden, false, "preparing")
-            expect.equal(hud.dialog.answerLine.title.hasPrefix("質問の回答を準備中"), true, "on the Dialog")
+            expect.equal(hud.dialog.answerLine.title.hasPrefix("質問の Answer を準備中"), true, "on the Dialog")
             expect.equal(hud.lastActivity, .other, "the open Next dialog no longer says waiting while a tool runs")
             settings.set("mirror.visible", 0)
             items.append([
@@ -486,7 +486,7 @@ extension ActingCheck {
             expect.equal(hud.answers.preparing, [], "the restored cursor passed the missing Answer")
             expect.equal(hud.answers.unread, [], "no arrival for an unrecovered Answer")
             let missing = answerPage("document.querySelector('.answer-status')?.innerText")
-            expect.equal(missing.contains("回答を復元できませんでした") && missing.contains("入力欄に戻す"), true, "recovery (\(missing))")
+            expect.equal(missing.contains("Answer を復元できませんでした") && missing.contains("Input box に戻す"), true, "recovery (\(missing))")
 
             // A later delivery is beyond the restored offset and still awaits its own live update.
             try? (line + line).write(toFile: inboxPath, atomically: true, encoding: .utf8)
@@ -517,7 +517,7 @@ extension ActingCheck {
                 let status = answerPage("document.querySelector('.answer-status')?.innerText")
                 expect.equal(receipt()["startOffset"] as? Int, 18, "exclude the previous walkthrough")
                 expect.equal(receipt()["acknowledged"] as? Int, 0, "no inbox ack")
-                expect.equal(status.contains("回答を復元できませんでした") && status.contains("入力欄に戻す"), true,
+                expect.equal(status.contains("Answer を復元できませんでした") && status.contains("Input box に戻す"), true,
                              "without inbox ack, control \(control) (\(status))")
             }
 
@@ -594,7 +594,7 @@ extension ActingCheck {
             expect.equal(old.preparing, [], "the stale busy state cannot keep the Answer preparing")
             let lost = answerPage("document.querySelector('.answer-status')?.innerText")
             expect.equal(lost.contains("接続が切れました"), true, "owner exited (\(lost))")
-            expect.equal(lost.contains("入力欄に戻す"), true, "lost Answer can be restored")
+            expect.equal(lost.contains("Input box に戻す"), true, "lost Answer can be restored")
             try? String(getpid()).write(toFile: ownerPidPath, atomically: true, encoding: .utf8)
             hud.housekeeping()
             old.refresh(hud)
@@ -605,7 +605,7 @@ extension ActingCheck {
             old.refresh(hud, now: Date().addingTimeInterval(2))
             expect.equal(sounds, ["answer"], "one signal")
             expect.equal(old.unread, [0], "unread until action")
-            expect.equal(old.arrival, "Claude が答えました（ミラーの会話にあります）", "fallback")
+            expect.equal(old.arrival, "Claude が答えました（Mirror の Transcript にあります）", "fallback")
             // A Bridge can advance its cursor independently of the start of this walkthrough.
             defer { try? "0".write(toFile: cursor, atomically: true, encoding: .utf8) }
             try? String(line.utf8.count).write(toFile: cursor, atomically: true, encoding: .utf8)
@@ -630,7 +630,7 @@ extension ActingCheck {
             let live = #"{"v":1,"isBusy":false,"answers":[{"id":0,"items":[{"kind":"prompt","id":0,"text":"質問","deliveredAt":1},{"kind":"reply","text":"回答","at":1}],"end":{"reason":"wait","at":\#(now)}}]}"#
             try? live.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
             hud.refresh()
-            expect.equal(hud.sentenceLabel.stringValue, "回答が届きました：ミラーの回答欄", "arrival")
+            expect.equal(hud.sentenceLabel.stringValue, "Answer が届きました：Mirror の Answers area", "arrival")
 
             // Act. The waiter takes 次へ and publishes another Dialog.
             hud.dialog.okButton.performClick(nil)
@@ -683,8 +683,8 @@ extension ActingCheck {
             // Assert
             expect.equal(sent, true, "sent")
             expect.equal(sending, "「メッセージ」を送信中…", "new receipt")
-            expect.equal(hud.sentenceLabel.stringValue, "質問の回答を準備中：「次の質問」", "bar")
-            expect.equal(hud.dialog.answerLine.title, "質問の回答を準備中：「次の質問」", "card")
+            expect.equal(hud.sentenceLabel.stringValue, "質問の Answer を準備中：「次の質問」", "bar")
+            expect.equal(hud.dialog.answerLine.title, "質問の Answer を準備中：「次の質問」", "card")
             expect.equal(hud.answers.unread, [0], "earlier Answer still unread")
             expect.equal(hud.answerArrivedButton.isHidden, false, "earlier Answer still reachable")
 
@@ -693,7 +693,7 @@ extension ActingCheck {
             let reply = #"{"id":\#(line.utf8.count),"items":[\#(prompt),{"kind":"reply","text":"次の回答","at":\#(end)}],"end":{"reason":"wait","at":\#(end)}}"#
             try? #"{"v":1,"isBusy":false,"answers":[\#(first),\#(reply)]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
             hud.refresh()
-            expect.equal(hud.sentenceLabel.stringValue, "回答が届きました：ミラーの回答欄", "new arrival")
+            expect.equal(hud.sentenceLabel.stringValue, "Answer が届きました：Mirror の Answers area", "new arrival")
             expect.equal(hud.answers.unread, [0, line.utf8.count], "both stay unread")
             // A notification identifies its own Answer, even after the user reads it elsewhere.
             hud.dialog.notifier.onReveal?("answer:999999")
@@ -747,7 +747,7 @@ extension ActingCheck {
             hud.refresh()
             let failed = answerPage("document.querySelector('.answer-status')?.innerText")
             // Act
-            let clicked = answerPage("(() => {const b = document.querySelector('button[aria-label=この回答を閉じる]'); b?.click(); return !!b})()",
+            let clicked = answerPage("(() => {const b = document.querySelector('button[aria-label=\"この Answer を閉じる\"]'); b?.click(); return !!b})()",
                                      askAgain: false)
             let closed = reach { self.answerPage("document.querySelector('.answer-status') === null") == "true" }
             let row = answerPage("document.querySelector('.prompt')?.parentElement?.parentElement?.innerText")
@@ -767,7 +767,7 @@ extension ActingCheck {
 
         // Value: protects=the Draft when restoring a failed Prompt; fails_when=restore replaces current text;
         // why_new=W242 only closes the Answer; seam=none; no_claim=IME composition
-        report.test("W250", "入力欄に戻す fills an empty Input box and leaves a Draft intact") { expect in
+        report.test("W250", "Input box に戻す fills an empty Input box and leaves a Draft intact") { expect in
             // Arrange
             let input = hud.inputBox.textView
             let restore: [String: Any] = ["action": "restore", "id": 0, "generation": receipt()["generation"] as? String ?? ""]

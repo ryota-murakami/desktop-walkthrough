@@ -69,7 +69,7 @@ extension ActingCheck {
             settle()
         }
 
-        // Value: protects=issue 353: 質問の回答を準備中, 回答が届きました and ⌄ stand 6 pt from the button on their right, as the
+        // Value: protects=issue 353: 質問の Answer を準備中, Answer が届きました and ⌄ stand 6 pt from the button on their right, as the
         //   bar's other buttons do from each other, and the words of the two have room on both sides;
         //   fails_when=the last of them touches the Dialog button or the Explainer's button, the Explainer switched off (issue 354) leaves two
         //   gaps or none, or the words touch the plate's ends;
@@ -155,7 +155,7 @@ extension ActingCheck {
         }
 
         // Value: protects=issue 353: on this Mac's Default Layout two waiting questions, two unread Answers and ⌄ together stay
-        //   out from under the notch, with 準備中 and 回答 where the long words would not;
+        //   out from under the notch, with 準備中 and Answer where the long words would not;
         //   fails_when=the longer buttons reach under the camera housing, the words change with ⌄, or the short words show
         //   where the long ones have room;
         //   seam=the notch is handed to the HUD, since a display here has none, at this Mac's place on a bar of 1728 pt; the
@@ -187,25 +187,36 @@ extension ActingCheck {
                     hud.box.layoutSubtreeIfNeeded()
                 }
                 // Act: the words with ⌄ and without it
-                var words: [[String]] = [], left: [CGFloat] = []
+                var words: [[String]] = [], under: [String] = []
                 for text in ["短い文", String(repeating: "長い文", count: 200)] {
                     hud.sentenceLabel.stringValue = text
                     hud.updateWholeLine()
                     hud.updateAnswerButtons()
                     hud.box.layoutSubtreeIfNeeded()
                     words.append([hud.answerPreparingButton.title, hud.answerArrivedButton.title])
-                    left.append(hud.answerButtons.frame.minX)
+                    for button in hud.answerButtons.arrangedSubviews where !button.isHidden {
+                        let place = hud.screenRect(of: button)
+                        if ActingRule.underAnyNotch(rect: place, notches: hud.sentenceNotches()) { under.append("\((button as? NSButton)?.title ?? "") at \(place)") }
+                    }
                 }
                 // Assert
                 expect.equal(hud.wholeLineButton.isHidden, false, "⌄ beside the long sentence")
-                expect.isTrue(left.allSatisfy { $0 >= 956.5 }, found: "the Answer buttons from \(left), the Dialog button \(withHand), every button \(withAll)", expected: "right of the notch's end, 956.5")
+                // With every button ⌄ has its place left of the notch (issue 358)
+                expect.equal(under, [], "the Answer buttons and ⌄ under the notch, the Dialog button \(withHand), every button \(withAll)")
                 expect.equal(words[0], words[1], "the words without ⌄ and with it")
-                // With the Dialog button alone the long words end so near the notch that the system's font decides
-                if withHand == withAll {
-                    expect.equal(words[1], withAll ? ["準備中 2", "回答 2"] : ["質問の回答を準備中 2", "回答が届きました 2"], "the words, every button \(withAll)")
+                for button in [hud.answerPreparingButton, hud.answerArrivedButton] {
+                    let room = Double(button.bounds.width - button.attributedTitle.size().width) / 2
+                    expect.isTrue(room >= 8, found: "\(room) pt beside \(button.title)", expected: "the whole words, with 8 pt on each side")
                 }
+                expect.equal(words[1], ["準備中 2", "Answer 2"], "the short words of both, every button \(withAll)")
             }
             hand(false)
+            // One of them alone has room for its long words
+            for (preparing, unread, wanted) in [(2, 0, "質問の Answer を準備中 2"), (0, 2, "Answer が届きました 2")] {
+                publishAnswers(preparing: preparing, unread: unread, owner: "notch-alone-\(unread)")
+                let button = preparing > 0 ? hud.answerPreparingButton : hud.answerArrivedButton
+                expect.equal(button.title, wanted, "the words of one alone")
+            }
         }
 
         // Value: protects=issue 358: on a bar narrower than Default Layout's no Answer button and not ⌄ is drawn under the notch: what

@@ -157,7 +157,7 @@ extension ActingCheck {
         let launched = firstLaunch(in: restored)
         // Assert
         w151.equal(launched?.inputText, "この処理が失敗する理由を\nもう少し詳しく", "the box's text after the start")
-        w151.equal(launched?.inputHint, "下書きを復元しました", "the box's hint after the start")
+        w151.equal(launched?.inputHint, "Draft を復元しました", "the box's hint after the start")
         w151.equal(launched?.inputLines, 8, "the lines the box shows after the start (the Mirror is 400 pt high)")
         w151.equal(launched?.typing, false, "typing on file after the start")
         w151.equal(launched?.mirrorDot, true, "the dot on the Mirror's button after the start")
@@ -277,7 +277,7 @@ extension ActingCheck {
         // Assert
         w152.equal(kept, ["送れないプロンプト", "{2, 3}", "first responder true", "送れないプロンプト", "送信できませんでした · ⏎ でもう一度", "red true", "0 line"],
                    "the box's text, selection and keyboard, the Draft file, the hint and the inbox after a Return that could not be written")
-        w152.equal(hintAfterEdit, "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "the hint after the next edit")
+        w152.equal(hintAfterEdit, "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去", "the hint after the next edit")
         w152.equal(afterRetry, ["", "1 line", "送信しました", "(no file)"], "the box, the inbox, the hint and the Draft file after Return with the inbox writable")
         report.record("W152", "a Prompt that could not be written keeps its text, selection, keyboard and Draft file, and the box says so until the next edit", w152)
         hud.pendingInput = nil
@@ -305,7 +305,7 @@ extension ActingCheck {
         settle()
         pass(0.6)
         let failed = [boxHint, "orange \(hud.inputBox.keyHintsLabel.textColor == InputBox.draftNotSavedColour)"]
-        let said = spoken[spokenBefore...].filter { $0 == "下書きを保存できませんでした" }
+        let said = spoken[spokenBefore...].filter { $0 == "Draft を保存できませんでした" }
         let log = (try? String(contentsOfFile: "\(scratch)/acting.log", encoding: .utf8)) ?? ""
         // Act: the folder is gone and the text changes
         try? FileManager.default.removeItem(atPath: mirrorDraftPath)
@@ -332,16 +332,16 @@ extension ActingCheck {
         pass(0.6)
         let afterTheFolder = [draftOnFile ?? "(no file)", boxHint]
         // Assert
-        w153.equal(failed, ["下書きを保存できませんでした", "orange true"], "the hint and its colour after a Draft that could not be written")
-        w153.equal(said, ["下書きを保存できませんでした"], "what VoiceOver heard about the Draft, once")
+        w153.equal(failed, ["Draft を保存できませんでした", "orange true"], "the hint and its colour after a Draft that could not be written")
+        w153.equal(said, ["Draft を保存できませんでした"], "what VoiceOver heard about the Draft, once")
         w153.equal(log.contains("the Draft could not be written to \(mirrorDraftPath)"), true, "the log names the Draft that could not be written")
         w153.equal(log.contains("書けない下書き"), false, "the log holds the Draft's text")
-        w153.equal(recovered, ["書ける下書き", "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint after the next change, the file writable")
-        w153.equal(folderAfterEmptying, ["フォルダの中のファイル", "下書きを保存できませんでした"],
+        w153.equal(recovered, ["書ける下書き", "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去"], "the Draft file and the hint after the next change, the file writable")
+        w153.equal(folderAfterEmptying, ["フォルダの中のファイル", "Draft を保存できませんでした"],
                    "the file inside a folder at the Draft's path, and the hint, after the box was emptied")
-        w153.equal(backOverTheFolder, ["フォルダの中のファイル", "下書きを保存できませんでした"],
+        w153.equal(backOverTheFolder, ["フォルダの中のファイル", "Draft を保存できませんでした"],
                    "the same once the box holds the text it wrote last again: with a folder in the file's place that text is not on file")
-        w153.equal(afterTheFolder, ["書ける下書き。", "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint after the folder went and the text changed")
+        w153.equal(afterTheFolder, ["書ける下書き。", "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去"], "the Draft file and the hint after the folder went and the text changed")
         report.record("W153", "a Draft that cannot be written is said in the box and to VoiceOver, named in the log without its text, and written at the next change", w153)
 
         // W175. Value: protects=the reviews of issue 98's pull request: one writer for one Draft. A HUD that started
@@ -383,10 +383,10 @@ extension ActingCheck {
         window.isKey = false
         pass(2.1)
         // Assert
-        w175.equal(typedWithoutLock, ["他の HUD の下書き", "下書きを保存できませんでした"], "the Draft file and the hint after a text was typed without the lock")
+        w175.equal(typedWithoutLock, ["他の HUD の下書き", "Draft を保存できませんでした"], "the Draft file and the hint after a text was typed without the lock")
         w175.equal(emptiedWithoutLock, ["他の HUD の下書き", "⇧⏎ 改行 · Esc で戻る"], "the Draft file and the hint after that box was emptied")
         w175.equal(sentWithoutLock, ["他の HUD の下書き", ""], "the Draft file and the box after a Prompt was sent without the lock")
-        w175.equal(typedWithLock, ["ロックありで書いた文", "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint after a text was typed with the lock")
+        w175.equal(typedWithLock, ["ロックありで書いた文", "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去"], "the Draft file and the hint after a text was typed with the lock")
         report.record("W175", "a HUD without the lock of its state folder writes and removes no Draft, and says a Draft is not saved", w175)
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()
@@ -585,8 +585,8 @@ extension ActingCheck {
         window.isKey = false
         pass(2.1)
         // Assert
-        let notArrived = "「メッセージ」を送れませんでした。入力欄に戻しました。Enter で再送"
-        let keptDraft = "「メッセージ」を送れませんでした。下書きはそのままです。履歴から再送できます"
+        let notArrived = "「メッセージ」を送れませんでした。Input box に戻しました。Enter で再送"
+        let keptDraft = "「メッセージ」を送れませんでした。Draft はそのままです。履歴から再送できます"
         w177.equal(sentOnce, ["", "1 line"], "the box and the inbox after Return")
         w177.equal(afterFeedRow, "メッセージ on its way", "the Prompt's progress after the feed got a row of the conversation's own")
         w177.equal(afterEarlierAck, "メッセージ on its way", "the Prompt's progress after the Bridge acked the line before it")
@@ -594,7 +594,7 @@ extension ActingCheck {
                    "the box's text and hint, the bar's line and the progress after the Bridge gave the Prompt up")
         w177.equal(sentAgain, ["", "2 lines", "said false"], "the box, the inbox and the line of the failure after Return on the text that came back")
         w177.equal(arrived, "メッセージ arrived", "the progress once the Bridge acked the second try's line")
-        w177.equal(writtenSince, ["その後に書いた文", "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", keptDraft],
+        w177.equal(writtenSince, ["その後に書いた文", "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去", keptDraft],
                    "the box's text and hint and the bar's line when the user wrote on before the Bridge gave up")
         w177.equal(promptBeforeButton, ["ボタンの前に送った文", notArrived, "読んでいます on its way"],
                    "the box, the bar's line and the button's progress when a Prompt sent before a button's press was given up")
@@ -624,7 +624,7 @@ extension ActingCheck {
         //   seam=a text of 1 MB and one byte put into the box without a key;
         //   no_claim=what the next HUD shows (W151 reads a Draft back), and how fast AppKit lays out such a text;
         //   detail=a Draft over 1 MB (a text of 1,048,577 bytes put into the box) is not written: the box says
-        //   `下書きを保存できませんでした`, and the file keeps the last text that fit, which is the size the next HUD reads back
+        //   `Draft を保存できませんでした`, and the file keeps the last text that fit, which is the size the next HUD reads back
         //   (`DraftSaveRule.fits`)
         var w163 = Expectation()
         // Arrange: a Draft on file
@@ -648,9 +648,9 @@ extension ActingCheck {
         let fitsAgain = [draftOnFile ?? "(no file)", boxHint]
         // Assert
         w163.equal(onFileBefore, "ファイルにある下書き", "the Draft file before the large text")
-        w163.equal(tooLarge, ["ファイルにある下書き", "下書きを保存できませんでした"], "the Draft file and the hint with 1,048,577 bytes in the box")
-        w163.equal(takenBack, ["ファイルにある下書き", "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint once the box holds the text of the file again")
-        w163.equal(fitsAgain, ["収まる下書き", "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint with a short text in the box again")
+        w163.equal(tooLarge, ["ファイルにある下書き", "Draft を保存できませんでした"], "the Draft file and the hint with 1,048,577 bytes in the box")
+        w163.equal(takenBack, ["ファイルにある下書き", "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去"], "the Draft file and the hint once the box holds the text of the file again")
+        w163.equal(fitsAgain, ["収まる下書き", "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去"], "the Draft file and the hint with a short text in the box again")
         report.record("W163", "a Draft over 1 MB is not written: the box says it is not saved, and the file keeps the last text that fit", w163)
 
         // W154. Value: protects=issue 98: text that reaches the box without a key (a dictation tool's insertText,
@@ -717,14 +717,14 @@ extension ActingCheck {
         let undone = [hud.inputBox.text, boxHint, NSStringFromRange(hud.inputBox.textView.selectedRange())]
         // Assert
         w154.equal(dictatedHolds, true, "typing on file after a text was inserted without a key")
-        w154.equal(dictated, ["音声で入れた文", "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "send true"], "the Draft file, the hint and the send button after that text")
+        w154.equal(dictated, ["音声で入れた文", "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去", "send true"], "the Draft file, the hint and the send button after that text")
         w154.equal(afterNewLine, ["音声で入れた文\n", "0 line"], "the box and the inbox after a new line was asked for with no Return key pressed")
         w154.equal(viaAccessibility, ["アクセシビリティで入れた文", "アクセシビリティで入れた文"], "the box and the Draft file after accessibility set the value")
-        w154.equal(aroundKeyEquivalent, ["mark true", "mark false", "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去"], "the mark after one Esc, and the mark and the hint after Command-A")
+        w154.equal(aroundKeyEquivalent, ["mark true", "mark false", "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去"], "the mark after one Esc, and the mark and the hint after Command-A")
         w154.equal(armed, ["mark true", "もう一度 Esc で消去", "{3, 0}", "消さない下書き"], "the mark, the hint, the selection and the text after one Esc")
-        w154.equal(afterInsertion, ["消さないい下書き", "mark false", "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去"], "the text, the mark and the hint after an insertion at the caret")
+        w154.equal(afterInsertion, ["消さないい下書き", "mark false", "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去"], "the text, the mark and the hint after an insertion at the caret")
         w154.equal(cleared, ["", "消去しました · ⌘Z で元に戻す", "消去しました"], "the text and the hint after two Esc, and what VoiceOver heard")
-        w154.equal(undone, ["消さないい下書き", "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "{4, 0}"], "the text, the hint and the selection after undo (the caret where it was, nothing selected)")
+        w154.equal(undone, ["消さないい下書き", "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去", "{4, 0}"], "the text, the hint and the selection after undo (the caret where it was, nothing selected)")
         report.record("W154", "text put in without a key counts for typing, the Draft, the hint and the button; one Esc selects nothing; two Esc clear and undo brings the text back", w154)
 
         // W171. Value: protects=the review before issue 98's pull request: the Draft the second Esc cleared comes back
@@ -1081,7 +1081,7 @@ extension ActingCheck {
         w157.equal(low, ["1 lines", "conversation true"], "the box with 10 lines of text in a Mirror 240 pt high, and the conversation's 120 pt")
         w157.equal(atLargestZoom, [true, true, true, true],
                    "at zoom 2.5, a Mirror dragged to 100 pt: its height is the least height, the box shows 1 line, the conversation keeps 300 pt, the box is 1 line high")
-        w157.equal(rows, ["380: ⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去 / hint whole true, apart true, button whole true",
+        w157.equal(rows, ["380: ⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去 / hint whole true, apart true, button whole true",
                           "360: ⇧⏎ 改行 · Esc 2 回で消去 / hint whole true, apart true, button whole true",
                           "250: Esc 2 回で消去 / hint whole true, apart true, button whole true"],
                    "the hint and the send button in a Mirror 380, 360 and 250 pt wide at zoom 1.2")
@@ -1332,11 +1332,11 @@ extension ActingCheck {
         window.isKey = false
         pass(2.1)
         // Assert
-        w167.equal([atBackslash, atStart, atBackslashAgain], ["\\ の直後 · ⏎ で改行 · 送信はボタン", "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "\\ の直後 · ⏎ で改行 · 送信はボタン"],
+        w167.equal([atBackslash, atStart, atBackslashAgain], ["\\ の直後 · ⏎ で改行 · 送信はボタン", "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去", "\\ の直後 · ⏎ で改行 · 送信はボタン"],
                    "the hint with the caret right after the last backslash, at the text's start, and after the backslash again")
-        w167.equal([withoutKeyboard, withKeyboardAgain], ["⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "\\ の直後 · ⏎ で改行 · 送信はボタン"],
+        w167.equal([withoutKeyboard, withKeyboardAgain], ["⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去", "\\ の直後 · ⏎ で改行 · 送信はボタン"],
                    "the hint with the caret after the backslash once the box lost the keyboard, and once it has it again")
-        w167.equal(mirrorNotKey, "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "the hint with the caret after the backslash while the Mirror is not the key window and the box is still its first responder")
+        w167.equal(mirrorNotKey, "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去", "the hint with the caret after the backslash while the Mirror is not the key window and the box is still its first responder")
         w167.equal(afterReturn, ["C:\\Users\n", "0 line"], "the text and the inbox after Return there: a line break in the backslash's place, nothing sent")
         w167.equal(afterButton, ["", "1 line", "true"], "the box, the inbox, and its last line holding C:\\Users\\ (as JSON) after the send button")
         report.record("W167", "right after a backslash the row says Return breaks the line and the button sends, and the send button sends the text with its backslash", w167)
@@ -1516,7 +1516,7 @@ extension ActingCheck {
         w158.equal(order, ["AXTextArea", "AXButton", "AXSlider"], "the order VoiceOver walks the box's elements in: the text, the send button, the grip")
         w158.equal(failureContrast, [true, true],
                    "4.5 : 1 at least against the box's ground: the words of a Prompt not sent and of a Draft not saved")
-        w158.equal(voiceOver, ["プロンプト", hintWords, "送信", "入力欄の高さ", "slider", "3"],
+        w158.equal(voiceOver, ["Input box", hintWords, "送信", "Input box の高さ", "slider", "3"],
                    "what VoiceOver meets: the text's label and help (the hint), the button's label, the grip's label, role and value (3 lines with no choice of the user's)")
         report.record("W158", "the box is opaque at any mirror.opacity, its text is 15 pt times the zoom and 12 pt at least, its border is 1 pt at rest and 2 pt in the accent with the keyboard, and VoiceOver meets its text, button and grip by name", w158)
         checkInputAttachments(window: window)

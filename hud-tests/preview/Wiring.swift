@@ -296,7 +296,7 @@ final class PreviewCheck {
     func headerButtons(of panel: CodePreviewPanel) -> [[CGFloat]] {
         panel.panel.contentView?.layoutSubtreeIfNeeded()
         let size = panel.panel.frame.size
-        return [["コードをピン留め", "ピン留めを外す"], ["コードを閉じる"]].compactMap { labels in
+        return [["Code preview をピン留め", "ピン留めを外す"], ["Code preview を閉じる"]].compactMap { labels in
             views(NSButton.self, in: panel.panel.contentView).first { labels.contains($0.toolTip ?? "") }
         }.map { button in
             // In the window's own coordinates, which start at its lower left corner
@@ -821,7 +821,7 @@ final class PreviewCheck {
             // Arrange: one pinned preview and one that follows the pointer, which rests on its link
             startOver()
             let kept = hover(Fixture.board)
-            if let kept { press("コードをピン留め", in: kept) }
+            if let kept { press("Code preview をピン留め", in: kept) }
             let follower = hover(Fixture.card)
             let both = [kept, follower].compactMap { $0 }
             func outOfSight() -> Bool { both.allSatisfy { $0.panel.alphaValue == 0 && $0.panel.ignoresMouseEvents } }
@@ -860,7 +860,7 @@ final class PreviewCheck {
             // Arrange: one pinned preview and one that follows the pointer
             startOver()
             let kept = hover(Fixture.board)
-            if let kept { press("コードをピン留め", in: kept) }
+            if let kept { press("Code preview をピン留め", in: kept) }
             let follower = hover(Fixture.card)
             // Act: the setting goes off
             settings.set("explain.codePreview", 0)
@@ -962,7 +962,7 @@ final class PreviewCheck {
             startOver()
             let panel = hover(Fixture.board)
             // Act: the pin is pressed, then the pointer rests 10 s on the empty desktop
-            let pressed = panel.map { press("コードをピン留め", in: $0) } ?? false
+            let pressed = panel.map { press("Code preview をピン留め", in: $0) } ?? false
             let pinned = panel?.isPinned == true && previews.pinned.count == 1 && previews.unpinned == nil
             picture(panel, "w12-pinned")
             leave()
@@ -977,7 +977,7 @@ final class PreviewCheck {
             letTicksRun()
             let afterClose = panel?.panel.isVisible == true && panel?.content != nil
             // Act: its ✕
-            let closed = panel.map { press("コードを閉じる", in: $0) } ?? false
+            let closed = panel.map { press("Code preview を閉じる", in: $0) } ?? false
             let afterX = previews.pinned.isEmpty && panel?.panel.isVisible == false
             settings.set("explain.visible", 1)
             reach { self.explainer.panel.isVisible }
@@ -1002,7 +1002,7 @@ final class PreviewCheck {
             // Arrange: the preview of Board.tsx pinned where it opened
             startOver()
             let first = hover(Fixture.board)
-            if let first { press("コードをピン留め", in: first) }
+            if let first { press("Code preview をピン留め", in: first) }
             // Act: the link in the next paragraph, whose preview would open on the same place
             let second = hover(Fixture.card)
             let one = first?.panel.frame ?? .zero, two = second?.panel.frame ?? .zero
@@ -1025,7 +1025,7 @@ final class PreviewCheck {
             startOver()
             var pinnedCounts: [Int] = []
             for link in Fixture.pins.prefix(5) {
-                if let panel = hover(link) { press("コードをピン留め", in: panel) }
+                if let panel = hover(link) { press("Code preview をピン留め", in: panel) }
                 pinnedCounts.append(previews.pinned.count)
             }
             let kept = previews.pinned.map { $0.link?.lines?.lowerBound ?? 0 }
@@ -1075,7 +1075,7 @@ final class PreviewCheck {
             // Arrange: the preview of Board.tsx#L289-L307, pinned; the pointer left its link
             startOver()
             let panel = hover(Fixture.board)
-            if let panel { press("コードをピン留め", in: panel) }
+            if let panel { press("Code preview をピン留め", in: panel) }
             leave()
             // Act: the pointer comes to the same link and rests 10 s
             let rested = rest(on: Fixture.board)
@@ -1104,7 +1104,7 @@ final class PreviewCheck {
             // Arrange: a pinned preview, the pointer still on its link
             startOver()
             let panel = hover(Fixture.board)
-            if let panel { press("コードをピン留め", in: panel) }
+            if let panel { press("Code preview をピン留め", in: panel) }
             let wasPinned = panel?.isPinned == true
             // Act: its pin is pressed again
             let pressed = panel.map { press("ピン留めを外す", in: $0) } ?? false
@@ -1118,7 +1118,7 @@ final class PreviewCheck {
             // Arrange: a pinned preview again, and the pointer at rest on a second link, whose preview follows it
             startOver()
             let kept = hover(Fixture.board)
-            if let kept { press("コードをピン留め", in: kept) }
+            if let kept { press("Code preview をピン留め", in: kept) }
             let follower = hover(Fixture.card)
             // Act: the pin of the pinned preview is pressed while the second one follows the pointer
             let unpinnedWhileFollowed = kept.map { press("ピン留めを外す", in: $0) } ?? false
@@ -1154,7 +1154,7 @@ final class PreviewCheck {
             let panel = hover(Fixture.board)
             // Act: where the two buttons are, then again once pinned (the pin shows another symbol)
             let following = panel.map { headerButtons(of: $0) } ?? []
-            if let panel { press("コードをピン留め", in: panel) }
+            if let panel { press("Code preview をピン留め", in: panel) }
             letTicksRun()
             let pinned = panel.map { headerButtons(of: $0) } ?? []
             picture(panel, "w18-header")
@@ -1237,7 +1237,7 @@ final class PreviewCheck {
             // Arrange: the preview of Card.tsx#L12 (rows 9 to 15), pinned so that nothing but the text size moves it
             startOver()
             let panel = hover(Fixture.card)
-            if let panel { press("コードをピン留め", in: panel) }
+            if let panel { press("Code preview をピン留め", in: panel) }
             let wasPinned = panel?.isPinned == true
             let atFirst = panel?.panel.frame ?? .zero
             let rowsAtFirst = rowsInView(panel)
@@ -1342,9 +1342,9 @@ final class PreviewCheck {
             // Arrange: two previews pinned, and a third that follows the pointer
             startOver()
             let first = hover(Fixture.board)
-            if let first { press("コードをピン留め", in: first) }
+            if let first { press("Code preview をピン留め", in: first) }
             let second = hover(Fixture.card)
-            if let second { press("コードをピン留め", in: second) }
+            if let second { press("Code preview をピン留め", in: second) }
             let third = hover(Fixture.pins[0])
             let shownBefore = onScreen.count
             // Act: the index is written as dw explain --clear leaves it: no current page and no pages

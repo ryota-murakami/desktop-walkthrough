@@ -706,11 +706,11 @@ enum LayoutNotice {
     /// The status line's text.
     var line: String {
         switch self {
-        case .applied: return "Default Layout を適用しました（設定 → Layout）"
-        case .turnedOff: return "Default Layout を解除しました（設定 → Layout）"
+        case .applied: return "Default Layout を適用しました（Settings card → Layout）"
+        case .turnedOff: return "Default Layout を解除しました（Settings card → Layout）"
         case let .restoreFailed(file, more):
             let count = more > 0 ? " ほか \(more) 件" : ""
-            return "前の配置に戻せませんでした（\(file)\(count)）。設定 → Layout からもう一度 解除 できます"
+            return "前の配置に戻せませんでした（\(file)\(count)）。Settings card → Layout からもう一度 解除 できます"
         }
     }
 

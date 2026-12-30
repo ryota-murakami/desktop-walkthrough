@@ -180,8 +180,8 @@ func mirrorDraftHoldTests(_ report: TestReport) {
         let noShortcut = MirrorFocusRule.typingLine(for: .waiting, summon: nil)
         let typing = MirrorFocusRule.typingLine(for: .typing, summon: "⌃⌥⌘M")
         // Assert
-        expect.equal(waiting, "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）", "the line while a draft waits")
-        expect.equal(noShortcut, "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます", "the line while a draft waits and no shortcut summons the Mirror")
+        expect.equal(waiting, "Mirror の Input box に Draft があります。画面操作は 30 秒待ちます（⌃⌥⌘M で戻る）", "the line while a draft waits")
+        expect.equal(noShortcut, "Mirror の Input box に Draft があります。画面操作は 30 秒待ちます", "the line while a draft waits and no shortcut summons the Mirror")
         expect.equal(typing, "入力中：Enter で送信。画面操作は待機中です", "the line while the box has the keyboard")
     }
 }

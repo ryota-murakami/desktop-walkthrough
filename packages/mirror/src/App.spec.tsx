@@ -484,7 +484,7 @@ function answersWithOnePrompt() {
       {
         id: 1,
         state: 'there' as const,
-        label: '回答が届きました',
+        label: 'Answer が届きました',
         unread: false,
         shown: [],
         items: [
@@ -564,7 +564,7 @@ test('scrolls the Answer to its end with End in the Answers area and leaves Shif
     scroll.setGeometry({ scrollHeight: 1200 })
     receiveTranscript(transcriptDoc('one', ['a', 'b', 'c']))
   })
-  const answer = screen.getByRole('region', { name: '回答欄' })
+  const answer = screen.getByRole('region', { name: 'Answers area' })
 
   // Act: Shift+End in the Answers area and on the page, then End in the Answers area
   const shiftEndInAnswerKeptItsDefault = fireEvent.keyDown(answer, { key: 'End', shiftKey: true })
@@ -607,7 +607,7 @@ test('leaves End to an Answers area folded to its summary while the way to new R
     receiveTranscript(transcriptDoc('one', ['a', 'b', 'c']))
   })
   Object.defineProperty(container.querySelector('.answer-summary'), 'offsetHeight', { value: 24 })
-  const answers = screen.getByRole('region', { name: '回答欄' })
+  const answers = screen.getByRole('region', { name: 'Answers area' })
 
   // Act: End where the focus sits in the folded area; a return to new Rows would take 200 ms
   const endKeptItsDefault = fireEvent.keyDown(answers, { key: 'End' })

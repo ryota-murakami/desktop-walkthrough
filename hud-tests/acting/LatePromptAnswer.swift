@@ -84,7 +84,7 @@ extension ActingCheck {
             try? FileManager.default.removeItem(atPath: dialogWaiterPath)
             removeAnswerFiles()
             let reading = { (id: String) in
-                "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"\(id)\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 2 を読んでください\"}"
+                "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"\(id)\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"ページ 2 を読んでください\"}"
             }
             let handOver = "{\"buttons\":[],\"icon\":\"🙋\",\"id\":\"late-3\",\"no\":\"できない・中断\",\"ok\":\"完了しました\",\"text\":\"設定を開いてください\"}"
             // Act
@@ -93,9 +93,9 @@ extension ActingCheck {
             let cannot = pressAnswer(json: handOver, id: "late-3", second: true)
             // Assert
             expect.equal([paused.opened, next.opened, cannot.opened], [true, true, true], "each Dialog came up with both answers enabled")
-            expect.equal(paused.appended, ["[HUD] 🙋 解説 2 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"],
+            expect.equal(paused.appended, ["[HUD] 🙋 ページ 2 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"],
                          "inbox lines after 中断 on a Next dialog")
-            expect.equal(next.appended, ["[HUD] 🙋 解説 2 を読んでください → 「次へ」を押しました"], "inbox lines after 次へ on a Next dialog")
+            expect.equal(next.appended, ["[HUD] 🙋 ページ 2 を読んでください → 「次へ」を押しました"], "inbox lines after 次へ on a Next dialog")
             expect.equal(cannot.appended, ["[HUD] 🙋 設定を開いてください → 「できない・中断」を押しました"],
                          "inbox lines after できない・中断 on a Dialog without read, right after a Next dialog")
             expect.equal(answerFiles(), [], "answer files written with no dw waiting")
@@ -110,7 +110,7 @@ extension ActingCheck {
             // Arrange: this process stands in for the dw process that waits for this Dialog
             waitAsThisProcess(for: "late-4")
             removeAnswerFiles()
-            let json = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"late-4\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 2 を読んでください\"}"
+            let json = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"late-4\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"ページ 2 を読んでください\"}"
             // Act
             let paused = pressAnswer(json: json, id: "late-4", second: true)
             let answer = answerFile("late-4")
@@ -134,7 +134,7 @@ extension ActingCheck {
             // Arrange: no dw process waits; a Next dialog opens, then dw removes ask.json before any press
             try? FileManager.default.removeItem(atPath: dialogWaiterPath)
             removeAnswerFiles()
-            let reading = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"late-5\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 3 を読んでください\"}"
+            let reading = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"late-5\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"ページ 3 を読んでください\"}"
             try? reading.write(toFile: dialogPath, atomically: true, encoding: .utf8)
             let readingOpened = reach(within: 5) { self.hud.dialog.id == "late-5" && self.hud.dialog.panel.isVisible }
             let readFlagWhileOpen = hud.dialog.isNext
@@ -167,7 +167,7 @@ extension ActingCheck {
             // Arrange: no dw process waits; a Next dialog opens and stays until the next Dialog overwrites ask.json
             try? FileManager.default.removeItem(atPath: dialogWaiterPath)
             removeAnswerFiles()
-            let reading = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"late-7\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 4 を読んでください\"}"
+            let reading = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"late-7\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"ページ 4 を読んでください\"}"
             try? reading.write(toFile: dialogPath, atomically: true, encoding: .utf8)
             let readingOpened = reach(within: 5) { self.hud.dialog.id == "late-7" && self.hud.dialog.panel.isVisible }
             let numbered = "{\"buttons\":[],\"icon\":\"🙋\",\"id\":\"late-8\",\"no\":\"できない・中断\",\"ok\":\"完了しました\",\"read\":1,\"text\":\"設定を開いてください\"}"

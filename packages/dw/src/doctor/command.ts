@@ -92,10 +92,13 @@ async function microphoneLines(dw: Dw): Promise<string[]> {
   return [
     match(state)
       .with('authorized', () => `✓ microphone: allowed for ${app}`)
-      .with('notDetermined', () => `• microphone: macOS will ask for ${app} when 声で質問する is switched on`)
+      .with(
+        'notDetermined',
+        () => `• microphone: macOS will ask for ${app} when Spoken question is switched on`,
+      )
       .otherwise(
         () =>
-          `• microphone: ${state} for ${app} (System Settings → Privacy & Security → Microphone; only 声で質問する needs it)`,
+          `• microphone: ${state} for ${app} (System Settings → Privacy & Security → Microphone; only Spoken question needs it)`,
       ),
   ]
 }

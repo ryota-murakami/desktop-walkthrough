@@ -1,6 +1,6 @@
 // Reading feedback of the HUD: what the reader has read (blocks of a page marked as read, notes
 // understood, pages cleared), kept across pages and restarts, and what the HUD answers with: a
-// sound, the count in the explainer's header, an achievement, the banner of a cleared page.
+// sound, the count in the explainer's header, an achievement, the Clear banner of a cleared page.
 // The marks themselves are drawn by the page (explainer/page.html) and the note (explainer/note.html).
 import AppKit
 
@@ -125,7 +125,7 @@ extension HUD {
     ///
     /// Called by {@link HUD.refresh} for the line of the running mode.
     ///
-    /// @returns `古い説明バナー「…」を閉じました` for 4 s; nil otherwise ({@link NotePanel.noticeLine}).
+    /// @returns `古い Note「…」を閉じました` for 4 s; nil otherwise ({@link NotePanel.noticeLine}).
     func noteNoticeLine() -> String? { notePanel.noticeLine() }
 
     /// Give a page that was just loaded what is kept for it: the blocks read, where the frame was,
@@ -182,24 +182,24 @@ extension HUD {
     /// What a mark led to: the first step, the half of a long page, a page read to its end.
     private func marked(page: Int, read: Int, total: Int, wasComplete: Bool) {
         if !reading.has("first-step") {
-            unlock("first-step", title: "はじめの一歩", desc: "最初のまとまりを読んだ", points: 5)
+            unlock("first-step", title: "はじめの一歩", desc: "最初の Block を読んだ", points: 5)
         }
         if read >= total, !wasComplete {
             // After the mark's own two notes
             sounds.play("complete", after: 0.42)
-            appendJournal("✓ 解説 \(page) を全部読んだ（\(read)/\(total)）")
+            appendJournal("✓ Explainer のページ \(page) を全部読んだ（\(read)/\(total)）")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) { [weak self] in self?.sparkChip() }
             guard !reading.has("read:\(page)") else { return }
             // Every third, fifth, tenth… page read is the bigger achievement, in place of the plain one
             let count = reading.pagesRead
             if [3, 5, 10, 20, 30, 50].contains(count) {
                 _ = reading.unlock("read:\(page)", points: 0)
-                unlock("pages-\(count)", title: "\(count) ページ読破", desc: "解説 \(page) で \(count) ページ目", points: count >= 10 ? 100 : (count >= 5 ? 50 : 30))
+                unlock("pages-\(count)", title: "\(count) ページ読破", desc: "Explainer のページ \(page) で \(count) 枚目", points: count >= 10 ? 100 : (count >= 5 ? 50 : 30))
             } else {
-                unlock("read:\(page)", title: "読破", desc: "解説 \(page) を全部読んだ", points: 20)
+                unlock("read:\(page)", title: "読破", desc: "Explainer のページ \(page) を全部読んだ", points: 20)
             }
         } else if total >= 8, read == (total + 1) / 2 {
-            unlock("half:\(page)", title: "折り返し", desc: "解説 \(page) を半分まで読んだ", points: 10)
+            unlock("half:\(page)", title: "折り返し", desc: "Explainer のページ \(page) を半分まで読んだ", points: 10)
         }
     }
 
@@ -216,7 +216,7 @@ extension HUD {
         guard settings.isOn("reading.marks"), reading.understand(id) else { return }
         sounds.play("note")
         notePanel.showUnderstood(animated: true)
-        appendJournal("✓ 説明バナー「\(title)」を理解した")
+        appendJournal("✓ Note「\(title)」を理解した")
         if notePanel.panel.isVisible, let screen = notePanel.panel.screen ?? NSScreen.main {
             // From the button, at the lower right of the open Note's page (folded rows may lie under it)
             let frame = notePanel.openPageFrame
@@ -228,9 +228,9 @@ extension HUD {
         notePanel.dismissUnderstood(after: 0.8)
         let count = reading.notes
         if count == 1 {
-            unlock("first-note", title: "なるほど", desc: "はじめて説明バナーを理解した", points: 15)
+            unlock("first-note", title: "なるほど", desc: "はじめて Note を理解した", points: 15)
         } else if [5, 10, 20, 30, 50].contains(count) {
-            unlock("notes-\(count)", title: "説明バナー \(count) 件", desc: "\(count) 件の説明バナーを理解した", points: count >= 10 ? 50 : 30)
+            unlock("notes-\(count)", title: "Note \(count) 件", desc: "\(count) 件の Note を理解した", points: count >= 10 ? 50 : 30)
         }
     }
 
@@ -238,7 +238,7 @@ extension HUD {
     /// It has no sound of its own: what led to it (a mark, a page read, a note) already sounded.
     private func unlock(_ id: String, title: String, desc: String, points: Int) {
         guard reading.unlock(id, points: points) else { return }
-        appendJournal("🏆 実績「\(title)」\(desc)（\(points) G）")
+        appendJournal("🏆 Achievement「\(title)」\(desc)（\(points) G）")
         guard let screen = panel.screen ?? NSScreen.main else { return }
         // Under the bar, or over it when the bar lies at the bottom of the screen
         let bar = panel.frame
@@ -249,8 +249,8 @@ extension HUD {
 
     /// 次へ: the first answer of a hand-over question clears what the question was about.
     ///
-    /// A page in front gets the banner across it and the fanfare; a note beside code gets the small
-    /// banner and the shorter sound (there are many of them in a code tour); a step of the user's own
+    /// A page in front gets the Clear banner across it and the fanfare; a note beside code gets the small
+    /// Clear banner and the shorter sound (there are many of them in a code tour); a step of the user's own
     /// gets one quiet sound. An approval (`dw ask`) is not a stage: nothing happens. Called by
     /// {@link HUD.answerDialog} before the Dialog goes.
     func celebrateClear() {
@@ -261,13 +261,13 @@ extension HUD {
             let page = explainer.basePage
             var stats: [String] = []
             if settings.isOn("reading.marks"), let progress = reading.pages[page], progress.total > 0 {
-                stats.append("✓ 読んだまとまり \(progress.read.count)/\(progress.total)")
+                stats.append("✓ 読んだ Block \(progress.read.count)/\(progress.total)")
             }
-            if notePanel.panel.isVisible, reading.isUnderstood(notePanel.currentID) { stats.append("💡 説明バナー 理解した") }
+            if notePanel.panel.isVisible, reading.isUnderstood(notePanel.currentID) { stats.append("💡 Note 理解した") }
             sounds.play("next")
             var payload = effects.rect(explainer.contentFrame, on: screen)
             payload["kicker"] = "QUEST COMPLETE"
-            payload["title"] = "解説 \(page)　\(explainer.title(of: page))"
+            payload["title"] = "ページ \(page)　\(explainer.title(of: page))"
             payload["stats"] = stats
             payload["radius"] = surfaceCornerRadius
             effects.play("banner", payload, on: screen)

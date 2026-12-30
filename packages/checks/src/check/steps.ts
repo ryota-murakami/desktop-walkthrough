@@ -5,7 +5,7 @@ import { pitfallsHeldBy } from '../static/heldBy.ts'
 import { checkHudCases } from '../static/hudCases.ts'
 import { hudModesFound } from '../static/hudModes.ts'
 import { masksOnlyForAHandout } from '../static/masks.ts'
-import { oneNameForEachSurface } from '../static/names.ts'
+import { namesOnTheScreen, oneNameForEachSurface } from '../static/names.ts'
 import { navigationSources } from '../static/navigation.ts'
 import { pageScripts } from '../static/pages.ts'
 import { developmentPointers } from '../static/pointers.ts'
@@ -30,6 +30,10 @@ const DOCUMENTS: readonly Step[] = [
   document('only this Mac: dw go is the one start command the rule files name', oneStartCommand),
   document("this public repository: no name of the owner's other projects", privateNames),
   document('one name for each surface: no name that GLOSSARY.md took away', oneNameForEachSurface),
+  document(
+    'one name from the code to the screen: what the HUD calls a surface is its name in GLOSSARY.md',
+    namesOnTheScreen,
+  ),
   document('HUD test cases: no id twice in a suite, and a title for each', checkHudCases),
   document('docs/development: every pointer names a file and a heading that are there', developmentPointers),
   document(

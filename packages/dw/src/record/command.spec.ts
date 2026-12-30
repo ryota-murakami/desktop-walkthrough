@@ -405,7 +405,7 @@ test("a page is saved in the record dw explain read under the panel's lock, its 
   // Assert
   expect(status).toBe(0)
   expect(pagesOf(scratch, 'demo')).toEqual(['01-建てている間.md', 'sections.tsv'])
-  expect(scratch.journal()).toContain('解説 1「建てている間」')
+  expect(scratch.journal()).toContain('Explainer のページ 1「建てている間」')
   expect([pagesOf(scratch, 'took-over'), scratch.journal('took-over')]).toEqual([[], '# 記録：took-over\n'])
 })
 

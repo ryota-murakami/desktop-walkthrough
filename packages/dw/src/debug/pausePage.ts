@@ -92,7 +92,7 @@ export async function hidePause(dw: Dw, { number, build }: ShownPage): Promise<b
  * Asks the HUD to put the page of this Pause in front again. False while another page is the panel's, or when it could not
  * be asked: the Pause is not what the user would see.
  *
- * Called when the user switched the banner off after the page went behind the Explainer button (issue 354).
+ * Called when the user switched the Note off after the page went behind the Explainer button (issue 354).
  */
 export async function raisePause(dw: Dw, number: number): Promise<boolean> {
   const { explain } = dw.paths

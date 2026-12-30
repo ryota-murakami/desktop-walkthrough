@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { Dw } from '../dw.ts'
 import { clearedFolder } from '../explain/cleared.ts'
 import { firstHeading } from '../explain/filter.ts'
+import { isNumberedTitle, numberedTitle } from '../explain/numberedTitle.ts'
 import { listedPage, pageData, pageHoldsBuild, pageHtml, pageSource, readPanel } from '../explain/panel.ts'
 import {
   isFile,
@@ -169,11 +170,10 @@ export function panelTitle(
   source: string,
 ): { title: string; given: string } {
   const heading = firstHeading(readText(source) ?? '', 'hud')
-  const numbered = `解説 ${number}`
   const known = typeof listed === 'number' || typeof listed === 'boolean' ? String(listed) : textOf(listed)
-  const title = known || heading || numbered
-  // The panel's own 解説 N, for a page with no heading the HUD shows, was given by nobody
-  const isGiven = title !== heading && (heading !== '' || title !== numbered)
+  const title = known || heading || numberedTitle(number)
+  // The panel's own ページ N, for a page with no heading the HUD shows, was given by nobody
+  const isGiven = title !== heading && (heading !== '' || !isNumberedTitle(title, number))
   return { title, given: isGiven ? title : '' }
 }
 

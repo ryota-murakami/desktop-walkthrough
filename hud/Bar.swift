@@ -308,7 +308,7 @@ final class SentenceLabel: NSView {
     // The value is the sentence followed by the mark, with nothing between them.
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
-    override func accessibilityLabel() -> String? { "ステータス" }
+    override func accessibilityLabel() -> String? { "Sentence" }
     override func accessibilityValue() -> Any? { stringValue + mark }
 }
 
@@ -367,7 +367,7 @@ extension HUD {
         // Top and bottom edges: drag either to change the bar's height
         for handle in [barTopHandle, barBottomHandle] {
             handle.onResize = { [weak self] frame in self?.resizeBarHeight(to: frame) }
-            handle.helpText = "ドラッグでバーの高さを変更"
+            handle.helpText = "ドラッグで Status bar の高さを変更"
             // A press on a button's face reaches the button, though the handle lies over the button's edge
             handle.yieldsTo = { [unowned self] in self.shownBarButtons }
         }
@@ -375,14 +375,14 @@ extension HUD {
         barGripMark.textColor = NSColor.white.withAlphaComponent(0.8)
         barGripMark.translatesAutoresizingMaskIntoConstraints = false
         barGrip.addSubview(barGripMark)
-        barGrip.helpText = "ドラッグでバーを移動"
+        barGrip.helpText = "ドラッグで Status bar を移動"
         barGrip.onDragEnd = { [weak self] in self?.handleBarMoved() }
         // Near the top of the screen the bar sticks to it while the drag goes on
         barGrip.placeWindow = { [weak self] wanted in
             guard let screen = self?.panel.screen else { return wanted }
             return LayoutRule.snappedToTop(wanted, screen: screen.frame)
         }
-        barResizeHandle.helpText = "ドラッグでバーの幅を変更"
+        barResizeHandle.helpText = "ドラッグで Status bar の幅を変更"
         // A hairline keeps the stop button visually apart from the everyday controls
         divider.wantsLayer = true
         divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.35).cgColor
@@ -887,7 +887,7 @@ extension HUD {
         }
     }
 
-    /// Settings → ステータスバー → 位置と幅 → リセット: back to Default Layout, under the menu bar of the
+    /// Settings card → Status bar → 位置と幅 → リセット: back to Default Layout, under the menu bar of the
     /// screen the bar is on, kept in the bar's three files as a chosen layout is, and the Explainer, the
     /// Mirror and a placed Dialog out from under it ({@link HUD.clearSurfaces}).
     func resetBarFrame() {
@@ -1315,7 +1315,7 @@ extension HUD {
         updateActingLabelVisibility()
         // One line for VoiceOver per refresh: silent while the HUD is hidden (never cuts off
         // "HUD を隠しました"), and a standalone give-back is held briefly so an arriving question
-        // ("確認：…") replaces it cleanly instead of cutting it off mid-speech.
+        // ("Dialog：…") replaces it cleanly instead of cutting it off mid-speech.
         let handoff = ActingRule.handoff(performing: activity == .performing, typing: lastMode == "typing")
         if hudHidden {
             pendingGiveBack = nil

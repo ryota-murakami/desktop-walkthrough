@@ -26,7 +26,7 @@ function recordWith(scratch: Scratch, second: string): string {
 
 /** A page whose marker has no partner. */
 const BROKEN = '# 二枚目\n\n<!-- hud-only -->\n閉じていない\n'
-const STAND_IN = `# 解説 2
+const STAND_IN = `# ページ 2
 
 このページは、目印（\`<!-- hud-only -->\` など）の対応が崩れているため表示できません。直したページを \`dw explain <file> --page 2\` で表示し直します。
 `

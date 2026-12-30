@@ -235,7 +235,7 @@ extension ActingCheck {
         w66.equal(hud.borderTarget, 0, "border wanted while typing during preparing")
         w66.equal(bordersOnScreen, 0, "border windows on screen while typing during preparing")
         // A draft left in the box without its keyboard waits (issue 77): its line says so
-        w66.equal(saidWhenTyping, ["ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"], "lines spoken when a draft was left while preparing")
+        w66.equal(saidWhenTyping, ["Mirror の Input box に Draft があります。画面操作は 30 秒待ちます"], "lines spoken when a draft was left while preparing")
         // Act: clear the draft
         boxText("")
         let typingCleared = reach { !exists(typingPath) && self.hud.lastMode == "running" }

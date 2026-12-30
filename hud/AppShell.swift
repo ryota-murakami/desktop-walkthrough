@@ -19,7 +19,7 @@ func installMainMenu(for hud: HUD) {
     let main = NSMenu()
     let app = NSMenu(title: "HUD")
     let own = [
-        app.addItem(withTitle: "設定…", action: #selector(HUD.openSettings), keyEquivalent: ","),
+        app.addItem(withTitle: "Settings card…", action: #selector(HUD.openSettings), keyEquivalent: ","),
         app.addItem(withTitle: "閉じる", action: #selector(HUD.closeFrontSurface), keyEquivalent: "w"),
         app.addItem(withTitle: "HUD を隠す", action: #selector(HUD.hideByMenuKey), keyEquivalent: "h"),
     ]

@@ -90,8 +90,8 @@ export async function showNote(
     keepNote(dw, ask, text)
     const frame = await frameOnScreen(dw, files, id)
     if (frame === undefined) {
-      if (!surfaceOn(dw, 'banner')) {
-        dw.err(`${offLine('dw note', ['banner'], 'the text is kept and is not on the screen')}\n`)
+      if (!surfaceOn(dw, 'note')) {
+        dw.err(`${offLine('dw note', ['note'], 'the text is kept and is not on the screen')}\n`)
         return SURFACE_OFF
       }
       dw.out('note: written, but the popup did not confirm it is on screen (HUD closed?)\n')
@@ -160,7 +160,7 @@ async function frameOnScreen(dw: Dw, { shown }: NoteFiles, id: string): Promise<
     const report = readObject(shown)
     // Switched off meanwhile: it is not before the user, whatever was reported. The switch is read after the report: read
     // before it, a press between the two would leave a Note that counts as shown (issue 377)
-    if (!surfaceOn(dw, 'banner')) return undefined
+    if (!surfaceOn(dw, 'note')) return undefined
     if (report?.['id'] === id) return frameText(report['frame'])
     if (look < LOOKS) await dw.sleep(50)
   }

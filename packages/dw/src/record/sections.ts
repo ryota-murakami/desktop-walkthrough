@@ -1,6 +1,7 @@
 import path from 'node:path'
 
 import { firstHeading, type Audience } from '../explain/filter.ts'
+import { isNumberedTitle, numberedTitle } from '../explain/numberedTitle.ts'
 import { readPlain } from '../os/files.ts'
 import { hasPage } from './entries.ts'
 
@@ -77,9 +78,9 @@ export interface TitledPage {
 export function recordedTitle(page: TitledPage, sections: Sections, audience: Audience): string {
   const title = sections.get(page.number)?.given || firstHeading(page.text, audience)
   if (title !== '') return title
-  const numbered = `解説 ${page.number}`
+  const numbered = numberedTitle(page.number)
   // The file is named after the title the HUD showed: a heading only the HUD shows is none for a Handout
   if (audience === 'handout' && firstHeading(page.text, 'hud') !== '') return numbered
   const name = path.basename(page.file, '.md').replace(/^[^-]*-/, '')
-  return name === `解説-${page.number}` ? numbered : name
+  return isNumberedTitle(name.replace('-', ' '), page.number) ? numbered : name
 }

@@ -95,12 +95,12 @@ final class MenuBarItemController: NSObject, NSMenuDelegate {
         // Summon conversation (Mirror) with message box focused
         let summonDisplay = Shortcut(packed: settings.value("mirror.summonKey"))?.display
         let mirrorHint = summonDisplay.map { "（\($0)）" } ?? ""
-        let mirrorItem = NSMenuItem(title: "会話（ミラー）を開く\(mirrorHint)", action: #selector(openMirrorTapped), keyEquivalent: "")
+        let mirrorItem = NSMenuItem(title: "Mirror を開く\(mirrorHint)", action: #selector(openMirrorTapped), keyEquivalent: "")
         mirrorItem.target = self
         menu.addItem(mirrorItem)
 
         // Open settings card
-        let settingsItem = NSMenuItem(title: "設定…", action: #selector(openSettingsTapped), keyEquivalent: "")
+        let settingsItem = NSMenuItem(title: "Settings card…", action: #selector(openSettingsTapped), keyEquivalent: "")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
@@ -111,7 +111,7 @@ final class MenuBarItemController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let aboutItem = NSMenuItem(title: "HUD について", action: #selector(aboutTapped), keyEquivalent: "")
+        let aboutItem = NSMenuItem(title: "About window", action: #selector(aboutTapped), keyEquivalent: "")
         aboutItem.target = self
         menu.addItem(aboutItem)
         // Apart from Quit, which is pressed by mistake when it lies next to another item
