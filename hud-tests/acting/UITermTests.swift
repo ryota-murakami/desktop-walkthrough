@@ -339,7 +339,7 @@ extension ActingCheck {
             let effectsPage = try? String(contentsOfFile: "explainer/effects.html", encoding: .utf8)
             try? effectsPage?.replacingOccurrences(of: "</body>", with: holding).write(toFile: effectsPagePath, atomically: true, encoding: .utf8)
             let area = hud.usableFrame(of: screen)
-            var icon: UITermFound?, caption: String?, field: String?, banner: String?, achievement: String?
+            var icon: UITermFound?, caption: String?, field: String?, clearBanner: String?, achievement: String?
             withUITerms {
                 // Act: the icon, once the menu bar has given it a place
                 icon = self.rest(at: middle(self.iconPlace(on: screen)))
@@ -389,7 +389,7 @@ extension ActingCheck {
                 var strip = self.hud.effects.rect(page, on: screen)
                 strip["title"] = "ページ 1"
                 strip["stats"] = ["✓ 読んだ Block 3/3"]
-                banner = play("banner", strip, at: middle(page))
+                clearBanner = play("banner", strip, at: middle(page))
                 let top = self.hud.effects.point(NSPoint(x: page.midX, y: page.maxY), on: screen)
                 achievement = play("toast", ["cx": top.x, "top": top.y, "title": "はじめの一歩", "desc": "最初の Block を読んだ", "points": 5],
                                    at: NSPoint(x: page.midX, y: page.maxY - 26))
@@ -401,7 +401,7 @@ extension ActingCheck {
             expect.equal(icon?.help?.hasPrefix("状態：") ?? false, true, "the state under it")
             expect.equal(caption, "Caption", "on a Caption")
             expect.equal(field, "Question field", "on the Question field")
-            expect.equal(banner, "Clear banner", "on the banner across a cleared page")
+            expect.equal(clearBanner, "Clear banner", "on the Clear banner across a cleared page")
             expect.equal(achievement, "Achievement", "on an Achievement")
         }
 

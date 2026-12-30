@@ -94,7 +94,7 @@ export async function showNote(
         dw.err(`${offLine(dw, 'dw note', ['note'], 'the text is kept and is not on the screen')}\n`)
         return SURFACE_OFF
       }
-      dw.out('note: written, but the popup did not confirm it is on screen (HUD closed?)\n')
+      dw.out('note: written, but the HUD did not confirm it is on screen (HUD closed?)\n')
       return 3
     }
     // local.tsv takes the pairs before another Note can show: of two dw note the Note shown last gives the file

@@ -11,7 +11,7 @@ import { endHud, go, readyToStart } from '../testing/walkthrough.ts'
 const switches = (scratch: Scratch, chosen: Record<string, number>): string =>
   scratch.write('settings.json', JSON.stringify(chosen))
 
-const BANNER_OFF =
+const NOTE_OFF =
   "dw note: Note is OFF in the user's settings: nothing was shown or saved. Fix: write it beside the thing with dw annotate, and go on. Do not ask the user to switch it on, unless code needs more words than that: then dw ask --note.\n"
 
 /** Every way to ask for a Note, by its name. */
@@ -24,12 +24,12 @@ const NOTES: [string, string[]][] = [
   ['--code', ['note', '合計を計算する', '--code', 'src/Cart.php:3-5', '--in', 'w-7']],
 ]
 
-// Value: protects=issue 354: no form of dw note shows a banner until the user has switched it on in the settings
+// Value: protects=issue 354: no form of dw note shows a Note until the user has switched it on in the settings
 //   fails_when=a settings.json without the switch lets one through, a form is looked at before the switch (--code would ask for
 //   a demonstration), or the refused text goes into the Record
 //   no_claim=the HUD's own look at the switch (hud-tests/acting)
 test.each(NOTES)(
-  'as installed, dw note with %s shows and saves no banner and says what to do instead',
+  'as installed, dw note with %s shows and saves no Note and says what to do instead',
   async (_form, args) => {
     // Arrange
     const { scratch } = notesAreShown('カートの合計')
@@ -37,7 +37,7 @@ test.each(NOTES)(
     // Act
     const { status, stdout, stderr } = await scratch.dw(...args)
     // Assert
-    expect([status, stdout, stderr]).toEqual([78, '', BANNER_OFF])
+    expect([status, stdout, stderr]).toEqual([78, '', NOTE_OFF])
     expect(plainNoteOf(scratch)).toBeUndefined()
     expect([scratch.read('explain/kept'), scratch.read('explain/steps/run.json')]).toEqual([
       undefined,
@@ -47,9 +47,9 @@ test.each(NOTES)(
   },
 )
 
-// Value: protects=issue 354: a settings.json that cannot be read never lets a banner through
+// Value: protects=issue 354: a settings.json that cannot be read never lets a Note through
 //   fails_when=an unreadable file counts as ON
-test('dw note shows no banner while settings.json cannot be read', async () => {
+test('dw note shows no Note while settings.json cannot be read', async () => {
   // Arrange
   const { scratch } = notesAreShown()
   scratch.write('settings.json', '{"note.on": 1')
@@ -59,10 +59,10 @@ test('dw note shows no banner while settings.json cannot be read', async () => {
   expect(status).toBe(78)
 })
 
-// Value: protects=issue 354: the agent learns at once that the user switched the banner off while it came, and that the text is kept
+// Value: protects=issue 354: the agent learns at once that the user switched the Note off while it came, and that the text is kept
 //   fails_when=dw waits its 4 s for a HUD that will not show it, or says that nothing was saved
 //   seam=a HUD that reports no Note, as one does whose switch is off
-test('a banner switched off while it comes up ends dw note at once and says that its text is in the Record', async () => {
+test('a Note switched off while it comes up ends dw note at once and says that its text is in the Record', async () => {
   // Arrange
   const scratch = noteWalkthrough()
   scratch.hud()
@@ -147,7 +147,7 @@ test('an Explainer switched off while a page comes up ends dw explain at once an
 
 // Value: protects=issue 354: 次へ is never offered for something that would not show
 //   fails_when=a Dialog goes out before the switch of its step was looked at
-test('a prepared banner, page or Pause whose surface is off is refused before anything is asked', async () => {
+test('a prepared Note, page or Pause whose surface is off is refused before anything is asked', async () => {
   // Arrange
   const { scratch } = notesAreShown()
   switches(scratch, { 'note.on': 0, 'explain.on': 0 })

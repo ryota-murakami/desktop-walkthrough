@@ -16,6 +16,17 @@ const OLD_NAMES: readonly OldName[] = [
   { pattern: /wait-user (?:--\S+ )*--read\b/, now: 'dw wait-user --next' },
   { pattern: /\bask (?:--\S+ )*--banner\b/i, now: 'dw ask --note' },
   {
+    // The Clear banner, the effect "banner" that draws it, the refused option and macOS's own .banner keep the word
+    pattern: /(?<!clear[ -]|["'.-])\bbanners?\b(?!"|'(?!s\b))/i,
+    now: 'Note',
+    only: /^(?:hud-tests\/|packages\/(?:dw|checks)\/src\/|references\/|SKILL\.md$|README\.md$)/,
+  },
+  {
+    pattern: /\bpopups?\b/i,
+    now: 'Note',
+    only: /^(?:hud\/Note.*\.swift|hud-tests\/acting\/Notes\.swift|explainer\/note\.html|packages\/dw\/src\/(?:note\/.*|usage)\.ts)$/,
+  },
+  {
     pattern: /メモ/,
     now: 'Note',
     only: /^(?:hud\/.*\.swift|packages\/dw\/src\/note\/(?!.*\.spec\.).*\.ts)$/,
@@ -40,8 +51,8 @@ const REFUSES_THE_OLD_OPTION =
 const incidentCells = /^\|[^|]*\|[^|]*\|/
 
 /**
- * Finds a name that a surface had before issue 354 in a file of today: `Prompt card` for the Dialog, `reading card` for the
- * Next dialog, `メモ` on the screen for the Note.
+ * Finds a name that a surface had once in a file of today: `Prompt card` for the Dialog, `reading card` for the Next dialog,
+ * `メモ` on the screen, `banner` and `popup` for the Note.
  *
  * Why: a thing has one name in the code, on the screen and in the manual (the owner's rule). With two the user cannot say
  * which one they mean, and the agent looks for a surface that is not there.

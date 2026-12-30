@@ -714,11 +714,11 @@ extension ActingCheck {
         }
 
         // Value: protects=issue 354: what the user agrees to stands in the Dialog whole, however wide its letters are, and the
-        //   Dialog shows with the banner and the Explainer switched off;
+        //   Dialog shows with the Note and the Explainer switched off;
         //   fails_when=the longest text dw lets through is cut (60 full-width characters, 120 of the widest Latin letter), or a
         //   switch of the text surfaces takes the question away;
         //   seam=ask.json as dw writes it; no_claim=dw's own limit (packages/dw/src/ask/ask.spec.ts)
-        report.test("W509", "the longest question stands in the Dialog whole, with the Explainer and the banner switched off") { expect in
+        report.test("W509", "the longest question stands in the Dialog whole, with the Explainer and the Note switched off") { expect in
             // Arrange
             let label = hud.dialog.label
             settings.set("explain.on", 0)

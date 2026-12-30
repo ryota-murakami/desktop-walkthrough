@@ -85,3 +85,42 @@ test('scripts/check names a line that shows a surface by another name than GLOSS
     ),
   ).toBe(namesOnTheScreen)
 })
+
+// Value: protects=issue 397: the Note is the Note in the lines of dw, in its help and in the names of the tests
+//   fails_when=a line of dw note says popup again, or a failed case names a banner that nobody finds in GLOSSARY.md
+//   why_new=the test above has the option --banner alone; no_claim=names of variables such as noteBanner
+test('scripts/check names a line that calls the Note a banner or a popup, and leaves the Clear banner and the popups of other apps alone', () => {
+  // Arrange
+  const old = repository({
+    'GLOSSARY.md': ['**Note**:'],
+    'hud-tests/acting/SwitchTests.swift': [
+      'report.test("W505", "a banner goes at once with its switch") { expect in',
+    ],
+    'packages/dw/src/debug/pause.spec.ts': [
+      "test('dw pause succeeds by the page while the banner is off', () => {})",
+    ],
+    'packages/dw/src/note/show.ts': ["dw.out('note: written, but the popup did not confirm it')"],
+  })
+  const kept = repository({
+    'GLOSSARY.md': ['_Avoid_: popup, tooltip, banner'],
+    'hud-tests/acting/UITermTests.swift': [
+      '// a Clear banner and an Achievement',
+      'play("banner", strip, at: middle(page))',
+    ],
+    'hud/DialogNotification.swift': ['completionHandler([.banner, .list])'],
+    'packages/dw/src/ask/arguments.ts': ["const GONE = 'dw ask: --banner is gone'"],
+    'references/pitfalls.md': [
+      '| It hung | A popup was open | Popups (Go to File) are separate surfaces | W1 |',
+    ],
+  })
+  // Act
+  const found = oneNameForEachSurface(old)
+  // Assert
+  expect(found).toEqual([
+    expect.stringMatching(/^hud-tests\/acting\/SwitchTests\.swift:1:.*\(now: Note\)$/),
+    expect.stringMatching(/^packages\/dw\/src\/debug\/pause\.spec\.ts:1:.*\(now: Note\)$/),
+    expect.stringMatching(/^packages\/dw\/src\/note\/show\.ts:1:.*\(now: Note\)$/),
+    RULE,
+  ])
+  expect(oneNameForEachSurface(kept)).toEqual([])
+})

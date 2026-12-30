@@ -8682,9 +8682,9 @@ Usage: dw <command> [args]
                                  or --pace), each with its diff. Ends when the last one is out. A file counts once
   diff progress                  how many files were shown, and which are left in which action
   note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H | --no-anchor] [--width N] [--keep]
-                                 show a short explanation in a popup beside what it explains: the anchor is that
+                                 show a short explanation beside what it explains: the anchor is that
                                  thing's screen rectangle (points from the top-left corner, as element bounds and
-                                 screenshots give them); the popup takes the side with room. --no-anchor: the text is
+                                 screenshots give them); the Note takes the side with room. --no-anchor: the text is
                                  about nothing on the screen (else dw says that nothing is dark). The next note without
                                  --keep replaces it. --keep: an answer to a question, which stays until the user closes
                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id,
@@ -10275,7 +10275,7 @@ async function showNote(dw, ask, wasFile, lines) {
 				dw.err(`${offLine(dw, "dw note", ["note"], "the text is kept and is not on the screen")}\n`);
 				return 78;
 			}
-			dw.out("note: written, but the popup did not confirm it is on screen (HUD closed?)\n");
+			dw.out("note: written, but the HUD did not confirm it is on screen (HUD closed?)\n");
 			return 3;
 		}
 		if (hasPairs) await readCode(dw, {
@@ -10349,7 +10349,7 @@ function frameText(frame) {
 // src/note/command.ts
 var USAGE$6 = "usage: dw note \"<markdown>\"|<file.md>|- [--title \"<title>\"] [--local <GitHub-blob-URL> <file>] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>] | --no-anchor] [--width N] [--keep | --step \"<name>\" [--place \"<File:line>\"] [--planned <file>] [--first] [--replace <n>]] | dw note --clear [<id>]";
 /**
-* `dw note "<markdown>"|<file.md>|- …`: a short explanation in a popup beside the thing it explains (selected code, a
+* `dw note "<markdown>"|<file.md>|- …`: a short explanation beside the thing it explains (selected code, a
 * button, a row).
 *
 * Why it exists: the bar holds a line, and the Explainer's page lies behind the app while the app is read. A Note puts a few

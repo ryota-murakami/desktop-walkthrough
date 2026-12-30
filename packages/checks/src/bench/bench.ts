@@ -92,7 +92,7 @@ async function setTheStage(stage: Stage): Promise<void> {
   } catch {
     await refuse(`${out} could not be made`)
   }
-  // The bench times banners, which are off as installed. The Mirror is open when a session starts, so the question has an
+  // The bench times Notes, which are off as installed. The Mirror is open when a session starts, so the question has an
   // Input box to land in
   stage.writeSettings({ 'note.on': 1, ...(options.mode === 'session' && { 'mirror.visible': 1 }) })
   const machine = path.join(process.env['HOME'] || homedir(), '.local/state/desktop-walkthrough')
