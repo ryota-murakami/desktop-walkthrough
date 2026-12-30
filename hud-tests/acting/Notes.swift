@@ -44,9 +44,9 @@ extension ActingCheck {
     @discardableResult
     private func noteOpen(_ id: String, rows: Int) -> Bool {
         reach(within: 10) {
-            let popup = self.hud.notePanel
-            return popup.openID == id && popup.rows.count == rows && popup.panel.isVisible && popup.headers[id]?.isOpen == true
-                && popup.isOpenAndPlaced
+            let notePanel = self.hud.notePanel
+            return notePanel.openID == id && notePanel.rows.count == rows && notePanel.panel.isVisible && notePanel.headers[id]?.isOpen == true
+                && notePanel.isOpenAndPlaced
         }
     }
 
@@ -75,7 +75,7 @@ extension ActingCheck {
     /// W129: the frame reported for a Note is the frame the panel rests at.
     func phaseNotes() {
         defer { clearNotes() }
-        let popup = hud.notePanel
+        let notePanel = hud.notePanel
 
         // Value: protects=issue 78: after two dw note --keep both Notes are on the HUD, in one panel: the second open
         //   (its header and its page), the first folded to its 32 pt header above it, the panel as high as the open
@@ -98,10 +98,10 @@ extension ActingCheck {
             spin(0.3)
             // Assert
             expect.equal([first, second], [true, true], "the first Note shown, then the second open")
-            expect.equal(popup.rows.map(\.id), ["k1", "k2"], "the rows from top to bottom")
-            expect.equal([popup.headers["k1"]?.isOpen, popup.headers["k2"]?.isOpen], [false, true], "open: the first, the second")
-            expect.equal([popup.headers["k1"]?.frame.minY, popup.headers["k2"]?.frame.minY], [0, 32], "the headers' tops in the panel")
-            expect.equal(popup.panel.frame.height, 188, "the panel's height: 120 of the second's page, 4, and two headers of 32")
+            expect.equal(notePanel.rows.map(\.id), ["k1", "k2"], "the rows from top to bottom")
+            expect.equal([notePanel.headers["k1"]?.isOpen, notePanel.headers["k2"]?.isOpen], [false, true], "open: the first, the second")
+            expect.equal([notePanel.headers["k1"]?.frame.minY, notePanel.headers["k2"]?.frame.minY], [0, 32], "the headers' tops in the panel")
+            expect.equal(notePanel.panel.frame.height, 188, "the panel's height: 120 of the second's page, 4, and two headers of 32")
             let shown = (try? String(contentsOfFile: "\(noteKeptDir)/k2-shown.json", encoding: .utf8)) ?? ""
             expect.isTrue(shown.contains("\"k2\""), found: "kept/k2-shown.json: \(shown)", expected: "the second Note's frame, with its id")
         }
@@ -114,31 +114,31 @@ extension ActingCheck {
         //   no_claim=the window server's delivery of a real click (no real pointer here)
         report.test("W107", "a press on a folded header opens that Note in its place and the panel keeps its top") { expect in
             // Arrange
-            let before = popup.panel.frame
+            let before = notePanel.panel.frame
             let pointer = NSPoint(x: before.minX + 100, y: before.maxY - 16)
             // Act
-            if let header = popup.headers["k1"] { press(header, from: pointer, to: pointer) }
+            if let header = notePanel.headers["k1"] { press(header, from: pointer, to: pointer) }
             let opened = noteOpen("k1", rows: 2)
-            let after = popup.panel.frame
+            let after = notePanel.panel.frame
             // Assert
             expect.equal(opened, true, "the first Note open")
-            expect.equal(popup.rows.map(\.id), ["k1", "k2"], "the rows from top to bottom")
+            expect.equal(notePanel.rows.map(\.id), ["k1", "k2"], "the rows from top to bottom")
             expect.equal([after.minX, after.maxY], [before.minX, before.maxY], "the panel's left and top edges")
-            expect.equal([after.height, popup.headers["k2"]?.frame.minY ?? -1], [168, 32 + 168 - 64 - 2], "the panel's height, the second header's top")
+            expect.equal([after.height, notePanel.headers["k2"]?.frame.minY ?? -1], [168, 32 + 168 - 64 - 2], "the panel's height, the second header's top")
 
             // Deliver the two completions separately without relying on AppKit timing.
-            let finishFirst = popup.beginFold()
-            let finishSecond = popup.beginFold()
+            let finishFirst = notePanel.beginFold()
+            let finishSecond = notePanel.beginFold()
             finishFirst()
-            expect.equal(popup.isOpenAndPlaced, false, "one fold still in flight")
+            expect.equal(notePanel.isOpenAndPlaced, false, "one fold still in flight")
             finishSecond()
-            expect.equal(popup.isOpenAndPlaced, true, "both folds finished")
+            expect.equal(notePanel.isOpenAndPlaced, true, "both folds finished")
 
             // Repeat with the actual cached rows.
-            popup.open("k2")
-            popup.open("k1")
+            notePanel.open("k2")
+            notePanel.open("k1")
             expect.equal(noteOpen("k1", rows: 2), true, "the last header pressed owns the open page")
-            expect.equal(popup.panel.frame, after, "the panel after both folds finish")
+            expect.equal(notePanel.panel.frame, after, "the panel after both folds finish")
         }
 
         // Value: protects=issue 78: a press on a header that moves under 3 pt opens the row on release, and one that
@@ -152,18 +152,18 @@ extension ActingCheck {
         //   (issue 110)
         report.test("W108", "a press that moves under 3 pt opens the row, and one that moves 3 pt drags the panel instead") { expect in
             // Arrange
-            let start = NSPoint(x: popup.panel.frame.minX + 100, y: popup.panel.frame.minY + 16)
+            let start = NSPoint(x: notePanel.panel.frame.minX + 100, y: notePanel.panel.frame.minY + 16)
             // Act: 2 pt on the second's header, then 3 pt on the first's
-            if let header = popup.headers["k2"] { press(header, from: start, to: NSPoint(x: start.x + 2, y: start.y)) }
+            if let header = notePanel.headers["k2"] { press(header, from: start, to: NSPoint(x: start.x + 2, y: start.y)) }
             let opened = noteOpen("k2", rows: 2)
-            let before = popup.panel.frame
+            let before = notePanel.panel.frame
             let top = NSPoint(x: before.minX + 100, y: before.maxY - 16)
-            if let header = popup.headers["k1"] { press(header, from: top, to: NSPoint(x: top.x, y: top.y - 3)) }
+            if let header = notePanel.headers["k1"] { press(header, from: top, to: NSPoint(x: top.x, y: top.y - 3)) }
             spin(0.3)
             // Assert
             expect.equal(opened, true, "the second Note open after a press that moved 2 pt")
-            expect.equal(popup.openID, "k2", "the open Note after a press that moved 3 pt")
-            expect.equal([popup.panel.frame.minX, popup.panel.frame.maxY], [before.minX, before.maxY - 3], "the panel's left and top edges after the 3 pt drag")
+            expect.equal(notePanel.openID, "k2", "the open Note after a press that moved 3 pt")
+            expect.equal([notePanel.panel.frame.minX, notePanel.panel.frame.maxY], [before.minX, before.maxY - 3], "the panel's left and top edges after the 3 pt drag")
         }
 
         // Value: protects=issue 78: × on the open Note closes that Note alone: its three files go, the newest Note left
@@ -178,11 +178,11 @@ extension ActingCheck {
             keepNote("k3", seq: 3, title: "三つ目", height: 80)
             let third = noteOpen("k3", rows: 3)
             // Act
-            popup.headers["k3"]?.closeButton.performClick(nil)
+            notePanel.headers["k3"]?.closeButton.performClick(nil)
             let reopened = noteOpen("k2", rows: 2)
             // Assert
             expect.equal([third, reopened], [true, true], "the third Note open, then the second")
-            expect.equal(popup.rows.map(\.id), ["k1", "k2"], "the rows left")
+            expect.equal(notePanel.rows.map(\.id), ["k1", "k2"], "the rows left")
             expect.equal(["json", "html", "shown"].map { exists("\(noteKeptDir)/k3\($0 == "shown" ? "-shown.json" : ".\($0)")") }, [false, false, false],
                          "the third Note's files")
         }
@@ -197,8 +197,8 @@ extension ActingCheck {
             // Arrange: the reading marks on, which 理解した needs
             settings.set("reading.marks", 1)
             // Act
-            popup.evaluate("window.webkit.messageHandlers.dw.postMessage({type: 'understood', id: 'k2'})")
-            let closed = reach(within: 5) { popup.rows.map(\.id) == ["k1"] }
+            notePanel.evaluate("window.webkit.messageHandlers.dw.postMessage({type: 'understood', id: 'k2'})")
+            let closed = reach(within: 5) { notePanel.rows.map(\.id) == ["k1"] }
             let opened = noteOpen("k1", rows: 1)
             // Assert
             expect.equal([closed, opened], [true, true], "the second Note closed, the first open")
@@ -215,13 +215,13 @@ extension ActingCheck {
             // Act
             plainNote("p1", seq: 4, title: "説明 1")
             let first = noteOpen("p1", rows: 2)
-            let firstRows = popup.rows.map(\.id)
+            let firstRows = notePanel.rows.map(\.id)
             plainNote("p2", seq: 5, title: "説明 2")
             let second = noteOpen("p2", rows: 2)
             // Assert
             expect.equal([first, second], [true, true], "the first and the second Note without --keep open")
-            expect.equal([firstRows, popup.rows.map(\.id)], [["k1", "p1"], ["k1", "p2"]], "the rows after each")
-            expect.equal(popup.headers["p2"]?.placeLabel.stringValue, "", "the place of the Note without --keep")
+            expect.equal([firstRows, notePanel.rows.map(\.id)], [["k1", "p1"], ["k1", "p2"]], "the rows after each")
+            expect.equal(notePanel.headers["p2"]?.placeLabel.stringValue, "", "the place of the Note without --keep")
         }
 
         // Value: protects=issue 78: VoiceOver hears a Note that arrives (Note「…」（2 件中 2）), a folded row is a button
@@ -241,7 +241,7 @@ extension ActingCheck {
             let line = reach(within: 3) { self.hud.sentenceLabel.stringValue == "古い Note「最初の質問」を閉じました" }
             clock.now += 4.1
             let back = reach(within: 3) { self.hud.sentenceLabel.stringValue == raw }
-            let folded = popup.headers["k1"]
+            let folded = notePanel.headers["k1"]
             // Assert
             expect.equal([opened, line, back], [true, true, true], "the Note open, the bar's line shown, the narration back after 4 s")
             expect.equal(spoken.contains("Note「六つ目」（2 件中 2）"), true, "the arrival in what VoiceOver heard: \(spoken)")
@@ -288,7 +288,7 @@ extension ActingCheck {
             /// What a script says of the page, as text ("" when it gave nothing within 3 s).
             func read(_ script: String) -> String {
                 var answer: String?
-                popup.evaluate(script) { value in answer = (value as? String) ?? (value as? NSNumber)?.stringValue ?? "" }
+                notePanel.evaluate(script) { value in answer = (value as? String) ?? (value as? NSNumber)?.stringValue ?? "" }
                 _ = reach(within: 3) { answer != nil }
                 return answer ?? ""
             }
@@ -297,21 +297,21 @@ extension ActingCheck {
             let rows = read("Array.from(document.querySelectorAll('#stepper-rows .step'), r => r.dataset.step + ':' + r.className.replace('step ', '')).join(' ')")
             let pageHeight = Double(read("String(Math.ceil(document.body.getBoundingClientRect().height))")) ?? 0
             let stepperHeight = Double(read("String(Math.ceil(document.getElementById('stepper').getBoundingClientRect().height))")) ?? 0
-            let fits = reach(within: 3) { abs(Double(popup.openPageFrame.height) - pageHeight) <= 2 }
-            popup.evaluate("document.querySelector('#stepper-rows [data-step=\"1\"]').click()")
+            let fits = reach(within: 3) { abs(Double(notePanel.openPageFrame.height) - pageHeight) <= 2 }
+            notePanel.evaluate("document.querySelector('#stepper-rows [data-step=\"1\"]').click()")
             let earlier = read(shown)
-            popup.evaluate("document.querySelector('#understood button').click()")
+            notePanel.evaluate("document.querySelector('#understood button').click()")
             spin(1.5)
-            let keptOpen = popup.rows.map(\.id)
-            popup.evaluate("document.getElementById('viewing-back').click()")
+            let keptOpen = notePanel.rows.map(\.id)
+            notePanel.evaluate("document.getElementById('viewing-back').click()")
             let back = read(shown)
-            popup.evaluate("document.querySelector('#understood button').click()")
-            let closed = reach(within: 5) { popup.rows.isEmpty }
+            notePanel.evaluate("document.querySelector('#understood button').click()")
+            let closed = reach(within: 5) { notePanel.rows.isEmpty }
             // Assert
             expect.equal(opened, true, "the Note of the step open in the panel")
             expect.equal(rows, "1:explained 2:explained 3:current 4:planned 5:planned", "the Stepper's rows in the web view")
             expect.equal(stepperHeight >= 120, true, "the Stepper's height: \(stepperHeight) pt for a count line and five rows of 24 pt")
-            expect.equal(fits, true, "the page in the panel as tall as the page says (\(pageHeight) pt), got \(popup.openPageFrame.height)")
+            expect.equal(fits, true, "the page in the panel as tall as the page says (\(pageHeight) pt), got \(notePanel.openPageFrame.height)")
             expect.equal(earlier, "OrderController::store の説明|ステップ 1 を表示中|true", "the text, the line and 理解した hidden after a press on step 1")
             expect.equal(keptOpen, ["s3"], "the Notes after 理解した was pressed while step 1 shows")
             expect.equal(back, "Rule::exists の説明||false", "the text, no line and 理解した shown after the way back")
@@ -332,7 +332,7 @@ extension ActingCheck {
             let opened = noteOpen("p9", rows: 1)
             let shown = reach(within: 5) { exists(noteShownPath) }
             // Act
-            popup.close("p9")
+            notePanel.close("p9")
             let gone = reach(within: 3) { !exists(noteShownPath) }
             spin(0.6)
             // Assert

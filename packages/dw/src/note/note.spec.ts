@@ -169,7 +169,7 @@ test('dw note --keep without a HUD writes the Note and ends with exit 3', async 
   // Assert
   expect([status, stdout]).toEqual([
     3,
-    'note: written, but the popup did not confirm it is on screen (HUD closed?)\n',
+    'note: written, but the HUD did not confirm it is on screen (HUD closed?)\n',
   ])
   expect(keptNotesOf(scratch).map(({ note }) => note.title)).toEqual(['HUD なし'])
 })

@@ -1,5 +1,5 @@
-// Acting checks of the two switches of the surfaces with text to read (issue 354): `note.on`, the banner (a Note), and
-// `explain.on`, the Explainer (W505 to W508, W516, W517), and of the user's yes to the banner for one walkthrough (W511 to
+// Acting checks of the two switches of the surfaces with text to read (issue 354): `note.on`, the Note, and
+// `explain.on`, the Explainer (W505 to W508, W516, W517), and of the user's yes to the Note for one walkthrough (W511 to
 // W514). The real HUD: a switch moves as the Settings card moves it, and the panels are read in the same turn of the run
 // loop, before any tick of the HUD.
 import AppKit
@@ -7,7 +7,7 @@ import AppKit
 
 extension ActingCheck {
     func phaseSwitches() {
-        let banner = hud.notePanel.panel, explainer = hud.explainer
+        let noteWindow = hud.notePanel.panel, explainer = hud.explainer
         Session.stop(false)
         Session.endAct()
         clearNotes()
@@ -25,26 +25,26 @@ extension ActingCheck {
             hud.refresh()
         }
 
-        // Value: protects=issue 354: a banner on the screen goes the moment its switch is off, nothing brings one while it is
+        // Value: protects=issue 354: a Note on the screen goes the moment its switch is off, nothing brings one while it is
         //   off, and the same one is back with the switch;
-        //   fails_when=the panel waits for the next tick, a banner that arrives comes up, or the switch loses the open one;
+        //   fails_when=the panel waits for the next tick, a Note that arrives comes up, or the switch loses the open one;
         //   seam=kept/<id>.json as dw note --keep writes it;
         //   no_claim=dw's own refusal (packages/dw/src/session/surfaces.spec.ts)
-        report.test("W505", "a banner goes at once with its switch, none comes while it is off, and it is back with it") { expect in
+        report.test("W505", "a Note goes at once with its switch, none comes while it is off, and it is back with it") { expect in
             // Arrange
             keepNote("s1", seq: 1, title: "合計")
-            let shown = reach(within: 10) { banner.isVisible }
+            let shown = reach(within: 10) { noteWindow.isVisible }
             // Act
             settings.set("note.on", 0)
-            let afterOff = banner.isVisible
+            let afterOff = noteWindow.isVisible
             keepNote("s2", seq: 2, title: "送料")
             spin(0.6)
-            let whileOff = banner.isVisible
+            let whileOff = noteWindow.isVisible
             settings.set("note.on", 1)
-            let back = reach(within: 10) { banner.isVisible && self.hud.notePanel.openID == "s2" }
+            let back = reach(within: 10) { noteWindow.isVisible && self.hud.notePanel.openID == "s2" }
             // Assert
             expect.equal([shown, afterOff, whileOff, back], [true, false, false, true], "on the screen: shown, switched off, one arrived, switched on")
-            expect.equal(hud.notePanel.rows.map(\.id), ["s1", "s2"], "the banners there are")
+            expect.equal(hud.notePanel.rows.map(\.id), ["s1", "s2"], "the Notes there are")
             clearNotes()
         }
 
@@ -92,7 +92,7 @@ extension ActingCheck {
         // Value: protects=issue 354: the user finds both switches at the top of their section, and no second one for the
         //   Explainer that would undo the first;
         //   fails_when=a row is missing or Explainer を表示 is back
-        report.test("W508", "the Settings card has the Explainer's and the banner's switch first under 説明, and no other one for the panel") { expect in
+        report.test("W508", "the Settings card has the Explainer's and the Note's switch first under 説明, and no other one for the panel") { expect in
             // Arrange
             hud.toggleSettings()
             reach { self.hud.settingsCard.isOpen }
@@ -110,14 +110,14 @@ extension ActingCheck {
         }
 
         /// Put the question of `dw ask --note` on the HUD.
-        func openBannerQuestion(_ id: String) {
+        func openNoteQuestion(_ id: String) {
             try? #"{"id":"\#(id)","text":"コードの横に Note も出しますか","ok":"出す","no":"出さない","icon":"❓","buttons":[],"grants":"note.on"}"#
                 .write(toFile: dialogPath, atomically: true, encoding: .utf8)
             hud.refresh()
             spin(NSEvent.doubleClickInterval + 0.1)
         }
         func pressYes(_ id: String) {
-            openBannerQuestion(id)
+            openNoteQuestion(id)
             hud.dialogOKTapped()
         }
         func beginWalkthrough(_ name: String) {
@@ -125,12 +125,12 @@ extension ActingCheck {
             try? "\(name)\n".write(toFile: walkthroughPath, atomically: true, encoding: .utf8)
         }
 
-        // Value: protects=issue 354: 出す to `dw ask --note` switches the banner on for this walkthrough alone, and the user's own
+        // Value: protects=issue 354: 出す to `dw ask --note` switches the Note on for this walkthrough alone, and the user's own
         //   press on the switch stays
         //   fails_when=the yes outlives the walkthrough (also when its file could not be removed), comes after the answer (the
         //   agent's next command reads it off), or takes back a switch the user moved since
         //   seam=ask.json as dw writes it, note-granted and watch.gen changed as a start and an end do; no_claim=dw's side
-        report.test("W511", "出す switches the banner on until the walkthrough ends, and a press on the switch itself lasts") { expect in
+        report.test("W511", "出す switches the Note on until the walkthrough ends, and a press on the switch itself lasts") { expect in
             // Arrange
             settings.set("note.on", 0)
             beginWalkthrough("w511-a")
@@ -166,10 +166,10 @@ extension ActingCheck {
             expect.equal(settings.isOn("note.on"), true, "the switch the user moved since")
         }
 
-        // Value: protects=issue 354: a banner the user switches on in the middle comes also while the agent waits for them
+        // Value: protects=issue 354: a Note the user switches on in the middle comes also while the agent waits for them
         //   fails_when=nobody tells the idle agent, it is told twice, before the switch has settled, or although its dw said it
         //   seam=surfaces-told as dw keeps it, the Bridge's state file; no_claim=what the agent then shows (skill-eval)
-        report.test("W512", "an idle agent is told once that the user switched the banner on, one whose dw said it is not") { expect in
+        report.test("W512", "an idle agent is told once that the user switched the Note on, one whose dw said it is not") { expect in
             // Arrange
             let clock = hud.actingClock
             var now: TimeInterval = 5_000
@@ -207,10 +207,10 @@ extension ActingCheck {
                          "messages: during a turn, after its dw said it, half a second after a press, later")
         }
 
-        // Value: protects=issue 354: the agent hears 出す only when the banner is on
+        // Value: protects=issue 354: the agent hears 出す only when the Note is on
         //   fails_when=the yes goes out although the switch could not be moved, so that the agent's next dw note is refused
         //   seam=a folder in the place of note-granted; no_claim=a full disk
-        report.test("W513", "出す that could not switch the banner on is not sent, and the Dialog stays") { expect in
+        report.test("W513", "出す that could not switch the Note on is not sent, and the Dialog stays") { expect in
             // Arrange
             settings.set("note.on", 0)
             beginWalkthrough("w513")
@@ -227,11 +227,11 @@ extension ActingCheck {
                          "the switch, the Dialog's file, the Dialog on the HUD")
         }
 
-        // Value: protects=issue 354: 出す switches the banner on whenever the agent hears it
+        // Value: protects=issue 354: 出す switches the Note on whenever the agent hears it
         //   fails_when=the yes goes out while the switch stays off: for a question that dw has just replaced, or beside a grant of
         //   an earlier walkthrough that could not be taken back, which dw does not count
         //   seam=ask.json replaced between two refreshes, the earlier grant left in place; no_claim=dw's side
-        report.test("W514", "出す switches the banner on for a question that was just replaced, and beside an earlier walkthrough's yes") { expect in
+        report.test("W514", "出す switches the Note on for a question that was just replaced, and beside an earlier walkthrough's yes") { expect in
             // Arrange
             settings.set("note.on", 0)
             beginWalkthrough("w514-a")
@@ -244,7 +244,7 @@ extension ActingCheck {
             }
             func grantedIn() -> String { (try? String(contentsOfFile: noteGrantPath, encoding: .utf8)) ?? "" }
             // Act: another Dialog takes the file's place before the next refresh
-            openBannerQuestion("w514-1")
+            openNoteQuestion("w514-1")
             try? #"{"id":"w514-2","text":"続けますか","ok":"続ける","no":"キャンセル","icon":"❓","buttons":[]}"#
                 .write(toFile: dialogPath, atomically: true, encoding: .utf8)
             hud.dialogOKTapped()
@@ -258,7 +258,7 @@ extension ActingCheck {
             expect.equal([first, grantedIn()], ["w514-a\n", "w514-b\n"], "the walkthrough each yes counts for")
         }
 
-        // Value: protects=issue 366: 出さない leaves the banner off, also when a crash cut an earlier 出す to the same question off after
+        // Value: protects=issue 366: 出さない leaves the Note off, also when a crash cut an earlier 出す to the same question off after
         //   the switch had moved; the user's own ON stays
         //   fails_when=the switch of a yes that the agent never heard stays on after a no, or a no moves what the user set
         //   seam=grantNote called as the press that was cut off calls it; no_claim=the crash itself
@@ -273,7 +273,7 @@ extension ActingCheck {
                 settings.set("note.on", 1)
             }
             func pressNo(_ id: String) {
-                openBannerQuestion(id)
+                openNoteQuestion(id)
                 hud.dialogNoTapped()
             }
             // Act: a yes that was cut off, then a no
@@ -287,23 +287,23 @@ extension ActingCheck {
             expect.equal([wasGranted, afterNo, settings.isOn("note.on")], [true, false, true], "the switch: cut off, after 出さない, set by the user")
         }
 
-        // Value: protects=issue 354: a banner that comes back with its switch can be read and closed, whatever moved meanwhile
+        // Value: protects=issue 354: a Note that comes back with its switch can be read and closed, whatever moved meanwhile
         //   fails_when=it returns to a place that the Status bar or a layout has taken since, where its header is out of reach
         //   seam=the hidden panel put under the top edge of the screen, as a bar that moved there leaves it; no_claim=every layout
-        report.test("W516", "a banner that returns with its switch stands inside the area that the bar leaves free") { expect in
+        report.test("W516", "a Note that returns with its switch stands inside the area that the bar leaves free") { expect in
             // Arrange
             keepNote("w516", seq: 1, title: "合計")
-            let shown = reach(within: 10) { banner.isVisible && self.hud.notePanel.isOpenAndPlaced }
+            let shown = reach(within: 10) { noteWindow.isVisible && self.hud.notePanel.isOpenAndPlaced }
             guard let screen = NSScreen.main else { return expect.isTrue(false, found: "no display", expected: "the built-in display") }
             let usable = hud.usableFrame(of: screen)
             settings.set("note.on", 0)
-            banner.setFrameOrigin(NSPoint(x: banner.frame.minX, y: screen.frame.maxY - banner.frame.height))
-            let wasOutside = !usable.contains(banner.frame)
+            noteWindow.setFrameOrigin(NSPoint(x: noteWindow.frame.minX, y: screen.frame.maxY - noteWindow.frame.height))
+            let wasOutside = !usable.contains(noteWindow.frame)
             // Act
             settings.set("note.on", 1)
             // Assert
-            expect.equal([shown, wasOutside, banner.isVisible], [true, true, true], "shown, under the top edge while off, back")
-            expect.isTrue(usable.contains(banner.frame), found: "the banner at \(banner.frame)", expected: "inside \(usable)")
+            expect.equal([shown, wasOutside, noteWindow.isVisible], [true, true, true], "shown, under the top edge while off, back")
+            expect.isTrue(usable.contains(noteWindow.frame), found: "the Note at \(noteWindow.frame)", expected: "inside \(usable)")
             clearNotes()
         }
 

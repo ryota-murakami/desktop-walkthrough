@@ -521,12 +521,12 @@ async function shownWith(switches: Record<string, number>, ...more: string[]) {
 }
 
 // Value: protects=issue 354: a Pause is explained on what the user left switched on, and the page is in front when it is alone
-//   fails_when=the banner comes while it is off, a page alone is hidden behind the Explainer button, or a page is made for an
+//   fails_when=the Note comes while it is off, a page alone is hidden behind the Explainer button, or a page is made for an
 //   Explainer that is off
 //   no_claim=how the HUD draws them
-test('dw debug show explains a Pause on the page alone, in front, while the banner is off, and on the banner alone while the Explainer is off', async () => {
+test('dw debug show explains a Pause on the page alone, in front, while the Note is off, and on the Note alone while the Explainer is off', async () => {
   // Act
-  const [asInstalled, both, bannerAlone] = await Promise.all([
+  const [asInstalled, both, noteAlone] = await Promise.all([
     shownWith({}),
     shownWith({ 'note.on': 1 }),
     shownWith({ 'note.on': 1, 'explain.on': 0 }),
@@ -534,7 +534,7 @@ test('dw debug show explains a Pause on the page alone, in front, while the bann
   // Assert
   expect(asInstalled).toMatchObject({ status: 0, pages: 1, hasNote: false, asked: undefined })
   expect(both).toMatchObject({ status: 0, pages: 1, hasNote: true, asked: 'hide-pause' })
-  expect(bannerAlone).toMatchObject({ status: 0, pages: 0, hasNote: true })
+  expect(noteAlone).toMatchObject({ status: 0, pages: 0, hasNote: true })
 })
 
 // Value: protects=issue 354: with nothing to show a Pause on, the agent gets the place, the meaning and the values to write itself
@@ -552,11 +552,11 @@ test('dw debug show hands the agent the place, meaning and values of a Pause whi
   expect(noPage.output).toContain("dw debug show: Note is OFF in the user's settings")
 })
 
-// Value: protects=issue 354: a banner switched off while the Pause is being shown leaves the user the page, in front
+// Value: protects=issue 354: a Note switched off while the Pause is being shown leaves the user the page, in front
 //   fails_when=the switches count as they were at the start: the page goes behind the Explainer button for a Note that is refused,
 //   and nothing is on the screen
-//   seam=the HUD switches the banner off as it draws the page; no_claim=the panel itself
-test('dw debug show brings the page in front when the banner is switched off while the Pause comes up', async () => {
+//   seam=the HUD switches the Note off as it draws the page; no_claim=the panel itself
+test('dw debug show brings the page in front when the Note is switched off while the Pause comes up', async () => {
   // Arrange
   const debugging = await DebugWalkthrough.paused()
   const { scratch, meaning } = debugging
@@ -571,8 +571,8 @@ test('dw debug show brings the page in front when the banner is switched off whi
   expect(debugging.newestPage()).not.toContain('ステップ 1')
 })
 
-// Value: protects=issue 354: with the banner alone, one switched off during the read of the IDE still gets the agent the Pause
-//   fails_when=the agent hears that the banner is off and has neither the place nor the values
+// Value: protects=issue 354: with the Note alone, one switched off during the read of the IDE still gets the agent the Pause
+//   fails_when=the agent hears that the Note is off and has neither the place nor the values
 //   seam=the HUD switches both off as it draws the page
 test('dw debug show prints the Pause when the last surface is switched off while it comes up', async () => {
   // Arrange

@@ -739,7 +739,7 @@ test.each([
 
 // Value: protects=issue 354: a question as long as two lines hold is asked, and with both surfaces off too
 //   fails_when=the limit is one short, or a switch that is off takes the question away
-test('dw ask shows a question of 60 characters while the Explainer and the banner are off', async () => {
+test('dw ask shows a question of 60 characters while the Explainer and the Note are off', async () => {
   // Arrange
   const { scratch } = dialogWalkthrough()
   scratch.write('settings.json', '{"explain.on": 0, "note.on": 0}')

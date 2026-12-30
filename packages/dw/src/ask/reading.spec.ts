@@ -533,9 +533,9 @@ test('a wait of 3 s and the note after it count under dw only what came after th
 })
 
 // Value: protects=issue 354: the Dialog of a step is as short as any other, and speaks of no Note that the user switched off
-//   fails_when=a long name of a step makes the Dialog higher than its text has room for, or the step of a banner that is off
+//   fails_when=a long name of a step makes the Dialog higher than its text has room for, or the step of a Note that is off
 //   is named
-test('dw wait-user --next --step cuts a long name of a step, and is refused while the banner is off', async () => {
+test('dw wait-user --next --step cuts a long name of a step, and is refused while the Note is off', async () => {
   // Arrange
   const { scratch } = notesAreShown('注文の検証')
   await scratch.dw('note', '一つ目', '--step', '長'.repeat(200))

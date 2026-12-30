@@ -225,7 +225,7 @@ test('a prepared dw pause after Stop or a message exits 130 or 76 and sends the 
 
 // Value: protects=issue 354: a prepared Pause whose page is all there is counts as shown
 //   fails_when=dw pause waits for the receipt of a Note that never comes, and ends with 4
-test('dw pause succeeds by the page while the banner is off', async () => {
+test('dw pause succeeds by the page while the Note is off', async () => {
   // Arrange
   const debugging = await DebugWalkthrough.attached()
   debugging.pauses()

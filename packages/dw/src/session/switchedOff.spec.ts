@@ -1,3 +1,4 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, test, vi } from 'vitest'
@@ -28,6 +29,7 @@ vi.mock('node:fs', async (original) => {
 
 const { confirmPage } = await import('../explain/show.ts')
 const { note } = await import('../note/command.ts')
+const { annotate } = await import('../annotate/command.ts')
 
 // Value: protects=issue 377: a page that the HUD reported right after the user switched the Explainer off does not count as shown
 //   fails_when=dw looks at the switch, then at the report, and takes a report that came after the switch for a page on the screen
@@ -78,3 +80,31 @@ test.each([1, 2, 3, 4])(
     expect(printed()).toContain('the text is kept and is not on the screen')
   },
 )
+
+// Value: protects=issue 399: the agent hears after how many Annotations the user wrote, and does not take one they saw for unseen
+//   fails_when=dw looks at the receipt, then at the messages, and counts by a receipt from before the words that came up
+//   why_new=annotate.spec.ts meets this moment once in many runs
+//   seam=the words and the message come right after dw has read the settings, which it does between the two; no_claim=what is drawn
+test('a message that comes right after the first words of dw annotate came up is said to come after 1 of 2 Annotations', async () => {
+  // Arrange
+  const scratch = noteWalkthrough()
+  scratch.hud()
+  scratch.write('settings.json', JSON.stringify({ 'annotation.on': 1 }))
+  const { dw, printed } = scratch.call()
+  const requests = scratch.at('bridge/annotate')
+  meanwhile.act = () => {
+    const request = existsSync(requests) && readdirSync(requests).find((name) => name.endsWith('.json'))
+    if (!request) return
+    meanwhile.act = () => {}
+    const { id } = JSON.parse(readFileSync(path.join(requests, request), 'utf8'))
+    const receipt = { id, drawn: 1, written: 0, missing: [], state: 'writing' }
+    scratch.write(`bridge/annotate-shown/${id}.json`, JSON.stringify(receipt))
+    scratch.write('bridge/inbox.jsonl', '{"text":"そこは?"}\n')
+  }
+  const places = scratch.write('places.md', '@"Save"\n保存はここです\n@300,400,84,26\nこの列で並べ替えます\n')
+  // Act
+  const status = await annotate(dw, [places])
+  // Assert
+  expect(status).toBe(76)
+  expect(printed()).toContain('after 1 of 2 Annotations')
+})

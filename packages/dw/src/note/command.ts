@@ -25,7 +25,7 @@ const USAGE =
   'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--local <GitHub-blob-URL> <file>] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>] | --no-anchor] [--width N] [--keep | --step "<name>" [--place "<File:line>"] [--planned <file>] [--first] [--replace <n>]] | dw note --clear [<id>]'
 
 /**
- * `dw note "<markdown>"|<file.md>|- …`: a short explanation in a popup beside the thing it explains (selected code, a
+ * `dw note "<markdown>"|<file.md>|- …`: a short explanation beside the thing it explains (selected code, a
  * button, a row).
  *
  * Why it exists: the bar holds a line, and the Explainer's page lies behind the app while the app is read. A Note puts a few
