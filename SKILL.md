@@ -107,8 +107,8 @@ A walkthrough about code (what a program does, a pull request, a debugger, a lan
    - In the middle, when the user says that they do not follow or want more (`分からない`, `じっくり説明して`).
 
    出す switches it ON until this walkthrough ends. After 出さない ask again only when they say so anew.
-2. **The user switches it ON themselves**, at any moment: the next `$DW` says `settings: Note ON`, or `[HUD] Settings card の「Note」を ON にしました` arrives while you wait. Ask nothing. Put a Note beside the lines you explain at that moment, then go on with both.
-3. **With both ON** write the Annotation first, then show the Note: it opens beside the words. The Annotation says in a few words what the line does, and the Note beside it in one to three sentences why it is so and what breaks without it. A Note is read at the user's pace: `$DW wait-user --next --step` before the next one. With Note OFF go on by yourself, as always.
+2. **The user switches it ON themselves**, at any moment: the next `$DW` says `settings: Note ON`, or `[HUD] Settings card の「Note」を ON にしました` arrives while you wait. Ask nothing. Put a Note beside the lines you explain at that moment, then go on with both, or with the Note alone while Annotation is OFF.
+3. **With Note and Annotation ON** write the Annotation first, then show the Note: it opens beside the words. The Annotation says in a few words what the line does, and the Note beside it in one to three sentences why it is so and what breaks without it. A Note is read at the user's pace: `$DW wait-user --next --step` before the next one. With Note OFF go on by yourself, as always.
 
 **Code in an editor.** When the user follows code in the app itself:
 
