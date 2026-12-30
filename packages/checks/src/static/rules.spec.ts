@@ -218,9 +218,7 @@ test('scripts/check names a skill that is no link to SKILL.md, a link to another
   write(copied, { 'skills/dw/SKILL.md': '# Manual\n' })
   // Act and assert
   expect(skillManual(linked('../../SKILL.md', '# Manual\n'))).toEqual([])
-  expect(skillManual(copied)).toEqual([
-    'skills/dw/SKILL.md must be a symlink to ../../SKILL.md',
-  ])
+  expect(skillManual(copied)).toEqual(['skills/dw/SKILL.md must be a symlink to ../../SKILL.md'])
   expect(skillManual(linked('../../README.md', '# Manual\n'))).toEqual([
     "skills/dw/SKILL.md points to '../../README.md' (must be '../../SKILL.md')",
   ])
