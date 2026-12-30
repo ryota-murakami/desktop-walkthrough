@@ -55,6 +55,8 @@ enum AnnotationLookResult: Equatable {
     case gone
 
     var isInSight: Bool { if case .at = self { true } else { false } }
+    /// Where it is, nil while it is not in sight.
+    var place: CGRect? { if case .at(let place) = self { place } else { nil } }
 }
 
 /// Where the stage finds things. The acting check puts its own in place.
@@ -176,6 +178,10 @@ private final class AnnotationPlayer {
     var lookups: [Int: Lookup] = [:]
     /// A look at the next target is under way, and it was found out of view: it is scrolled once the words before were read.
     var isLooking = false, needsScroll = false
+    /// Where the parts that are still to come have their targets, as far as it is known, and the things that were found there.
+    var ahead: [Int: CGRect] = [:], thingsAhead: [Int: ScreenTarget] = [:]
+    /// The parts that were asked for, and how many of those questions have no answer yet.
+    var asksAhead: Set<Int> = [], unanswered = 0
     /// Two pictures of its window are compared, the second one was asked for, and since when the part that is next waits for it.
     var isComparing = false, hasAsked = false
     var comparesSince: (index: Int, at: Date)?
@@ -259,6 +265,10 @@ final class AnnotationStage {
     /// that came in front.
     private let work = DispatchQueue(label: "annotation.targets", qos: .userInteractive)
     private let looks = DispatchQueue(label: "annotation.looks", qos: .userInteractive)
+    /// The targets of the parts to come are found beside the next one, which must not wait for them.
+    private let others = DispatchQueue(label: "annotation.others", qos: .userInitiated)
+    /// How long the first block waits for the places of those that come after it, in seconds.
+    private static let longestWait = 0.6
 
     private final class StageView: NSView {
         override var isFlipped: Bool { true }
@@ -391,6 +401,7 @@ final class AnnotationStage {
             // What was looked up or looked at for the attempt before comes to nothing (`find`, `begin`)
             if player.attempt != attempt {
                 (player.lookups, player.next, player.isLooking, player.needsScroll, player.goneParts, player.comparesSince) = ([:], 0, false, false, [], nil)
+                (player.ahead, player.thingsAhead, player.asksAhead, player.unanswered) = ([:], [:], [], 0)
             }
             player.attempt = attempt
             player.shot = shot ?? player.shot
@@ -592,6 +603,7 @@ final class AnnotationStage {
         if let shown = player.current { write(shown, of: player, now) }
         guard !player.isEnded else { return }
         let parts = player.script.parts
+        lookAhead(player)
         guard player.next < parts.count else {
             if player.isRead, player.receipt.state != "done" {
                 player.receipt.state = "done"
@@ -621,7 +633,63 @@ final class AnnotationStage {
             } else { miss(player, why.rawValue, near) }
         case .found(let hold, let target):
             guard isFree else { return }
+            // The first block of a script keeps off the names that come later: they are looked up as it begins. The words of an
+            // answer are waited for, and take what is known
+            if player.source == .script, player.next == 0, player.unanswered > 0, player.clock < Self.longestWait { return }
             begin(player, hold, target, now)
+        }
+    }
+
+    /// Find out where the parts after the next one have their targets, so that no block stands on the name that another one
+    /// explains (issue 378). Each is asked for once: a search by name reads a whole window.
+    private func lookAhead(_ player: AnnotationPlayer) {
+        for index in player.script.parts.indices.dropFirst(player.next + 1) where player.asksAhead.insert(index).inserted {
+            let attempt = player.attempt, world = world
+            player.unanswered += 1
+            func found(_ place: CGRect?, _ thing: ScreenTarget? = nil) {
+                guard player.attempt == attempt else { return }
+                player.unanswered -= 1
+                (player.ahead[index], player.thingsAhead[index]) = (place, thing)
+                run()
+            }
+            switch player.script.parts[index].target {
+            case nil: found(nil)
+            case .rectangle(let place): found(place)
+            case .pixel(let pixel): found(place(of: pixel, in: player.shot)?.frame)
+            case .block(let page, let block): showBlock(page, block, false) { found($0.place) }
+            case .listed(let ref):
+                let find = world.list(player.receipt.id)
+                others.async {
+                    let result = find(ref)
+                    var place: CGRect?, thing: ScreenTarget?
+                    if case .menu(let title) = result { place = title }
+                    if case .element(let element) = result { (place, thing) = (world.look(element).result.place, element) }
+                    DispatchQueue.main.async { found(place, thing) }
+                }
+            case .named(let name, let nth):
+                let window = player.window
+                others.async {
+                    let thing = try? world.find(name, nth, window).get(), place = thing.flatMap { world.look($0).result.place }
+                    DispatchQueue.main.async { found(place, thing) }
+                }
+            }
+        }
+    }
+
+    /// Look again where the parts to come have their targets, right before the next one is looked at: a page may have scrolled.
+    private func lookAheadAgain(_ player: AnnotationPlayer) {
+        let world = world, attempt = player.attempt, things = player.thingsAhead.filter { $0.key > player.next }
+        for index in player.asksAhead where index > player.next {
+            guard player.script.parts.indices.contains(index), case .block(let page, let block) = player.script.parts[index].target else { continue }
+            showBlock(page, block, false) { if player.attempt == attempt { player.ahead[index] = $0.place } }
+        }
+        guard !things.isEmpty else { return }
+        work.async {
+            let places = things.mapValues { world.look($0).result.place }
+            DispatchQueue.main.async {
+                guard player.attempt == attempt else { return }
+                for (index, place) in places { player.ahead[index] = place }
+            }
         }
     }
 
@@ -755,6 +823,7 @@ final class AnnotationStage {
         guard player.clock >= player.due - lead || player.current == nil else { return }
         let part = player.script.parts[player.next], index = player.next, scrolls = player.needsScroll
         let attempt = player.attempt
+        lookAheadAgain(player)
         let take: (AnnotationHold, AnnotationLookResult) -> Void = { [weak self, weak player] hold, result in
             guard let self, let player, player.attempt == attempt else { return }
             player.isLooking = false
@@ -843,8 +912,10 @@ final class AnnotationStage {
             around = thing.around.map { $0.offsetBy(dx: target.minX - thing.frame.minX, dy: target.minY - thing.frame.minY) }
         }
         let isPartWhole = player.isWhole || index < player.script.parts.count - 1
-        let atDot = target == nil ? player.dotAt : nil
-        guard let (place, columns, inTheWay) = room(for: player.words(index, isWhole: isPartWhole), isWhole: isPartWhole, beside: anchor, of: player, around: around, at: atDot) else {
+        // What the page took along with this scroll is somewhere else by now, and is looked at again before the next one
+        if followsScroll { for (index, part) in player.script.parts.enumerated() where player.thingsAhead[index] != nil || part.isBlock { player.ahead[index] = nil } }
+        guard let (place, columns, inTheWay) = room(for: player.words(index, isWhole: isPartWhole), isWhole: isPartWhole, beside: anchor, hasTarget: target != nil,
+                                                    of: player, around: around) else {
             miss(player, "noPlace", [])
             return
         }
@@ -908,10 +979,11 @@ final class AnnotationStage {
 
     /// A place for words beside a target, and the width they are broken at.
     ///
+    /// @param target - What they stand beside; without a target of their own, where the dot is.
     /// @param around - Texts and buttons near the target, which stay in view where there is a place that leaves them free.
-    /// @param dot - Where the dot waits, for words without a target: they unfold around it when there is room.
-    /// @returns Also the Annotations of this script that stand there: they were read, and make room.
-    private func room(for words: [String], isWhole: Bool, beside target: CGRect, of player: AnnotationPlayer, around: [CGRect], at dot: CGPoint?)
+    /// @returns Also the Annotations of this script that stand there, on the target or on the line to it: they were read, and
+    ///   make room.
+    private func room(for words: [String], isWhole: Bool, beside target: CGRect, hasTarget: Bool, of player: AnnotationPlayer, around: [CGRect])
         -> (place: CGRect, columns: Double, inTheWay: [ShownAnnotation])? {
         let options: [(columns: Double, size: CGSize)]
         if isWhole {
@@ -939,10 +1011,17 @@ final class AnnotationStage {
         let last = own.last { $0.targetTo == target }
         let sizes = options.map(\.size), area = area(), page = page()
         func place(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: sizes, target: target, area: area, taken: taken, texts: around, last: last?.place(at: now)) }
+        // The other Annotations of this script: those that stand, and those that come later
+        let standing = own.filter { $0 !== last }
+        let crowd = AnnotationCrowd(
+            targets: (standing.compactMap { $0.target(at: now) } + player.ahead.filter { $0.key > player.next }.map(\.value)).filter { $0 != target },
+            blocks: hasTarget ? standing.map { $0.place(at: now) } : [],
+            lines: standing.compactMap { one in one.target(at: now).flatMap { AnnotationRule.line(from: one.place(at: now), to: $0) } })
         let isInPage = page?.contains(CGPoint(x: target.midX, y: target.midY)) == true
-        let free = fixed + own.filter { $0 !== last }.map { $0.place(at: now) }
-        // Where words of this answer stand already, the next ones find a place beside them
-        if let dot, own.isEmpty {
+        let free = fixed + standing.map { $0.place(at: now) }
+        // Words without a target unfold around the dot when there is room. Where words of this answer stand already, the next
+        // ones find a place beside them
+        if !hasTarget, let dot = player.dotAt, own.isEmpty {
             for option in options where option.size.width.isFinite {
                 let frame = CGRect(origin: CGPoint(x: dot.x - (AnnotationLook.inset + AnnotationLook.dotBehind) * look.zoom, y: dot.y - AnnotationLook.height / 2 * look.zoom), size: option.size)
                 // Not beside the pointer's rest: no pointer goes to words without a target. On the surface that the user asked
@@ -952,9 +1031,14 @@ final class AnnotationStage {
         }
         // Off the Explainer where that is possible. In a row of buttons the words of the ones before are what stands in the way
         // An answer is always shown: over a surface of the HUD it can be read, and nowhere it cannot
-        guard let found = (page.flatMap { isInPage ? nil : place(free + [$0]) }) ?? place(free) ?? place(fixed)
-                ?? (player.source == .answer ? place(others) ?? place([]) : nil) else { return nil }
-        return (found.frame, options[found.size].columns, own.filter { $0.place(at: now).intersects(found.frame) })
+        let takens = (page.map { isInPage ? [] : [free + [$0]] } ?? []) + [free]
+        guard let found = AnnotationRule.place(sizes: sizes, target: target, area: area, takens: takens, texts: around, last: last?.place(at: now), crowd: crowd)
+                ?? place(fixed) ?? (player.source == .answer ? place(others) ?? place([]) : nil) else { return nil }
+        let inTheWay = own.filter { one in
+            let block = one.place(at: now)
+            return block.intersects(found.frame) || hasTarget && one !== last && AnnotationRule.isInTheWay(block, of: target, wordsAt: found.frame)
+        }
+        return (found.frame, options[found.size].columns, inTheWay)
     }
 
     /// Bring the words of the current Annotation as far as the clock is.

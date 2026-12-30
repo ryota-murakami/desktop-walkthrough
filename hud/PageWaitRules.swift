@@ -28,7 +28,8 @@ final class PageWaits {
     static let mostInVain = 4
 
     private let lock = NSLock()
-    private var inVain: [Int: Int] = [:]
+    /// The whole waits in vain at each window, and when the last one that counted was over.
+    private var inVain: [Int: (count: Int, until: Double)] = [:]
     private let clock: () -> Double
     private let pause: () -> Void
 
@@ -37,7 +38,7 @@ final class PageWaits {
     }
 
     /// Whether a window that says nothing may still have something to say.
-    func isWorthAWait(_ window: Int) -> Bool { lock.withLock { inVain[window, default: 0] < Self.mostInVain } }
+    func isWorthAWait(_ window: Int) -> Bool { lock.withLock { (inVain[window]?.count ?? 0) < Self.mostInVain } }
 
     /// Look at a window until its page says what is on it, or the time is over.
     ///
@@ -63,7 +64,12 @@ final class PageWaits {
         left = max(0, left - (clock() - began))
         // A wait that an earlier window of the search cut short says nothing about this one
         lock.withLock {
-            if seen.hasPage { inVain[window] = nil } else if !seen.isThere, isWhole { inVain[window, default: 0] += 1 }
+            if seen.hasPage {
+                inVain[window] = nil
+            } else if !seen.isThere, isWhole, began >= inVain[window]?.until ?? began {
+                // Two names of one script are looked for side by side: the seconds they waited together count once
+                inVain[window] = ((inVain[window]?.count ?? 0) + 1, clock())
+            }
         }
         return seen
     }

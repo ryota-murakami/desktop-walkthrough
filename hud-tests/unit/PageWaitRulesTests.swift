@@ -1,4 +1,4 @@
-// Unit tests of hud/PageWaitRules.swift (U686 to U689, issue 342): which look at a page that says nothing yet is waited for, for how
+// Unit tests of hud/PageWaitRules.swift (U686 to U689 and U709, issues 342 and 378): which look at a page that says nothing yet is waited for, for how
 // long, and when a page counts as empty.
 import Foundation
 
@@ -72,6 +72,33 @@ func pageWaitRulesTests(_ report: TestReport) {
         expect.equal(app.find("Go to Shipping"), "found 1", "the page has come")
         app.needs = nil
         expect.equal(app.find("Go to Shipping"), "asleep 31", "it is gone again, as another one loads")
+    }
+
+    // Value: protects=a page that needs up to twelve seconds is still waited for when a script names several things on it: their
+    //   searches run side by side since issue 378; fails_when=waits that overlap are added up, so that a page counts as empty after
+    //   half the time and the agent hears that a right name is not there; seam=a made-up clock, the second wait inside the first
+    report.test("U709", "waits for one page that overlap count once") { expect in
+        var now = 0.0, isInside = false
+        var side: () -> Void = {}
+        let waits = PageWaits(clock: { now }, pause: {
+            now += 0.125
+            guard !isInside else { return }
+            isInside = true
+            side()
+            isInside = false
+        })
+        func wait() {
+            var left = PageWaits.longest
+            _ = waits.look(at: 1, left: &left, first: PageLook(found: "", isThere: false, hasPage: false, count: 9), ask: {}, again: { PageLook(found: "", isThere: false, hasPage: false, count: 9) })
+        }
+        side = wait
+        // Act: pairs of waits, each pair about three seconds long
+        var isWorth: [Bool] = []
+        for _ in 0..<4 {
+            wait()
+            isWorth.append(waits.isWorthAWait(1))
+        }
+        expect.equal(isWorth, [true, true, true, false], "worth another wait after each pair, at \(now) s")
     }
 
     // Value: protects=dw annotate hears of the HUD within its limit of 15 s: five windows that say nothing do not wait 3 s each

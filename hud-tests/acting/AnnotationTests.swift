@@ -261,6 +261,56 @@ extension ActingCheck {
             empty()
         }
 
+        // Value: protects=issue 378: on a list each name that one call explains can be read when its turn comes, with the pointer on it,
+        //   and no line runs through the words of another;
+        //   fails_when=only the next name is looked up ahead, so that the second block lies over the third name and its pointer rests
+        //   on words, or a block goes where its line crosses another one;
+        //   why_new=U706 hands the rule all three names, and knows nothing of when the stage has found them;
+        //   seam=made-up places of the owner's picture, 49 pt a row, the last two found late; no_claim=how a real list names its rows
+        //   (the VM's film)
+        report.test("W528", "three names one under the other in a list keep their names free and their words apart") { expect in
+            let area = self.stage.area, surfaces = self.stage.surfaces, find = self.stage.world.find
+            defer { self.stage.area = area; self.stage.surfaces = surfaces; self.stage.world.find = find; apps.around = [] }
+            self.stage.area = { CGRect(x: 0, y: 40, width: 1600, height: 900) }
+            self.stage.surfaces = { [] }
+            func row(_ number: Int, _ x: Double, _ width: Double) -> CGRect { CGRect(x: x, y: 141 + Double(number) * 49, width: width, height: 16) }
+            let names: [(name: String, place: CGRect)] = [("Orders of the week", row(0, 236, 433)), ("Refunds", row(1, 236, 137)), ("Exports", row(2, 236, 115))]
+            for one in names { apps.put(one.name, .at(one.place)) }
+            for number in 0..<8 {
+                for x in [790.0, 960, 1130] { apps.around.append(row(number, x, 120)) }
+                if number > 2 { apps.around.append(row(number, 236, 300)) }
+            }
+            self.stage.world.find = { name, nth, window in
+                // As long as a search of a real window takes
+                if name != "Orders of the week" { usleep(60_000) }
+                return find(name, nth, window)
+            }
+            // Act
+            var script = ""
+            for one in names { script += "@\"\(one.name)\"\nここに \(one.name) がまとまっています\n開くと一件ずつ見られます\n" }
+            self.annotate("list", script)
+            var covered: Set<String> = [], crossed: Set<String> = [], most = 0
+            pass(18) {
+                spin(0.002)
+                let out = self.blocks.filter { !$0.written.isEmpty && !$0.isLeaving }
+                most = max(most, out.count)
+                for (index, one) in out.enumerated() {
+                    for name in names where one.block.intersects(name.place) { covered.insert("block \(index + 1) covers \(name.name)") }
+                    guard let end = one.lineEnd else { continue }
+                    let from = CGPoint(x: end.x, y: end.y < one.block.minY ? one.block.minY : one.block.maxY)
+                    for other in out where other !== one && AnnotationRule.crosses((from, end), other.block) { crossed.insert("line \(index + 1)") }
+                }
+            }
+            let tip = self.arrow?.point ?? .zero
+            // Assert
+            expect.equal(most, 3, "Annotations out at the same time")
+            expect.equal(covered.sorted(), [], "names under words")
+            expect.equal(crossed.sorted(), [], "lines through words")
+            expect.isTrue(names[2].place.contains(tip) && !self.blocks.contains { $0.block.contains(tip) }, found: "\(tip)", expected: "the pointer on the third name, in no words")
+            expect.equal(self.receipt("list")["written"] as? Int ?? 0, 3, "written, as the receipt says")
+            empty()
+        }
+
         // Value: protects=issue 319: words never stay over something they say nothing about (Skydive's did, 47 s over seven
         //   pages); fails_when=the block stays where the target was, or stays after the target left;
         //   seam=made-up places; no_claim=how soon a real app gives a new place (the VM's video)

@@ -139,6 +139,101 @@ func annotationRuleTests(_ report: TestReport) {
         expect.equal(below?.to.y, 534, "to under the target")
     }
 
+    // Value: protects=issue 378, a list with a row every 49 pt, three names one under the other: each name can be read under its
+    //   pointer, and so can the words of each Annotation;
+    //   fails_when=the second block lies over the third name, the first over a part of the second, or the line of the third goes
+    //   through the words of the second (the places that the rule gave before: 337,69, 5,146 and 14,227);
+    //   seam=the rows and the block sizes of the owner's picture, columns right of 790; no_claim=what the drawing makes of it (UID)
+    report.test("U706", "three names one under the other keep their names free, and no line goes through words") { expect in
+        // Arrange
+        let targets = [CGRect(x: 236, y: 41, width: 433, height: 16), CGRect(x: 236, y: 90, width: 137, height: 16), CGRect(x: 236, y: 139, width: 115, height: 16)]
+        let sizes = [CGSize(width: 332, height: 71), CGSize(width: 368, height: 71), CGSize(width: 337, height: 71)]
+        var rows: [CGRect] = []
+        for (row, width) in [433.0, 137, 115, 300, 300, 300, 300, 300].enumerated() {
+            for (x, wide) in [(236.0, width), (790, 120), (960, 120), (1130, 120)] { rows.append(CGRect(x: x, y: 41 + Double(row) * 49, width: wide, height: 16)) }
+        }
+        let area = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+        /// The three blocks one after the other, each beside those before it.
+        func places(_ crowded: Bool) -> [CGRect] {
+            var blocks: [CGRect] = []
+            for (index, target) in targets.enumerated() {
+                let lines = zip(blocks, targets).compactMap { AnnotationRule.line(from: $0, to: $1) }
+                let crowd = crowded ? AnnotationCrowd(targets: targets.filter { $0 != target }, blocks: blocks, lines: lines) : AnnotationCrowd()
+                let texts = rows.filter { $0 != target }
+                guard let place = AnnotationRule.place(sizes: [sizes[index]], target: target, area: area, takens: [blocks], texts: texts, crowd: crowd) else { continue }
+                blocks.append(place.frame)
+            }
+            return blocks
+        }
+        /// What is wrong with three places, in words.
+        func faults(_ blocks: [CGRect]) -> [String] {
+            var found: [String] = []
+            for (one, block) in blocks.enumerated() {
+                for other in targets.indices where other != one {
+                    if block.intersects(targets[other]) { found.append("block \(one + 1) covers name \(other + 1)") }
+                    if let line = AnnotationRule.line(from: blocks[other], to: targets[other]), AnnotationRule.crosses(line, block) { found.append("line \(other + 1) goes through block \(one + 1)") }
+                }
+            }
+            return found
+        }
+        // Act
+        let before = places(false), now = places(true)
+        // Assert
+        expect.equal(before.map(\.origin), [CGPoint(x: 337, y: 69), CGPoint(x: 5, y: 146), CGPoint(x: 14, y: 227)], "without the others: the places of the picture")
+        // The first one also touches the third name, by one point
+        expect.equal(faults(before), ["block 1 covers name 2", "block 1 covers name 3", "block 2 covers name 3", "line 3 goes through block 2"], "what was wrong with them")
+        expect.equal(now.map(\.origin), [CGPoint(x: 681, y: 13.5), CGPoint(x: 385, y: 90), CGPoint(x: 14, y: 167)], "with the others: beside the first and the second, under the third")
+        expect.equal(faults(now), [], "with the others: \(now)")
+    }
+
+    // Value: protects=the same in any layout of three targets: a place over another name, on a line or with a line through words is
+    //   taken only where none is free, and then there is still one;
+    //   fails_when=the wrong place wins by its price, a narrower form that is free is not tried first, or no place at all comes back;
+    //   seam=layouts from a fixed seed; no_claim=what is read well
+    report.test("U707", "in 2,000 layouts of three targets a block leaves the others free where it can, and has a place where it cannot") { expect in
+        var state: UInt64 = 378
+        func random(_ range: ClosedRange<Double>) -> CGFloat {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return CGFloat(range.lowerBound + Double(state >> 33) / Double(UInt32.max >> 1) * (range.upperBound - range.lowerBound))
+        }
+        var wrong = 0, crowded = 0, free = 0, none = 0
+        for _ in 0..<2000 {
+            // Close together, as the names of one list or toolbar are
+            let targets = (0..<3).map { _ in CGRect(x: random(300...900), y: random(300...620), width: random(20...300), height: random(12...60)) }
+            var blocks: [CGRect] = []
+            for (index, target) in targets.enumerated() {
+                let sizes = [CGSize(width: random(120...420), height: random(42...128)), CGSize(width: 180, height: 140)]
+                let crowd = AnnotationCrowd(targets: targets.enumerated().filter { $0.offset != index }.map(\.element), blocks: blocks,
+                                            lines: zip(blocks, targets).compactMap { AnnotationRule.line(from: $0, to: $1) })
+                // Act
+                let place = AnnotationRule.place(sizes: sizes, target: target, area: area, takens: [blocks], crowd: crowd)
+                let plain = AnnotationRule.place(sizes: sizes, target: target, area: area, taken: blocks)
+                let strict = AnnotationRule.place(sizes: sizes, target: target, area: area, taken: blocks, crowd: crowd)
+                // Assert
+                if (place == nil) != (plain == nil) { none += 1 }
+                guard let place else { break }
+                let line = AnnotationRule.line(from: place.frame, to: target)
+                let disturbs = crowd.targets.contains { AnnotationRule.core(of: $0).intersects(place.frame) } || crowd.lines.contains { AnnotationRule.crosses($0, place.frame) }
+                    || blocks.contains { block in line.map { AnnotationRule.crosses($0, block) } == true }
+                if disturbs { crowded += 1; if strict != nil { wrong += 1 } } else { free += 1 }
+                blocks.append(place.frame)
+            }
+        }
+        expect.equal(wrong, 0, "blocks that disturb another Annotation though a free place was there")
+        expect.equal(none, 0, "blocks without a place where there was one before")
+        expect.isTrue(free > 5000 && crowded > 0, found: "\(free) free, \(crowded) not", expected: "most of them free, and some layouts without a free place")
+    }
+
+    // Value: protects=a line and words that only touch are no fault, and one that goes through from corner to corner is;
+    //   fails_when=a level or upright line divides by nothing, or a line that ends before the words counts; seam=none
+    report.test("U708", "a line goes through words only where a part of it lies inside them") { expect in
+        let words = CGRect(x: 100, y: 100, width: 200, height: 50)
+        func crosses(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat) -> Bool { AnnotationRule.crosses((CGPoint(x: x1, y: y1), CGPoint(x: x2, y: y2)), words) }
+        expect.equal([crosses(200, 50, 200, 200), crosses(50, 120, 400, 120), crosses(90, 90, 310, 160), crosses(150, 110, 160, 120)], [true, true, true, true], "upright, level, across, and inside")
+        expect.equal([crosses(200, 50, 200, 95), crosses(50, 120, 95, 120), crosses(50, 100, 400, 100), crosses(90, 160, 110, 170), crosses(90, 60, 400, 95)], [false, false, false, false, false],
+                     "ending before them, along their edge, and past them")
+    }
+
     // Value: protects=words fit into a narrow strip and read as Japanese does; fails_when=a word is cut, a line begins with 。,
     //   a character is lost or a line is wider than asked for; seam=none
     report.test("U624", "words are broken into the width there is") { expect in
