@@ -147,9 +147,9 @@ function namesInnerStart({ text }: Line): boolean {
   )
 }
 
-/** Finds what keeps the skill from the one manual: skills/desktop-walkthrough/SKILL.md is a link to SKILL.md. */
+/** Finds what keeps the skill from the one manual: skills/dw/SKILL.md is a link to SKILL.md. */
 export function skillManual(root: string): string[] {
-  const skill = 'skills/desktop-walkthrough/SKILL.md'
+  const skill = 'skills/dw/SKILL.md'
   const link = path.join(root, skill)
   if (!lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() || !existsSync(link)) {
     return [`${skill} must be a symlink to ../../SKILL.md`]

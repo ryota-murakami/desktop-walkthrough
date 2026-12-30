@@ -39,7 +39,7 @@ const SYSTEM = [
 
 /** For a copy whose rules the plugin hands to the agent: everything it has is in the message. */
 const SYSTEM_HANDED = [
-  'You are an agent that runs a desktop walkthrough with the desktop-walkthrough skill.',
+  'You are an agent that runs a desktop walkthrough with the dw skill.',
   'The message holds what you have: the skill\'s manual, and, once `dw start` has run, the rules the plugin handed you.',
   'You cannot run commands or read files: say what you would do.',
   'Answer format: the exact commands you would run, in order, one per line, written as the manual',

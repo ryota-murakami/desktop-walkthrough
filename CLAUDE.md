@@ -52,7 +52,7 @@ Claude Code runs a copy of this repository, `~/.claude/plugins/cache/desktop-wal
 
 | Path | Role |
 | --- | --- |
-| `SKILL.md`, `skills/desktop-walkthrough/SKILL.md` | Claude Code operating manual and its symlink |
+| `SKILL.md`, `skills/dw/SKILL.md` | Claude Code operating manual and its symlink |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `hooks/` | Claude Code plugin + marketplace manifest and in-process bridge (`hooks/register.ts`, `hooks/mirror.ts`, `hooks/commands.ts`), the Rules message the Bridge hands to the agent (`hooks/rules.ts`, `hooks/rulesRecord.ts`), and the Handout's masker (`hooks/secrets.ts`, which no hooks module imports) |
 | `scripts/rules` | The Rule files of a walkthrough, in the order the Bridge hands them to the agent (`dw rules` lists them) |
 | `scripts/tools`, `scripts/test-tools` | The fixed paths of the programs `scripts/dw` and `scripts/dw-bench` run on this Mac, and the paths the checks take from `PATH` instead, with their stand-ins first (`DW_TOOLS`) |

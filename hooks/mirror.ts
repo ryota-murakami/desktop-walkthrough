@@ -189,7 +189,7 @@ const M = {
   liveWritten: '',
   /** The running turn of the main loop: its id, the length of its finished responses, and of the one arriving. */
   turn: undefined as string | undefined,
-  /** The running turn's id when /desktop-walkthrough started it: its steps take the walkthrough's effort before dw go. */
+  /** The running turn's id when /dw started it: its steps take the walkthrough's effort before dw go. */
   commandTurn: undefined as string | undefined,
   /** True once a step of {@link M.commandTurn} found this Session owning a live HUD (issue 181). */
   commandTurnOwned: false,
@@ -691,7 +691,7 @@ export const HUD_STALE_MS = 8000
  * a step took 25 to 30 s; one question took 38 to 40 s at `xhigh` and 12 to 21 s at `medium`, with the prompt cache
  * kept (issue 80). The setting only lowers: it never makes a step think harder than the session asked.
  * Called by the `turn.step` hook of {@link registerMirror} for each step of the main loop while this Session owns a
- * running HUD, and for the steps of the turn that /desktop-walkthrough started ({@link mainLoopEffort}).
+ * running HUD, and for the steps of the turn that /dw started ({@link mainLoopEffort}).
  *
  * @param stepEffort - The step's effort as the engine set it: a level, a number, or absent.
  * @param setting - The text of the state folder's `agent-effort` (`dw effort` writes it); undefined when the file is
@@ -784,13 +784,13 @@ async function readEffortSetting($: EngineInterface): Promise<string | undefined
  * @param step - The step as the engine set it.
  * @returns
  * - The walkthrough's effort ({@link walkthroughEffort}) for a step of a Session whose HUD is alive at this moment,
- *   and for a step of the turn /desktop-walkthrough started until a step of that turn found such a HUD
+ *   and for a step of the turn /dw started until a step of that turn found such a HUD
  * - The step's own effort otherwise: also for a Session that the owner file still names after its HUD is gone (the
  *   user quit it from its settings, or it ended with its owner), which works on at its own effort, and for the rest of
  *   the command's turn once the walkthrough it found changed hands or lost its HUD (issue 181)
  *
  * @example
- * // The turn of /desktop-walkthrough, before dw go: { effort: 'max' } goes out at 'medium'
+ * // The turn of /dw, before dw go: { effort: 'max' } goes out at 'medium'
  * // An ordinary turn of a Session that owns no walkthrough: { effort: 'max' } stays 'max'
  */
 async function mainLoopEffort($: EngineInterface, step: TurnStepInput): Promise<TurnStepInput['effort']> {
@@ -812,7 +812,7 @@ async function mainLoopEffort($: EngineInterface, step: TurnStepInput): Promise<
  * A turn of the main loop began. Called by the Bridge's `turn.start` hook.
  *
  * @param turnId - The engine's id of the turn.
- * @param isCommandTurn - True when the prompt that started the turn was /desktop-walkthrough.
+ * @param isCommandTurn - True when the prompt that started the turn was /dw.
  *
  * @example
  * noteTurnStart('turn-1', true) // the steps of turn-1 go out at the walkthrough's effort before dw go
@@ -1020,7 +1020,7 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     let text = ''
     // The walkthrough's effort, for this step alone (a rewrite lasts one step). Who owns the walkthrough, and whether
     // its HUD's heartbeat is fresh, is read now: a Session that lost it since the last poll (600 ms at most), or whose
-    // HUD was quit since, sends this step at its own effort, unless /desktop-walkthrough has just started the turn
+    // HUD was quit since, sends this step at its own effort, unless /dw has just started the turn
     // (issue 181)
     const effort = await mainLoopEffort($, e)
     // The Spinner line's "thinking with … effort" names the level the step went out with

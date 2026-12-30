@@ -433,9 +433,8 @@ test('a table of dw-bench fails for a row over its limit, one that a run did not
   const { kept, lines } = commandTable(slow, asked)
   // Assert
   expect(kept).toBe(false)
-  expect(lines[1]).toBe(
-    '  2    5.00 s    5.00 s         -    5 s  ✗   /desktop-walkthrough → the HUD on screen',
-  )
+  expect(lines[1]).toBe('  2    5.00 s    5.00 s         -    5 s  ✗   /dw → the HUD on screen')
+  expect(lines).toContain('  2    0.90 s    0.90 s         -   20 s  ok  /dw → the first explanation')
   expect(lines).toContain(
     '  1         -         -         -    3 s  ✗   次へ → the next Note or page, prepared (not measured by run 2)',
   )

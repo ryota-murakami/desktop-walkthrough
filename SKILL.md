@@ -1,5 +1,5 @@
 ---
-name: desktop-walkthrough
+name: dw
 description: Only Work with Claude Code.
 argument-hint: "[task, tutorial URL or app to demonstrate | clear]"
 ---

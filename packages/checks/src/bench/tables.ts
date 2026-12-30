@@ -141,8 +141,8 @@ export function commandTable(
     ? '次へ → the prepared Pause Note, idle'
     : '次へ → the next Note or page, prepared'
   const rows: readonly [Row, string][] = [
-    ['hud', '/desktop-walkthrough → the HUD on screen'],
-    ['first-page', '/desktop-walkthrough → the first explanation'],
+    ['hud', '/dw → the HUD on screen'],
+    ['first-page', '/dw → the first explanation'],
     ['next-prepared', prepared],
   ]
   const ids = rows.map(([row]) => row)

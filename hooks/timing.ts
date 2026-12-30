@@ -43,13 +43,13 @@ type TimingEvent =
   | 'reply.first'
 
 /**
- * The detail of an event: `skill` on the prompt that ran `/desktop-walkthrough`; for a tool call
+ * The detail of an event: `skill` on the prompt that ran `/dw`; for a tool call
  * what kind it is (`classifyTool` in register.ts: work on the skill itself, a wait, anything else).
  */
 type TimingDetail = '' | 'skill' | 'waiting' | 'other'
 
 /** The slash command that starts or resumes a walkthrough, as `prompt.submit` names it. */
-const SKILL_COMMAND = 'desktop-walkthrough'
+const SKILL_COMMAND = 'dw'
 
 /** A file of a turn holds this many lines; the turn then goes on in the next file. */
 const FILE_MAX_LINES = 1000
@@ -128,10 +128,10 @@ export function timingToolDetail(toolClass: string | undefined): TimingDetail {
  * Whether a prompt runs the walkthrough's own slash command.
  *
  * @param command - `e.command` of `prompt.submit` (`undefined` for a typed prompt).
- * @returns True for `/desktop-walkthrough`, also under a plugin's prefix (`plugin:desktop-walkthrough`).
+ * @returns True for `/dw`, also under a plugin's prefix (`plugin:dw`).
  * @example
- * isSkillCommand({ name: 'desktop-walkthrough' }) // => true
- * isSkillCommand({ name: 'compact' })             // => false
+ * isSkillCommand({ name: 'dw' })      // => true
+ * isSkillCommand({ name: 'compact' }) // => false
  */
 export function isSkillCommand(command: { name: string } | undefined): boolean {
   if (command === undefined) return false

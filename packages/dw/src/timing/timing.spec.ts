@@ -112,8 +112,8 @@ test("dw timing measures each stretch to the HUD's own moment and splits it into
   )
   expect(table.output).toBe(
     '  n    median 95 of 100     worst  commands   outside    dw+HUD    WebKit answering  limit      from → to\n' +
-      '  1    17.0 s    17.0 s    17.0 s     3.0 s    14.0 s     0.0 s     0.0 s     0.0 s    5 s  ✗   /desktop-walkthrough → the HUD on screen\n' +
-      '  1    32.0 s    32.0 s    32.0 s     5.5 s    26.5 s     0.0 s     0.0 s     0.0 s   20 s  ✗   /desktop-walkthrough → the first explanation\n' +
+      '  1    17.0 s    17.0 s    17.0 s     3.0 s    14.0 s     0.0 s     0.0 s     0.0 s    5 s  ✗   /dw → the HUD on screen\n' +
+      '  1    32.0 s    32.0 s    32.0 s     5.5 s    26.5 s     0.0 s     0.0 s     0.0 s   20 s  ✗   /dw → the first explanation\n' +
       '  1     1.1 s     1.1 s     1.1 s     1.1 s     0.0 s     0.0 s     0.0 s     0.0 s    3 s  ok  次へ → the next Note or page, prepared\n' +
       '  0         -         -         -         -         -         -         -         -   10 s      次へ → the next Note or page, not prepared\n' +
       '  1     0.5 s     0.5 s     0.5 s     0.0 s     0.5 s     0.0 s     0.0 s     0.0 s    5 s  ok  a Mirror question → the first line of the answer\n' +
@@ -197,7 +197,7 @@ test("dw timing takes the user's time over a question in the chat out of the wai
     'hud\t2000\t1000\t1000\t0\t0\t1000\t1000\t0\nfirst-page\t7000\t3000\t4000\t0\t0\t3000\t4000\t9000\n',
   )
   expect(table.output).toContain(
-    '  1     7.0 s     7.0 s     7.0 s     3.0 s     4.0 s     0.0 s     0.0 s     9.0 s   20 s  ok  /desktop-walkthrough → the first explanation\n',
+    '  1     7.0 s     7.0 s     7.0 s     3.0 s     4.0 s     0.0 s     0.0 s     9.0 s   20 s  ok  /dw → the first explanation\n',
   )
   expect(onlyAsked).toContain('first-page\t16000\t12000\t4000\t0\t0\t12000\t4000\t0\n')
   expect(onlyAnswered).toContain('first-page\t16000\t12000\t4000\t0\t0\t12000\t4000\t0\n')

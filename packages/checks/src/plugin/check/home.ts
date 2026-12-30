@@ -254,7 +254,7 @@ cp "${hud}" "$2" && chmod +x "$2"
     mkdirSync(folder, { recursive: true })
     writeFileSync(this.#requests, '')
     this.forgetCalls()
-    const asked = ['-p', '/desktop-walkthrough:desktop-walkthrough clear', '--model', 'haiku']
+    const asked = ['-p', '/dw clear', '--model', 'haiku']
     const rest = ['--allowedTools', 'Bash(sleep:*)', '--session-id', id ?? randomUUID()]
     const output = ['--output-format', 'stream-json', '--verbose']
     const { stdout, stderr } = await this.run('claude', [...args, ...asked, ...rest, ...output], {

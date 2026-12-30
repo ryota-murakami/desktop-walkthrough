@@ -14,7 +14,7 @@ claude plugin install desktop-walkthrough --marketplace https://github.com/ryota
 
 Then turn on auto-update, which is off for a marketplace like this one: in a Claude Code session run `/plugin`, open the **Marketplaces** tab, select `desktop-walkthrough` and turn auto-update on.
 
-A new session runs the copy in `~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/<version>/`. An open one loads it at `/reload-plugins`. Run `/desktop-walkthrough:desktop-walkthrough` with the task.
+A new session runs the copy in `~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/<version>/`. An open one loads it at `/reload-plugins`. Run `/dw` with the task.
 
 What is merged into `main` arrives under a new version. Merges that land close together can share one. `scripts/plugin-update` brings it at once, and auto-update within ten minutes of a session's first message. To try a branch or go back to an earlier version, see [The Installed Plugin](CLAUDE.md#the-installed-plugin).
 
@@ -32,7 +32,7 @@ A change to the HUD itself shows at the next `dw go`.
 
 SessionStart runs `scripts/dw build --background` to compile the HUD and fetch the Explainer libraries, unless a HUD runs. Run `scripts/dw doctor` to check the paths in [scripts/tools](scripts/tools). When a program moves, change that file in a pull request.
 
-- **Start**: run `/desktop-walkthrough:desktop-walkthrough` or ask the agent to demonstrate a workflow.
+- **Start**: run `/dw` or ask the agent to demonstrate a workflow.
 - **How it explains**: the agent writes a few words beside each thing while the screen moves, and goes on by itself. **Settings → 説明** switches the two surfaces with text to read, at once: `Explainer` (on as installed) and `説明バナー` (off). In a walkthrough about code the agent may ask whether `説明バナー` shows beside the lines too, until that walkthrough ends. A Dialog asks one short thing, only when a choice is yours.
 - **Shortcuts**: `⌃⌥⌘S` stops the agent (opens Mirror and focuses Input box), `⌃⌥⌘M` summons Mirror, right `⌘+⌥` hides/restores HUD, `scripts/dw end` quits.
 - **Default Layout**: applied on first launch (pins Status bar under the menu bar and clears other surfaces); apply it again or turn it off (`解除（前の配置に戻す）`: the surfaces go back where they were before) in **Settings → Layout**, or reset the bar into it in **Settings → ステータスバー**.
