@@ -1,5 +1,5 @@
 import type { AnswersDocument, PageMessage, Row } from '@dw/protocol'
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 
 import { post } from '../host'
 import { formatClockTime } from '../rows/duration'
@@ -80,36 +80,6 @@ export function withPrompts(rows: Row[], document?: AnswersDocument): Row[] {
   }
   insertThrough(Infinity)
   return merged
-}
-
-/** Keep the entire Markdown block intact while folding its display to eight rows. */
-function AnswerText({ text }: { text: string }) {
-  const block = useRef<HTMLDivElement>(null)
-  const [expanded, setExpanded] = useState(false)
-  const [extra, setExtra] = useState(0)
-  useLayoutEffect(() => {
-    const node = block.current
-    if (!node) return
-    const measure = () => {
-      const height = parseFloat(getComputedStyle(node).lineHeight)
-      const lines = height ? Math.round(node.scrollHeight / height) : text.split('\n').length
-      setExtra(Math.max(0, lines - 8))
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [text])
-  return (
-    <>
-      <div ref={block} className="answer-text" data-folded={!expanded && extra > 0}>
-        <ReplyRow row={{ kind: 'reply', id: 'answer', text, isFirstOfReply: true }} />
-      </div>
-      {extra > 0 && !expanded && (
-        <button onClick={() => setExpanded(true)}>続きを読む（あと {extra} 行）</button>
-      )}
-    </>
-  )
 }
 
 /** A single Answer stays readable while the Transcript above it scrolls through tool calls. */
@@ -289,7 +259,10 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
                     )}
                   </div>
                 ) : (
-                  <AnswerText text={item.text} key={'reply-' + i} />
+                  // The whole text from the start: the box around it scrolls (issue 371)
+                  <div className="answer-text" key={'reply-' + i}>
+                    <ReplyRow row={{ kind: 'reply', id: 'answer', text: item.text, isFirstOfReply: true }} />
+                  </div>
                 ),
               )}
               {current.isCut && <div>…（続きはこの上の会話にあります）</div>}

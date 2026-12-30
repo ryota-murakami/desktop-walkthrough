@@ -82,11 +82,6 @@
 .answer-text .row-margin {
   margin-top: 0;
 }
-.answer-text[data-folded='true'] {
-  max-height: 8lh;
-  overflow: hidden;
-  mask-image: linear-gradient(black 7lh, transparent);
-}
 .answer-status {
   overflow-wrap: anywhere;
 }
