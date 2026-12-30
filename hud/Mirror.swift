@@ -202,11 +202,12 @@ extension HUD {
     func syncModState() {
         // The Input box's hint names what Esc does, and that depends on whether a turn runs
         let wasBusy = modBusy
-        defer { if wasBusy != modBusy { inputBox.refresh() } }
+        defer {
+            if wasBusy != modBusy { inputBox.refresh() }
+            showMirrorState()
+        }
         guard let data = FileManager.default.contents(atPath: statePath),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            // Show disconnection once, including a first launch without a Bridge.
-            if wasBusy != nil || mirrorStateLabel.stringValue.isEmpty { mirrorStateLabel.stringValue = "（Bridge 未接続）" }
             modBusy = nil
             modTurnId = nil
             modTurnStartedAt = nil
@@ -231,11 +232,30 @@ extension HUD {
                 modTurnStartedAt = nil
             }
         }
-        // A new turn can keep the same label. Only a change of state needs a redraw.
-        guard wasBusy != busy else { return }
-        mirrorStateLabel.stringValue = busy ? "● 作業中" : "○ 待機中（メッセージ待ち）"
-        mirrorStateLabel.textColor = busy ? NSColor.systemGreen : NSColor.systemYellow
     }
+
+    /// Say in the Mirror's header what the session does, in the longest words that end before the zoom buttons.
+    ///
+    /// Why it exists: on a Mirror of 397 pt the words of a waiting session ran under the − button. Called at every look at the
+    /// Bridge's state, so that they are whole again once the Mirror is wide.
+    private func showMirrorState() {
+        let words: [String], colour: NSColor
+        switch modBusy {
+        case true?: (words, colour) = (["● 作業中"], .systemGreen)
+        case false?: (words, colour) = (["○ 待機中（メッセージ待ち）", "○ 待機中"], .systemYellow)
+        case nil: (words, colour) = (["（Bridge 未接続）", "Bridge 未接続"], .labelColor)
+        }
+        let room = mirrorZoomOut.frame.minX - Self.mirrorStateGap - mirrorStateLabel.frame.minX
+        let font = mirrorStateLabel.font ?? NSFont.systemFont(ofSize: 12, weight: .medium)
+        // A text field keeps 2 pt free on each side of its text. A Mirror that was never laid out has no room to go by
+        let text = words.first { room <= 0 || ceil(($0 as NSString).size(withAttributes: [.font: font]).width) + 4 <= room } ?? words[words.count - 1]
+        guard mirrorStateLabel.stringValue != text || mirrorStateLabel.textColor != colour else { return }
+        mirrorStateLabel.stringValue = text
+        mirrorStateLabel.textColor = colour
+    }
+
+    /// Room between the Mirror's state and the zoom buttons.
+    private static let mirrorStateGap: CGFloat = 4
 
     func buildMirror() {
         guard let screen = NSScreen.main else { return }

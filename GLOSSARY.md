@@ -300,7 +300,7 @@ The line of a Dialog that says how far the Answer to a question is, and opens it
 
 **Mirror state**:
 The words in the Mirror's header that say whether the Session works or waits.
-_Label_: ● 作業中, ○ 待機中（メッセージ待ち）, （Bridge 未接続）
+_Label_: ● 作業中, ○ 待機中（メッセージ待ち）, （Bridge 未接続）; ○ 待機中, Bridge 未接続 on a narrow Mirror
 
 **New rows button**:
 The button over the Transcript when Rows came below what the user reads.
