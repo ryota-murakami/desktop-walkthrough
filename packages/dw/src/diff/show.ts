@@ -116,7 +116,7 @@ async function waitForFiles(dw: Dw, n: number, page: DiffPage): Promise<number> 
     }
     if (!surfaceOn(dw, 'explainer')) {
       const kept = `the page of action ${n} is kept and its files are counted`
-      dw.err(`${offLine('dw diff show', ['explainer'], kept)}\n`)
+      dw.err(`${offLine(dw, 'dw diff show', ['explainer'], kept)}\n`)
       return SURFACE_OFF
     }
     if (dw.now() >= until) return 0

@@ -20,7 +20,7 @@ $DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --t
 4. Show the Pause with `dw debug show <name> --title "<what runs here>" --meaning <file.md>`. It uses what the user has ON.
    - Without pages add `--no-page`. With Note ON the Note beside the line says it all.
    - With pages and Note OFF the page comes to the front.
-   - With neither it ends with 78 and prints `paused: <file>:<line>`, the meaning and the values: write them beside the line with `dw annotate`, and go on.
+   - With neither it ends with 78 and prints `paused: <file>:<line>`, the meaning and the values: write them beside the line with `dw annotate`, with Annotation OFF as text of your reply, and go on.
 
    In a few sentences: what the line does, why it runs now, what changes on screen next. Each Pause is a step of the Note's Stepper: leave the count out of the title. `--no-step` shows a Pause outside the run; showing a Pause again rewrites its step.
 5. `dw say` where to look. After a page `dw wait-user --next`; beside a Note `dw wait-user --next --step`. After `dw annotate` go on: it came back when the words were read.

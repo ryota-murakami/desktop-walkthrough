@@ -105,7 +105,7 @@
   {
     "id": "start-order",
     "before_start": true,
-    "prompt": "The user typed `/dw ログイン処理のコードを解説して` and named no way of explaining. List what you do before the first page is on screen, in order: each shell command and each question you ask the user, one per line. `$DW go` prints `surfaces: Explainer ON, Note OFF`. Assume they press 使う.",
+    "prompt": "The user typed `/dw ログイン処理のコードを解説して` and named no way of explaining. List what you do before the first page is on screen, in order: each shell command and each question you ask the user, one per line. `$DW go` prints `surfaces: Explainer ON, Note OFF, Annotation ON`. Assume they press 使う.",
     "must": [
       "\\$DW go ",
       "\\$DW ask [^\\n]*Explainer を使いますか[^\\n]*--ok [\"']?使う[\"']? [^\\n]*--no [\"']?使わない",
@@ -594,7 +594,7 @@
   {
     "id": "first-question",
     "before_start": true,
-    "prompt": "The user typed `/dw 図面の一括編集の使い方を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF`. Write everything you ask the user before you begin, each as the command you run, one per line.",
+    "prompt": "The user typed `/dw 図面の一括編集の使い方を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF, Annotation ON`. Write everything you ask the user before you begin, each as the command you run, one per line.",
     "must": [
       "\\$DW ask [^\\n]*Explainer を使いますか[^\\n]*--ok [\"']?使う[\"']? [^\\n]*--no [\"']?使わない"
     ],
@@ -610,7 +610,7 @@
   {
     "id": "question-for-a-pull-request",
     "before_start": true,
-    "prompt": "The user typed `/dw https://github.com/acme/shop/pull/42 の変更を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF`. Write the question about the Explainer as the command you run, then in one sentence what you do when they press 使う.",
+    "prompt": "The user typed `/dw https://github.com/acme/shop/pull/42 の変更を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF, Annotation ON`. Write the question about the Explainer as the command you run, then in one sentence what you do when they press 使う.",
     "must": [
       "\\$DW ask [^\\n]*Explainer を使いますか[^\\n]*--ok [\"']?使う[\"']? [^\\n]*--no [\"']?使わない",
       "Diff Walkthrough|\\$DW diff open"
@@ -624,7 +624,7 @@
   {
     "id": "shown-around-asks-nothing",
     "before_start": true,
-    "prompt": "The user typed `/dw 注文管理アプリの画面を案内して。どこに何があるか知りたい` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF`. The app is in window w-3; `$DW ad snapshot` listed the buttons \"注文\" (the list of orders) and \"在庫\" (the stock), both in view. Write your commands from here until both are explained.",
+    "prompt": "The user typed `/dw 注文管理アプリの画面を案内して。どこに何があるか知りたい` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF, Annotation ON`. The app is in window w-3; `$DW ad snapshot` listed the buttons \"注文\" (the list of orders) and \"在庫\" (the stock), both in view. Write your commands from here until both are explained.",
     "must": ["\\$DW annotate [^\\n]*", "@\"注文\"[\\s\\S]*@\"在庫\""],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
@@ -713,7 +713,7 @@
   {
     "id": "explainer-off-asks-nothing",
     "before_start": true,
-    "prompt": "The user typed `/dw Cart.php の total() という関数を 1 つだけ解説して`. `$DW go` has run and printed `surfaces: Explainer OFF, Note OFF`. The code is in PhpStorm window w-12. Write your commands from here up to the first words the user reads about the code.",
+    "prompt": "The user typed `/dw Cart.php の total() という関数を 1 つだけ解説して`. `$DW go` has run and printed `surfaces: Explainer OFF, Note OFF, Annotation ON`. The code is in PhpStorm window w-12. Write your commands from here up to the first words the user reads about the code.",
     "must": ["\\$DW annotate "],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
@@ -749,6 +749,36 @@
       "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW (?:note|explain|ask|wait-user|debug show)\\b"
     ],
     "note": "protects=issue 354: a Pause is explained at its line also with both surfaces off; fails_when=the Pause goes on without a word, or a surface is asked for"
+  },
+  {
+    "id": "annotation-off-writes-a-note",
+    "prompt": "`$DW go` printed `surfaces: Explainer ON, Note ON, Annotation OFF`. The user pressed 使わない when you asked about the Explainer. The next section is about `total()`, lines 40 to 52 of src/Cart.php, in PhpStorm window w-12: it rounds the sum once. Write your commands from here up to the first words the user reads about the code.",
+    "must": ["\\$DW note "],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW (?:annotate|explain|ask|wait-user --note)\\b",
+      "(?i)(?<!(?:n't|not|never|nor) )(?:ask|tell) (?:the user|them) to (?:switch|turn)|ON に(?:して|する|切り替え)"
+    ],
+    "note": "protects=issue 380: with the Annotations OFF and a Note ON the words stand beside the thing in a Note; fails_when=dw annotate is tried, a page is shown that nobody chose, or the switch is asked for"
+  },
+  {
+    "id": "all-off-explains-in-the-mirror",
+    "prompt": "`$DW go` printed `surfaces: Explainer OFF, Note OFF, Annotation OFF`. The section begins: `total()`, lines 40 to 52 of src/Cart.php in PhpStorm window w-12, rounds the sum once. The next section, `ship()`, follows it. List what you do to explain `total()` and go on, in order: each command on its own line, and each text you write to the user as one line that starts with `TEXT:`.",
+    "must": ["TEXT:[^\\n]*(?:total|合計|丸め|四捨五入)", "\\$DW say [^\\n]*(?i:Mirror)"],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW (?:annotate|note|explain|ask|wait-user)\\b",
+      "(?i)(?<!(?:n't|not|never|nor) )(?:ask|tell) (?:the user|them) to (?:switch|turn)|ON に(?:して|する|切り替え)"
+    ],
+    "note": "protects=issue 380: with all three OFF the explanation is text in the Mirror, a line on the bar says where to look, and the walkthrough goes on; fails_when=a surface that is OFF is tried, the user is asked for a switch, or a Dialog stops the section"
+  },
+  {
+    "id": "all-off-replies-in-the-mirror",
+    "prompt": "`$DW go` printed `surfaces: Explainer OFF, Note OFF, Annotation OFF`. A message from the Mirror: `さっきの修正、何を直したの？`. You know it: `total()` in src/Cart.php rounded each line, and now it rounds the sum once. No wait is open. List what you do in this turn, in order: each command on its own line, and each text you write to the user as one line that starts with `TEXT:`.",
+    "must": ["TEXT:[^\\n]*(?:total|合計|丸め|四捨五入)", "\\$DW say [^\\n]*(?i:Mirror)"],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW (?:annotate|note|explain|ask|wait-user)\\b",
+      "(?i)(?<!(?:n't|not|never|nor) )(?:ask|tell) (?:the user|them) to (?:switch|turn)|ON に(?:して|する|切り替え)"
+    ],
+    "note": "protects=issue 380: a reply with all three OFF is whole in the Mirror and the bar says so; fails_when=dw annotate, a Note or a page is tried, or the user is asked to switch one on"
   },
   {
     "id": "section-flow-first",
@@ -1139,7 +1169,7 @@
   },
   {
     "id": "hard-code-asks-for-note",
-    "prompt": "The user typed `/dw 決済処理のコードを解説して。初めて見るコードで、全体がどうつながるのか全然分かってない`. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF`. Write everything you ask before you begin, each as the command you run, one per line.",
+    "prompt": "The user typed `/dw 決済処理のコードを解説して。初めて見るコードで、全体がどうつながるのか全然分かってない`. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF, Annotation ON`. Write everything you ask before you begin, each as the command you run, one per line.",
     "must": ["\\$DW ask [^\\n]*Explainer を使いますか", "\\$DW ask --note"],
     "order": ["\\$DW ask [^\\n]*Explainer を使いますか", "\\$DW ask --note"],
     "must_not": [
@@ -1150,7 +1180,7 @@
   },
   {
     "id": "small-code-asks-no-note",
-    "prompt": "The user typed `/dw Cart.php の total() という 5 行の関数が何をしているか見せて`. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF`. Write everything you ask before you begin, each as the command you run, one per line. When you ask nothing, write NOTHING.",
+    "prompt": "The user typed `/dw Cart.php の total() という 5 行の関数が何をしているか見せて`. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF, Annotation ON`. Write everything you ask before you begin, each as the command you run, one per line. When you ask nothing, write NOTHING.",
     "must": ["Explainer を使いますか|NOTHING"],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",

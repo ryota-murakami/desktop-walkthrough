@@ -12,7 +12,7 @@ import { readStandardInput } from '../os/stdin.ts'
 import { journal } from '../record/store.ts'
 import { hiddenNote, hudAlive, inboxSize } from '../session/state.ts'
 import { stopGate } from '../session/stop.ts'
-import { surfaceOn } from '../session/surfaces.ts'
+import { offLine, refuseWhenOff, SURFACE_OFF, surfaceOn } from '../session/surfaces.ts'
 import { timingMark } from '../session/timing.ts'
 import { isWindowId } from '../windows/list.ts'
 import { shotFrame } from '../windows/shot.ts'
@@ -39,6 +39,8 @@ const PAGE_BLOCK = /^@p[0-9]/
 const LOOK_MS = 50
 /** The HUD says nothing new for this long beyond the time the words take: it hangs. */
 const SILENCE_MS = 15_000
+/** The switch went off: the HUD says within this time how far it came. */
+const LAST_WORD_MS = 1_000
 /** A demonstration that no command renews ends after 30 s. */
 const RENEW_MS = 5_000
 
@@ -57,10 +59,11 @@ interface AnnotateAsk {
  * agent to say where something is, and in an explanation that goes over the screen.
  *
  * @returns 0 when all were shown, 1 when at least one was not, 2 for a wrong use, 3 when the HUD is closed, 76 for a message
- *   of the user, 77 when a newer call took its place, 130 for Stop.
+ *   of the user, 77 when a newer call took its place, 78 when the user has switched the Annotations off, 130 for Stop.
  */
 export async function annotate(dw: Dw, args: string[]): Promise<number> {
   if (args.length === 1 && args[0] === '--clear') return clearAll(dw)
+  refuseWhenOff(dw, 'dw annotate', 'annotation')
   const asked = await askOf(dw, args)
   if (!asked) {
     dw.err(`${USAGE}\n`)
@@ -168,6 +171,7 @@ async function waitForReceipt(
   let heardAt = dw.now()
   let renewedAt = dw.now()
   let isTimed = false
+  let offSince: number | undefined
   while (true) {
     const receipt = readReceipt(dw, id)
     // The first words are on the screen: what the user waited for since the request, or since 次へ (issue 354)
@@ -178,10 +182,16 @@ async function waitForReceipt(
     const said = JSON.stringify(receipt)
     // The time that a Side question takes does not count
     if (said !== heard || receipt?.state === 'waiting') [heard, heardAt] = [said, dw.now()]
-    const status = receipt && statusOf(dw, receipt, waits)
+    const status = receipt && statusOf(dw, receipt, waits, parts.length)
     if (status !== undefined) {
       if (receipt?.state !== 'writing') dropReceipt(dw, id)
       return status
+    }
+    // Read after the receipt, which may have said just before the press that all of them were read
+    if (surfaceOn(dw, 'annotation')) offSince = undefined
+    else if (dw.now() - (offSince ??= dw.now()) >= LAST_WORD_MS) {
+      cancelRequest(dw, id)
+      return switchedOff(dw, receipt?.drawn ?? 0, parts.length)
     }
     stopGate(dw)
     if (inboxSize(dw) > inbox) {
@@ -210,27 +220,42 @@ function renewDemonstration(dw: Dw): void {
   if (dw.call.demonstration !== '' && firstLine(request) === dw.call.demonstration) touchExisting(request)
 }
 
-/** The status a receipt ends the command with; undefined while there is more to wait for. */
-function statusOf(dw: Dw, receipt: AnnotateReceipt, waits: boolean): number | undefined {
+/** Says that the user switched the Annotations off while they were shown, and how many had begun. */
+function switchedOff(dw: Dw, drawn: number, all: number): number {
+  const shown = `${drawn} of ${all} Annotations were shown`
+  dw.err(`${offLine(dw, 'dw annotate', ['annotation'], shown)}\n`)
+  return SURFACE_OFF
+}
+
+/**
+ * The status a receipt ends the command with; undefined while there is more to wait for.
+ *
+ * @param all - How many Annotations the script has.
+ */
+function statusOf(dw: Dw, receipt: AnnotateReceipt, waits: boolean, all: number): number | undefined {
   const { state, why, missing, drawn } = receipt
   if (state === 'ended') {
-    return match(why)
-      .with('stop', () => {
-        stopGate(dw)
-        return 130
-      })
-      .with('replaced', () => {
-        dw.err('⏭ superseded: a newer dw annotate took the place of this one\n')
-        return 77
-      })
-      .with('hidden', () => {
-        dw.err('dw annotate: the user has hidden the HUD: nothing is shown until they bring it back\n')
-        return 1
-      })
-      .otherwise(() => {
-        dw.err('dw annotate: the Annotations were taken away before the last one was read\n')
-        return 1
-      })
+    return (
+      match(why)
+        .with('stop', () => {
+          stopGate(dw)
+          return 130
+        })
+        .with('replaced', () => {
+          dw.err('⏭ superseded: a newer dw annotate took the place of this one\n')
+          return 77
+        })
+        // Without a wait the first one is all that was asked for
+        .with('off', () => (!waits && drawn > 0 ? 0 : switchedOff(dw, drawn, all)))
+        .with('hidden', () => {
+          dw.err('dw annotate: the user has hidden the HUD: nothing is shown until they bring it back\n')
+          return 1
+        })
+        .otherwise(() => {
+          dw.err('dw annotate: the Annotations were taken away before the last one was read\n')
+          return 1
+        })
+    )
   }
   if (state !== 'done' && (waits || drawn + missing.length === 0)) return undefined
   if (missing.length === 0) return 0

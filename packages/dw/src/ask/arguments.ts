@@ -1,4 +1,6 @@
+import type { Dw } from '../dw.ts'
 import { die, Exit } from '../exit.ts'
+import { writeWhere } from '../session/surfaces.ts'
 
 /** The two commands that show a Dialog. */
 export type DialogKind = 'ask' | 'wait-user'
@@ -38,8 +40,8 @@ const VALUED = {
 }
 
 /** Said to an agent that still has the manual from before issue 354. */
-const READ_IS_GONE =
-  'dw wait-user: --read is gone: a Dialog holds no text to read. Fix: write the text beside the thing with dw annotate, then dw wait-user --next [--step] [--until-answered] [--then …] where the user has to press 次へ.'
+const readIsGone = (dw: Dw): string =>
+  `dw wait-user: --read is gone: a Dialog holds no text to read. Fix: ${writeWhere(dw, 'the text')}, then dw wait-user --next [--step] [--until-answered] [--then …] where the user has to press 次へ.`
 
 /** Said to an agent that still has the manual from before issue 382. */
 const BANNER_IS_GONE = 'dw ask: --banner is gone: the surface has one name, Note. Fix: dw ask --note'
@@ -47,11 +49,11 @@ const BANNER_IS_GONE = 'dw ask: --banner is gone: the surface has one name, Note
 const isValued = (word: string): word is keyof typeof VALUED => Object.hasOwn(VALUED, word)
 
 /**
- * Reads the arguments of dw ask and dw wait-user. Ends the command for an option without its value.
+ * Reads the arguments of dw ask and dw wait-user. Ends the command for an option without its value, and for one that is gone.
  *
  * Everything behind --then belongs to the step. A word that is no option is a word of the Dialog.
  */
-export function dialogArguments(args: readonly string[]): DialogArguments {
+export function dialogArguments(dw: Dw, args: readonly string[]): DialogArguments {
   const flags = new Set<string>()
   const values: Partial<Record<keyof typeof VALUED, string>> = {}
   const buttons: string[] = []
@@ -67,7 +69,7 @@ export function dialogArguments(args: readonly string[]): DialogArguments {
       const value = args[++at] || die(VALUED[word])
       if (word === '--button') buttons.push(...value.split('\n'))
       else values[word] = value
-    } else if (word === '--read') throw new Exit(2, READ_IS_GONE)
+    } else if (word === '--read') throw new Exit(2, readIsGone(dw))
     else if (word === '--banner') throw new Exit(2, BANNER_IS_GONE)
     else if (['--no-anchor', '--next', '--until-answered', '--step', '--note'].includes(word)) flags.add(word)
     else text = text === '' ? word : `${text} ${word}`

@@ -386,3 +386,100 @@ test('dw annotate says that the Explainer is off for a target on one of its page
     "@p2.b3: the Explainer is OFF in the user's settings: name a place in an app, or none",
   )
 })
+
+const REPLY =
+  'write it in your reply, which the Mirror shows, with one line of dw say that says where to look'
+
+// Value: protects=issue 380: with the Annotations switched off no form of dw annotate shows, asks for or keeps anything, and the
+//   agent hears at once where to write instead
+//   fails_when=a form is looked at before the switch, a HUD is started for it, or a request, the journal or the Record gets words
+//   that nobody saw; no_claim=the HUD's own look at the switch (hud-tests/acting)
+test.each([
+  ['a file', ['words.md']],
+  ['standard input', ['-']],
+  ['--near', ['--near', '1,2,3,4', 'ここです']],
+  ['--in', ['--in', 'w-7', 'words.md']],
+  ['--shot', ['--shot', 'picture.png', 'words.md']],
+  ['--no-wait', ['--no-wait', 'words.md']],
+])(
+  'with Annotation OFF dw annotate with %s shows and keeps nothing, and ends with 78',
+  async (_form, words) => {
+    // Arrange
+    const { scratch, hud, requests } = hudAnnotates()
+    scratch.record('annotations')
+    scratch.writeAt(`${scratch.folder}/words.md`, TWO)
+    scratch.write('settings.json', '{"annotation.on": 0}')
+    hud.stop()
+    // Act
+    const args = words.map((word) => (word === 'words.md' ? `${scratch.folder}/words.md` : word))
+    const { status, stdout, stderr } = await scratch.dw('annotate', ...args)
+    // Assert
+    expect([status, stdout]).toEqual([78, ''])
+    expect(stderr).toBe(
+      `dw annotate: Annotation is OFF in the user's settings: nothing was shown or saved. Fix: write it on a page with dw explain if the user chose pages, else ${REPLY.slice('write it '.length)}, and go on. Do not ask the user to switch it on.\n`,
+    )
+    expect([requests, filesOf(scratch.at('bridge/annotate')), scratch.hudStarts()]).toEqual([[], [], []])
+    expect(scratch.journal('annotations')).not.toContain('Annotation')
+  },
+)
+
+// Value: protects=issue 380: what stands on the screen can be taken away at any time; fails_when=--clear is refused with the rest
+test('with Annotation OFF dw annotate --clear still takes them away', async () => {
+  // Arrange
+  const { scratch, requests } = hudAnnotates()
+  scratch.write('settings.json', '{"annotation.on": 0}')
+  // Act
+  const { status } = await scratch.dw('annotate', '--clear')
+  // Assert
+  expect([status, requests.map(({ text }) => text)]).toEqual([0, ['']])
+})
+
+// Value: protects=issue 380: an agent whose words are switched off in the middle knows how far they came, and goes on at once
+//   fails_when=it waits its 15 s for a HUD that says nothing more, hears that all were shown, or that none were
+//   seam=a HUD that ends the script as the switch goes off, and one that says nothing; no_claim=how soon the real one does (W529)
+test('dw annotate ends with 78 when the user switches the Annotations off in the middle, and says how many were shown', async () => {
+  // Arrange
+  const off = { value: false }
+  const says = hudAnnotates(() =>
+    off.value ? { state: 'ended', why: 'off', drawn: 1, written: 0 } : { drawn: 1 },
+  )
+  const silent = hudAnnotates(() => ({ drawn: 1 }))
+  const read = hudAnnotates(() => ({ state: 'done', drawn: 2, written: 2 }))
+  const scripts = [says, silent].map(({ scratch }) =>
+    scratch.start(['annotate', scratch.writeAt(`${scratch.folder}/words.md`, TWO)]),
+  )
+  await Promise.all(
+    [says, silent].map(({ requests, scratch }) =>
+      eventually(() => requests[0] && filesOf(scratch.at('bridge/annotate-shown')).length > 0),
+    ),
+  )
+  // Act
+  const pressedAt = Date.now()
+  off.value = true
+  for (const { scratch } of [says, silent]) scratch.write('settings.json', '{"annotation.on": 0}')
+  const ended = await Promise.all(scripts.map(({ done }) => done))
+  const took = Date.now() - pressedAt
+  const whole = await read.scratch.dw(
+    'annotate',
+    read.scratch.writeAt(`${read.scratch.folder}/words.md`, TWO),
+  )
+  // Assert
+  for (const { status, stderr } of ended) {
+    expect(status).toBe(78)
+    expect(stderr).toContain("Annotation is OFF in the user's settings: 1 of 2 Annotations were shown.")
+  }
+  expect(took).toBeLessThan(5000)
+  expect(whole.status).toBe(0)
+})
+
+// Value: protects=issue 380: a command that only waits for the first words has what it asked for once they are there
+//   fails_when=--no-wait fails for a press that came after them, or succeeds though nothing was shown
+test('dw annotate --no-wait ends with 78 only when the switch went off before the first Annotation', async () => {
+  // Arrange
+  const [before, after] = [0, 1].map((drawn) => hudAnnotates(() => ({ state: 'ended', why: 'off', drawn })))
+  const near = ['annotate', '--no-wait', '--near', '1,2,3,4', 'ここです']
+  // Act
+  const [none, one] = await Promise.all([before!, after!].map(({ scratch }) => scratch.dw(...near)))
+  // Assert
+  expect([none?.status, one?.status]).toEqual([78, 0])
+})

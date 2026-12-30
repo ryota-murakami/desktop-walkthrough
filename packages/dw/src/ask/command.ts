@@ -43,7 +43,7 @@ export const ask = (dw: Dw, args: string[]): Promise<number> => askUser(dw, 'ask
 export const waitUser = (dw: Dw, args: string[]): Promise<number> => askUser(dw, 'wait-user', args)
 
 async function askUser(dw: Dw, kind: DialogKind, args: string[]): Promise<number> {
-  const asked = dialogArguments(args)
+  const asked = dialogArguments(dw, args)
   const step = asked.stepWords && (await preparedStep(dw, kind, asked.stepWords))
   checkPlace(kind, asked)
   if (step) {
@@ -57,7 +57,7 @@ async function askUser(dw: Dw, kind: DialogKind, args: string[]): Promise<number
     // Before a Dialog or a waiter is written: 次へ would run this session's step on another one's walkthrough (issue 185)
     refuseStepOfAnother(dw)
   }
-  checkNext(kind, asked)
+  checkNext(dw, kind, asked)
   if (asked.note) {
     checkNoteQuestion(kind, asked)
     if (surfaceOn(dw, 'note')) {
@@ -67,7 +67,7 @@ async function askUser(dw: Dw, kind: DialogKind, args: string[]): Promise<number
       return 0
     }
   }
-  if (!asked.again && !asked.next && !asked.note) checkText(kind, asked.text)
+  if (!asked.again && !asked.next && !asked.note) checkText(dw, kind, asked.text)
   const described = asked.again ? undefined : describeDialog(dw, kind, asked)
   if (step && stopOn(dw)) return givesWay(dw, 130)
   if (described?.text === '') die(`usage: dw ${kind} "<text>" | dw ${kind} --wait`)

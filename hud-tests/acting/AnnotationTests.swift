@@ -781,6 +781,66 @@ extension ActingCheck {
             empty()
         }
 
+        // Value: protects=issue 380: what the user switched off is gone the moment the switch moves, and nothing the agent sends comes
+        //   until it is on again; fails_when=the words or the Guide pointer stay for a frame, dw waits for a receipt that never
+        //   comes, a script sent while it is off shows, or what was taken away comes back with the switch;
+        //   seam=the setting as the Settings card writes it, the request file as dw writes it; no_claim=dw's own look (vitest)
+        report.test("W529", "the switch of the Annotations takes them away at once and refuses new ones until it is on again") { expect in
+            defer { settings.set("annotation.on", 1) }
+            self.annotate("off", "@300,150,84,26\n一つ目の場所です\n@300,300,84,26\n二つ目の場所です")
+            pass(0.6)
+            let before = (self.blocks.count, self.arrow != nil)
+            // Act: off, in the same turn of the run loop
+            settings.set("annotation.on", 0)
+            let after = (self.blocks.count, self.arrow == nil, self.stage.isEmpty, self.stage.panel.isVisible), ended = self.receipt("off")
+            self.annotate("while-off", "@300,400,84,26\nここです")
+            pass(0.6)
+            let refused = (self.blocks.count, self.receipt("while-off"))
+            self.annotate("clear-while-off", "")
+            let cleared = self.receipt("clear-while-off")
+            // Act: on again
+            settings.set("annotation.on", 1)
+            pass(0.6)
+            let back = self.blocks.count
+            self.annotate("on", "@300,400,84,26\nここです")
+            pass(0.6)
+            // Assert
+            expect.isTrue(before == (1, true), found: "\(before)", expected: "one Annotation and the Guide pointer")
+            expect.isTrue(after == (0, true, true, false), found: "\(after)", expected: "no words, no pointer, nothing on the stage, no panel")
+            expect.equal([ended["state"] as? String, ended["why"] as? String], ["ended", "off"], "the receipt of the script that was out")
+            expect.equal(ended["drawn"] as? Int, 1, "how many it says had begun")
+            expect.equal(refused.0, 0, "words of a script sent while it is off")
+            expect.equal([refused.1["state"] as? String, refused.1["why"] as? String], ["ended", "off"], "its receipt")
+            expect.equal(cleared["state"] as? String, "done", "the receipt of --clear while it is off")
+            expect.equal(back, 0, "words that came back with the switch")
+            expect.equal(self.blocks.map(\.written), ["ここです"], "the next script")
+            empty()
+        }
+
+        // Value: protects=issue 380: the user's own question is answered on the screen whatever the switch says
+        //   fails_when=the answer that is out goes with the agent's words, or a question asked while the switch is off gets none
+        //   seam=AnnotationStage.answer as a Side question calls it
+        report.test("W530", "a Side answer stays when the Annotations are switched off, and one asked for then shows") { expect in
+            defer { settings.set("annotation.on", 1) }
+            self.annotate("script", "@300,150,84,26\n一つ目の場所です")
+            pass(0.6)
+            self.stage.answer(id: "q-on", text: "@300,600,84,26\n合計は、税込みです", isWhole: true)
+            pass(0.6)
+            // Act
+            settings.set("annotation.on", 0)
+            let stays = self.blocks.map(\.written)
+            pass(0.6)
+            let later = self.blocks.map(\.written)
+            self.stage.answer(id: "q-off", text: "@300,500,84,26\n割引は、合計の前です", isWhole: true)
+            pass(1.2)
+            // Assert
+            expect.equal(stays.count, 1, "blocks right after the switch: \(stays)")
+            expect.isTrue(stays.first.map { "合計は、税込みです".hasPrefix($0) && !$0.isEmpty } ?? false, found: "\(stays)", expected: "the Side answer")
+            expect.equal(later, ["合計は、税込みです"], "0.6 s later")
+            expect.equal(self.blocks.filter { !$0.isLeaving }.map(\.written), ["割引は、合計の前です"], "the answer to a question asked while it is off")
+            empty()
+        }
+
         // Value: protects=an answer is drawn while the model writes it; fails_when=the block jumps or covers the target as more
         //   words come, a half target line moves the pointer, or the words stop at a piece's end;
         //   seam=AnnotationStage.answer with six pieces

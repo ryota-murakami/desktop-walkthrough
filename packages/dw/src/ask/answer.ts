@@ -126,7 +126,7 @@ function sayNoteIsOn(dw: Dw, ok: string): void {
   say(
     dw,
     surfaceOn(dw, 'note')
-      ? `✅ ${ok}: Note is ON until this walkthrough ends. Put a Note beside the lines you explain (dw note … --code), and keep writing with dw annotate\n`
+      ? `✅ ${ok}: Note is ON until this walkthrough ends. Put a Note beside the lines you explain (dw note … --code)${surfaceOn(dw, 'annotation') ? ', and keep writing with dw annotate' : ''}\n`
       : `✅ ${ok}: the user wants Notes, but the HUD did not switch it on: ask them to switch Note on in the Settings card (説明)\n`,
   )
 }

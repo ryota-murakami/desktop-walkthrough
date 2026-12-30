@@ -55,7 +55,7 @@ The short light of the whole Status bar when its words change. After a change of
 _Avoid_: フラッシュ
 
 **Annotation**:
-A few words in a rounded block beside what they are about, written one character at a time, with a line to it and the Guide pointer on it. It moves with its target and leaves with it, takes no clicks or keys, and needs no Demonstration. A Walkthrough explains with Annotations; the Explainer and a Note come on top while the user has them on.
+A few words in a rounded block beside what they are about, written one character at a time, with a line to it and the Guide pointer on it. It moves with its target and leaves with it, takes no clicks or keys, and needs no Demonstration. A Walkthrough explains with Annotations while their switch in the Settings card is on; the Explainer and a Note come on top while the user has them on.
 _Avoid_: label, tooltip, callout, bubble, 注釈
 
 **Guide pointer**:
