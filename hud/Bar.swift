@@ -936,7 +936,8 @@ extension HUD {
         dialogButtonGap?.constant = dialogButton.isHidden || explainerButton.isHidden ? 0 : -6
     }
 
-    /// True when the bar takes the pointer at a point on screen: over a control or a handle.
+    /// True when the bar takes the pointer at a point on screen: over a control or a handle, and anywhere on the part that
+    /// lies over the menu bar.
     ///
     /// Why it exists: the bar lets every click through to the app underneath except over its
     /// controls, and what counts as "over a control" is this one rule. The state badge and the
@@ -945,7 +946,7 @@ extension HUD {
     /// the stop button's.
     ///
     /// @param point - A point in screen coordinates.
-    /// @returns True over a button that shows, the grip, the resize handle or a height handle.
+    /// @returns True over a button that shows, the grip, the resize handle or a height handle, and over the menu bar.
     func barTakesPointer(at point: NSPoint) -> Bool {
         guard BarPointerRule.isNearBar(point, barFrame: panel.frame) else { return false }
         // The stop button takes the pointer only while it shows; the state badge and the acting label let clicks through
@@ -953,6 +954,17 @@ extension HUD {
         let controls = shownButtons + [screenRect(of: barResizeHandle), screenRect(of: barGrip)]
         let heightHandles = [screenRect(of: barTopHandle), screenRect(of: barBottomHandle)]
         return BarPointerRule.takesPointer(at: point, controls: controls, shownButtons: shownButtons, heightHandles: heightHandles)
+            || coversMenuBar(at: point)
+    }
+
+    /// True when a point on screen lies on the part of the bar that covers the menu bar of the bar's screen.
+    ///
+    /// Asked by {@link HUD.barTakesPointer} and {@link HUD.updateClickThrough}, which must agree at every point.
+    ///
+    /// @param point - A point in screen coordinates.
+    private func coversMenuBar(at point: NSPoint) -> Bool {
+        guard let screen = panel.screen else { return false }
+        return BarPointerRule.coversMenuBar(at: point, barFrame: panel.frame, menuBar: menuBarStrip(on: screen))
     }
 
     /// The first press pins the Whole line even during hover. A second press closes it.
@@ -1093,7 +1105,8 @@ extension HUD {
         DispatchQueue.main.async { [weak self] in self?.updateClickThrough() }
     }
 
-    /// Accept mouse events only over the controls and the handles; everything else clicks through.
+    /// Accept mouse events over the controls and the handles, and wherever the bar covers the menu bar; everything else
+    /// clicks through.
     ///
     /// Called synchronously on `.mouseMoved` / `.leftMouseDragged` (via {@link HUD.pointerMoveWatcher})
     /// and every 0.03 s by the fast timer for non-pointer changes (bar moves, resizes, visibility shifts).
@@ -1126,7 +1139,7 @@ extension HUD {
         let heightHandle = BarPointerRule.heightHandleIndex(at: mouse, shownButtons: shownButtons, heightHandles: heightHandles)
             .map { $0 == 0 ? barTopHandle : barBottomHandle }
         let takesPointer = controls.contains { $0.insetBy(dx: -BarPointerRule.controlMargin, dy: -BarPointerRule.controlMargin).contains(mouse) }
-            || heightHandle != nil
+            || heightHandle != nil || coversMenuBar(at: mouse)
         let dragging = leftButtonDown && !panel.ignoresMouseEvents
         let ignores = !(takesPointer || dragging)
         if panel.ignoresMouseEvents != ignores {

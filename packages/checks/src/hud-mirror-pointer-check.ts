@@ -14,7 +14,8 @@ keys (CGEvent at the HID event tap), with TextEdit in front (issue 77).
 Why it exists: the acting check hands the HUD the page's messages in process, which cannot show what a user's click
 on the Input box does, nor what a chord that agent-desktop sends leaves in the system's modifier state. This check
 clicks the committed page (packages/mirror/dist/index.html) as a hand does, posts a chord the way agent-desktop 1.4.0
-posts it, runs StatusHUD --release-modifiers as dw does, presses Esc and Command-Z, leaves a draft, and drags the bar.
+posts it, runs StatusHUD --release-modifiers as dw does, presses Esc and Command-Z, leaves a draft, drags the bar, and
+clicks a bar that lies over the menu bar (issue 374).
 It moves the pointer, types into the scratch HUD and TextEdit, and holds Shift and Command for moments: it is not run
 by scripts/check --screen. Run it only in CI (part 2 of the job hud on macOS 26, the job xcode-27 on macOS 27), in a macOS VM, or with
 hands off a Mac nobody uses.

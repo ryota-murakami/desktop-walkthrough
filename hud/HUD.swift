@@ -1558,6 +1558,15 @@ extension HUD {
                                    safeTop: Double(screen.safeAreaInsets.top), statusThickness: Double(NSStatusBar.system.thickness))
     }
 
+    /// The strip of the menu bar at the top of a screen, also while the menu bar hides itself ({@link LayoutRule.menuBarHeight}).
+    ///
+    /// Asked where a click on the bar must not reach the menu bar behind it.
+    func menuBarStrip(on screen: NSScreen) -> NSRect {
+        let height = LayoutRule.menuBarHeight(frame: screen.frame, visible: usableFrame(of: screen, ignoringBar: true),
+                                              safeTop: Double(screen.safeAreaInsets.top), statusThickness: Double(NSStatusBar.system.thickness))
+        return NSRect(x: screen.frame.minX, y: screen.frame.maxY - height, width: screen.frame.width, height: height)
+    }
+
     /// True while the Status bar is in Default Layout on the screen it is on.
     ///
     /// Read by the `Layout` row (its title and checkmark), `layout.json` (`top`) and

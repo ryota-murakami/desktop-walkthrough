@@ -7,6 +7,7 @@
 // real keys on it: Return, Shift+Return, Option+Return, a backslash and Return, Esc and a letter (P16), the system's
 // Japanese input method (P19), a conversion done again over committed text (P17) and a phrase confirmed by typing
 // on (P18). There is no P15 here: that id is hud-preview-pointer-check's (issue 84).
+// Issue 374: the bar over the menu bar keeps the clicks on its words (P31, P32).
 import AppKit
 import Carbon.HIToolbox
 @testable import StatusHUD
@@ -62,8 +63,9 @@ final class MirrorPointerCheck {
         questionBesideTheWork()
         draftOnTheBar()
         uiTermsUnderAPointer()
-        // Last: it moves the bar to the top of the screen
+        // The last two move the bar to the top of the screen
         dragThatRests()
+        clicksOverTheMenuBar()
     }
 
     // MARK: the box
@@ -919,4 +921,137 @@ final class MirrorPointerCheck {
         let name = "a drag of the bar's grip that rests 0.5 s before the release leaves no hud-layout, and hud-position where it was let go"
         report.record("P13", name, p13)
     }
+
+    // MARK: P31, P32
+
+    /// The menus open now, of whatever app: windows at the level AppKit gives a menu.
+    private func openMenus() -> Int {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.filter { $0[kCGWindowLayer as String] as? Int == NSWindow.Level.popUpMenu.rawValue }.count
+    }
+
+    /// The middle of the third title in TextEdit's menu bar (Apple, TextEdit, File), in AppKit screen points.
+    private func fileTitle() -> NSPoint? {
+        func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        }
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit").first, let screen = NSScreen.screens.first,
+              let bar = read(AXUIElementCreateApplication(app.processIdentifier), kAXMenuBarAttribute),
+              let titles = read(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement], titles.count > 2,
+              let place = read(titles[2], kAXPositionAttribute), let size = read(titles[2], kAXSizeAttribute) else { return nil }
+        var origin = CGPoint.zero, extent = CGSize.zero
+        AXValueGetValue(place as! AXValue, .cgPoint, &origin)
+        AXValueGetValue(size as! AXValue, .cgSize, &extent)
+        return NSPoint(x: origin.x + extent.width / 2, y: screen.frame.maxY - origin.y - extent.height / 2)
+    }
+
+    /// Lay the Status bar over the menu bar, with its words over a place there and its grip and buttons beside it.
+    ///
+    /// @returns The frame of the words.
+    private func layBarOverMenuBar(at place: NSPoint) -> NSRect {
+        hud.setBarFrameSilently(NSRect(x: place.x - 120, y: (NSScreen.screens.first?.frame.maxY ?? 0) - 33, width: 1200, height: 33))
+        spin(0.5)
+        return hud.screenRect(of: hud.sentenceLabel)
+    }
+
+    /// P31 and P32: a Status bar that lies over the menu bar keeps the clicks on its words (issue 374).
+    func clicksOverTheMenuBar() {
+        let before = hud.panel.frame
+        defer {
+            hud.setBarFrameSilently(before)
+            hands.move(to: NSPoint(x: before.midX, y: before.minY - 260), rest: 0.2)
+        }
+        other.bringToFront()
+
+        // Value: protects=issue 374: a click on the words of a Status bar over the menu bar opens no menu of the app in front, and
+        //   a press there does not move the bar;
+        //   fails_when=the bar lets the click through there, or its panel can be dragged by the words; seam=real clicks and a real
+        //   drag, the menu bar of TextEdit; no_claim=the icons at the other end of the menu bar (P32), a menu bar that hides itself (U701)
+        let menus = "with the Status bar over the menu bar, a click on its words opens no menu of the app in front"
+        if let title = fileTitle() {
+            report.test("P31", menus) { expect in
+                // Arrange: with no bar over it the title opens its menu, so the click below aims at a real one
+                self.hands.click(at: title)
+                let uncovered = self.openMenus()
+                self.hands.key(CGKeyCode(kVK_Escape), flags: [])
+                reach { self.openMenus() == 0 }
+                let words = self.layBarOverMenuBar(at: title)
+                // Act
+                self.hands.move(to: title, rest: 0.2)
+                self.hands.click(at: title)
+                let covered = self.openMenus()
+                let front = self.other.front
+                if self.wantsCaptures { capture(self.hud.panel, as: "bar-over-menu-bar", in: self.scratch) }
+                self.hands.key(CGKeyCode(kVK_Escape), flags: [])
+                let place = self.hud.panel.frame
+                self.hands.drag(from: title, to: NSPoint(x: title.x + 60, y: title.y - 60), rest: 0.1)
+                // Assert
+                expect.equal(uncovered, 1, "menus open after a click on the title with no bar over it")
+                expect.equal(words.contains(title), true, "the title at \(title) lies under the bar's words \(words)")
+                expect.equal(covered, 0, "menus open after a click on the bar's words over the title")
+                expect.equal(front, "TextEdit", "the app in front after the click")
+                expect.equal(self.hud.panel.frame, place, "the bar after a press on its words that went 60 pt down and to the right")
+            }
+        } else {
+            report.notChecked("P31", menus)
+            print("P31: not checked because TextEdit gave no menu bar")
+        }
+        hud.setBarFrameSilently(before)
+
+        // Value: protects=issue 374: a click on the words of a Status bar over the icon of a menu bar app does not reach that icon;
+        //   fails_when=the bar lets the click through there, or an icon that came after the bar lies over it: both have the
+        //   window level of a status item; seam=real clicks, an icon of this process; no_claim=an app that puts its icon elsewhere
+        let icons = "with the Status bar over the menu bar, a click on its words does not reach the icon of a menu bar app behind them"
+        let icon = MenuBarIcon()
+        defer { icon.remove() }
+        spin(1)
+        guard let place = icon.middle else {
+            report.notChecked("P32", icons)
+            print("P32: not checked because macOS gave the icon no place in the menu bar")
+            return
+        }
+        hands.click(at: place)
+        guard icon.presses == 1 else {
+            report.notChecked("P32", icons)
+            print("P32: not checked because a click on the icon at \(place) with no bar over it was heard \(icon.presses) times")
+            return
+        }
+        report.test("P32", icons) { expect in
+            // Arrange
+            let words = self.layBarOverMenuBar(at: place)
+            // Act
+            self.hands.move(to: place, rest: 0.2)
+            self.hands.click(at: place)
+            // Assert
+            expect.equal(words.contains(place), true, "the icon at \(place) lies under the bar's words \(words)")
+            expect.equal(icon.presses, 1, "presses of the icon after one more click, on the bar's words over it")
+        }
+    }
+}
+
+/// The icon of a menu bar app that counts its presses and opens nothing.
+///
+/// Why it exists: which app a click on the Status bar reached shows only at an icon that says so. Made by P32 after the
+/// bar, as when an app starts during a walkthrough.
+private final class MenuBarIcon: NSObject {
+    private let item = NSStatusBar.system.statusItem(withLength: 40)
+    private(set) var presses = 0
+
+    override init() {
+        super.init()
+        item.button?.title = "P32"
+        item.button?.target = self
+        item.button?.action = #selector(press)
+    }
+
+    @objc private func press() { presses += 1 }
+
+    /// Its middle in AppKit screen points; nil while the menu bar shows it nowhere.
+    var middle: NSPoint? {
+        guard let frame = item.button?.window?.frame, let screen = NSScreen.screens.first, screen.frame.contains(frame), frame.minY > screen.frame.midY else { return nil }
+        return NSPoint(x: frame.midX, y: frame.midY)
+    }
+
+    func remove() { NSStatusBar.system.removeStatusItem(item) }
 }

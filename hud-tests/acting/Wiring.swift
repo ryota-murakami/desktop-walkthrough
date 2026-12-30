@@ -312,6 +312,32 @@ final class ActingCheck {
         w14.equal(hud.barTakesPointer(at: NSPoint(x: stop.midX, y: stop.midY)), true, "the bar takes the pointer at the stop button's centre")
         report.record("W14", "the label is static text for assistive tools, a click on it goes through the bar, and the stop button takes one", w14)
 
+        // Value: protects=issue 374: the real bar keeps the clicks on its words and labels where it covers the menu bar, and lets
+        //   them through again once it is out of there;
+        //   fails_when=HUD.barTakesPointer does not ask for the menu bar, asks with the strip of another screen, or counts the
+        //   bar directly under the menu bar; seam=the bar's frame is set, not dragged; no_claim=a real click (P31, P32)
+        report.test("W525", "over the menu bar the bar keeps the clicks on its words and its label, and directly under it they go through again") { expect in
+            // Arrange
+            let before = self.hud.panel.frame
+            defer { self.hud.setBarFrameSilently(before) }
+            guard let screen = self.hud.panel.screen else { return expect.isTrue(false, found: "no screen under the bar", expected: "a screen") }
+            /// Whether the bar takes the pointer in the middle of its words and of its acting label, with its upper edge there.
+            func takesPointer(top: CGFloat) -> [Bool] {
+                self.hud.setBarFrameSilently(NSRect(x: before.minX, y: top - 33, width: before.width, height: 33))
+                self.hud.box.layoutSubtreeIfNeeded()
+                return [self.hud.sentenceLabel, self.hud.actingLabel].map {
+                    let frame = self.hud.screenRect(of: $0)
+                    return self.hud.barTakesPointer(at: NSPoint(x: frame.midX, y: frame.midY))
+                }
+            }
+            // Act
+            let over = takesPointer(top: screen.frame.maxY)
+            let under = takesPointer(top: self.hud.menuBarStrip(on: screen).minY)
+            // Assert
+            expect.equal(over, [true, true], "the words and the acting label with the bar over the menu bar")
+            expect.equal(under, [false, false], "the same with the bar directly under it")
+        }
+
         // W22. Arrange: the agent acted a moment ago. Act: its newest tool call is other work, newer
         // than that action, as when it reads or checks something between two performed steps
         var w22 = Expectation()
