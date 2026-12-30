@@ -93,10 +93,11 @@ export function pressAndCrash(
   { id }: { id: string },
   question: 'open' | 'held' | 'gone',
 ): void {
-  hud.stop()
   scratch.write(`ask-answer.${id}.pressed`, `${id} ok`)
   if (question === 'held') holdDialog(scratch)
   if (question === 'gone') rmSync(scratch.at('ask.json'))
+  // Last: from here on dw takes the answer, and what is left of the question
+  hud.stop()
 }
 
 /** The user sends a message: a line of the Mirror's inbox. Gives the inbox's size. */

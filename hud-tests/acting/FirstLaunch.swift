@@ -788,8 +788,8 @@ extension ActingCheck {
         //   own, pull request of issue 366); a dw that waits (packages/dw/src/ask/ask.spec.ts)
         report.test("W521", "a press that a crash of the HUD cuts off is sent once by the next HUD, or its question is asked again") { expect in
             /// Press and crash, then start again. Gives the files of the Dialog after each, and the messages.
-            func afterCrash(_ action: String) -> (started: [Bool], crash: [String], next: [String], messages: [String]) {
-                let folder = firstLaunchFolder(action, appliedBefore: true, frames: [:])
+            func afterCrash(_ action: String, try n: Int = 1) -> (started: [Bool], crash: [String], next: [String], messages: [String]) {
+                let folder = firstLaunchFolder("\(action)-\(n)", appliedBefore: true, frames: [:])
                 try? FileManager.default.createDirectory(atPath: "\(folder)/bridge", withIntermediateDirectories: true)
                 let files = ["bridge/watch.gen": "one", "bridge/owner": "a-session",
                              "ask.json": #"{"id":"cut-off","text":"消しますか","ok":"続ける","no":"キャンセル","icon":"❓","buttons":[]}"#]
@@ -807,8 +807,13 @@ extension ActingCheck {
             }
             // Act
             let before = afterCrash("crash-before-kept")
-            let after = afterCrash("crash-once-kept")
+            var after = afterCrash("crash-once-kept")
+            /// The press was still on file: only then does the next HUD have something to do.
+            func isCutOff() -> Bool { after.crash.contains { $0.hasSuffix(".pressed") || $0.hasSuffix(".pending") } }
+            // The thread can come too late on a busy Mac, with the press sent already
+            for n in 2 ... 5 where !isCutOff() { after = afterCrash("crash-once-kept", try: n) }
             // Assert
+            expect.isTrue(isCutOff(), found: "\(after.crash)", expected: "the press still on file after the crash")
             expect.equal([before.started, after.started], [[false, true], [false, true]], "a report of the HUD that crashed, and of the next one")
             expect.equal(before.crash, ["ask.json"], "the question where it was, after a crash before the press was on file")
             expect.equal(before.next, ["ask.json"], "asked again by the next HUD")
