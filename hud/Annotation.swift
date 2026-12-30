@@ -61,7 +61,8 @@ enum AnnotationLookResult: Equatable {
 
 /// Where the stage finds things. The acting check puts its own in place.
 struct AnnotationWorld {
-    var find: (String, Int, Int?) -> Result<ScreenTarget, ScreenTargets.Missing> = { ScreenTargets.find($0, nth: $1, in: $2) }
+    /// One search for all of the names; the last argument is the window to look in.
+    var find: ([ScreenTargets.Wanted], Int?) -> [Result<ScreenTarget, ScreenTargets.Missing>] = { ScreenTargets.find($0, in: $1) }
     var at: (CGRect, CGPoint) -> ScreenTarget? = { ScreenTargets.at($0, point: $1) }
     /// Where a thing is, and the page it is on as far as that is in view.
     var look: (ScreenTarget) -> (result: AnnotationLookResult, page: CGRect?) = { ScreenTargets.look(at: $0) }
@@ -659,22 +660,23 @@ final class AnnotationStage {
     }
 
     /// Find out where the parts after the next one have their targets, so that no block stands on the name that another one
-    /// explains (issue 378). Each is asked for once: a search by name reads a whole window.
+    /// explains (issue 378). Each is asked for once, and the names of one look in one search: it reads a whole window (issue 394).
     private func lookAhead(_ player: AnnotationPlayer) {
+        let attempt = player.attempt, world = world
+        var named: [(index: Int, wanted: ScreenTargets.Wanted)] = []
+        func found(_ index: Int, _ place: CGRect?, _ thing: ScreenTarget? = nil) {
+            guard player.attempt == attempt else { return }
+            player.unanswered -= 1
+            (player.ahead[index], player.thingsAhead[index]) = (place, thing)
+            run()
+        }
         for index in player.script.parts.indices.dropFirst(player.next + 1) where player.asksAhead.insert(index).inserted {
-            let attempt = player.attempt, world = world
             player.unanswered += 1
-            func found(_ place: CGRect?, _ thing: ScreenTarget? = nil) {
-                guard player.attempt == attempt else { return }
-                player.unanswered -= 1
-                (player.ahead[index], player.thingsAhead[index]) = (place, thing)
-                run()
-            }
             switch player.script.parts[index].target {
-            case nil: found(nil)
-            case .rectangle(let place): found(place)
-            case .pixel(let pixel): found(place(of: pixel, in: player.shot)?.frame)
-            case .block(let page, let block): showBlock(page, block, false) { found($0.place) }
+            case nil: found(index, nil)
+            case .rectangle(let place): found(index, place)
+            case .pixel(let pixel): found(index, place(of: pixel, in: player.shot)?.frame)
+            case .block(let page, let block): showBlock(page, block, false) { found(index, $0.place) }
             case .listed(let ref):
                 let find = world.list(player.receipt.id)
                 others.async {
@@ -682,14 +684,18 @@ final class AnnotationStage {
                     var place: CGRect?, thing: ScreenTarget?
                     if case .menu(let title) = result { place = title }
                     if case .element(let element) = result { (place, thing) = (world.look(element).result.place, element) }
-                    DispatchQueue.main.async { found(place, thing) }
+                    DispatchQueue.main.async { found(index, place, thing) }
                 }
-            case .named(let name, let nth):
-                let window = player.window
-                others.async {
-                    let thing = try? world.find(name, nth, window).get(), place = thing.flatMap { world.look($0).result.place }
-                    DispatchQueue.main.async { found(place, thing) }
-                }
+            case .named(let name, let nth): named.append((index, .init(name: name, nth: nth)))
+            }
+        }
+        guard !named.isEmpty else { return }
+        let window = player.window
+        others.async { [named] in
+            let things = world.find(named.map(\.wanted), window).map { try? $0.get() }
+            let places = things.map { thing in thing.flatMap { world.look($0).result.place } }
+            DispatchQueue.main.async {
+                for (position, one) in named.enumerated() { found(one.index, places[position], things[position]) }
             }
         }
     }
@@ -776,7 +782,7 @@ final class AnnotationStage {
         case .named(let name, let nth):
             let window = player.window, world = world
             work.async {
-                let result = world.find(name, nth, window)
+                let result = world.find([.init(name: name, nth: nth)], window)[0]
                 DispatchQueue.main.async {
                     switch result {
                     case .success(let target): found(.found(.app(target), target.frame))

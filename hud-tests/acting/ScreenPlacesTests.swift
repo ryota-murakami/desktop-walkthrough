@@ -358,7 +358,7 @@ extension ActingCheck {
         report.test("W477", "a name in an answer is looked for in the window of the question") { expect in
             let find = stage.world.find
             var windows: [Int?] = []
-            stage.world.find = { _, _, window in lock.withLock { windows.append(window) }; return .success(target("in view")) }
+            stage.world.find = { wanted, window in lock.withLock { windows.append(window) }; return wanted.map { _ in .success(target("in view")) } }
             let line = ask("閉じるのはどれ？")
             bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@\"Close\"\nこれで閉じます")
             reach(within: 4) { pass(0.05); return self.words.first == "これで閉じます" }
