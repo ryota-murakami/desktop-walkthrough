@@ -153,6 +153,16 @@ final class MirrorPointerCheck {
         return hud.mirror.convertPoint(toScreen: view.convert(NSPoint(x: visible.midX, y: visible.midY), to: nil))
     }
 
+    /// Click into the Mirror as soon as a click there reaches it.
+    ///
+    /// Why it exists: the window server gives a press to the window it shows at the point. On a runner that had just started, a
+    /// window of another process lay over the box for a moment and took the click (P28, issue 389). A window of the HUD's own is
+    /// not waited for: one that lies over the box is what these cases are to find.
+    func clickMirror(at point: NSPoint) {
+        reach { NSApp.window(withWindowNumber: NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)) != nil }
+        hands.click(at: point)
+    }
+
     /// The `text` of each line the inbox holds.
     func inboxTexts() -> [String] {
         ((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { line in
@@ -166,7 +176,7 @@ final class MirrorPointerCheck {
     func clickAndType() -> (click: BoxState, key: BoxState, front: String, mirrorIsKey: Bool) {
         leaveDraft(caret: draftText.count, focused: true)
         other.bringToFront()
-        hands.click(at: point(atCharacter: 8))
+        clickMirror(at: point(atCharacter: 8))
         let click = boxAfterClick(onCharacter: 8), front = other.front, mirrorIsKey = hud.mirror.isKeyWindow
         hands.key(CGKeyCode(kVK_ANSI_A))
         return (click, boxAfterKey(changedFrom: click.text, "the key after a click"), front, mirrorIsKey)
@@ -219,7 +229,7 @@ final class MirrorPointerCheck {
         spin(0.75)
         try? FileManager.default.removeItem(atPath: mirrorSuspendPath)
         p7.isTrue(reach { self.hud.mirror.alphaValue == 1 }, found: "the Mirror's alpha \(hud.mirror.alphaValue)", expected: "the Mirror back")
-        hands.click(at: point(atCharacter: 8))
+        clickMirror(at: point(atCharacter: 8))
         let click = boxAfterClick(onCharacter: 8), front = other.front, mirrorIsKey = hud.mirror.isKeyWindow
         hands.key(CGKeyCode(kVK_ANSI_A))
         expectWorkingClick((click, boxAfterKey(changedFrom: click.text, "the key after dw click-xy"), front, mirrorIsKey), into: &p7, "after dw click-xy")
@@ -269,7 +279,7 @@ final class MirrorPointerCheck {
         for _ in 1...7 { hands.flagOnlyKey(CGKeyCode(kVK_DownArrow), .maskShift) }
         spin(1)
         p8.isTrue(systemHolds(.maskShift), found: "flags \(systemFlags())", expected: "Shift set in the system's state after shift+down x7")
-        hands.click(at: point(atCharacter: 8))
+        clickMirror(at: point(atCharacter: 8))
         let shiftClick = box()
         hands.key(CGKeyCode(kVK_ANSI_A))
         p8.equal([shiftClick.start, shiftClick.end], [8, 28], "Shift left set: the selection after the click (\(shiftClick))")
@@ -286,7 +296,7 @@ final class MirrorPointerCheck {
         hands.flagOnlyKey(CGKeyCode(kVK_ANSI_C), .maskCommand)
         spin(1)
         p8.isTrue(systemHolds(.maskCommand), found: "flags \(systemFlags())", expected: "Command set in the system's state after cmd+c")
-        hands.click(at: point(atCharacter: 8))
+        clickMirror(at: point(atCharacter: 8))
         let commandFront = other.front, commandKey = hud.mirror.isKeyWindow
         hands.key(CGKeyCode(kVK_ANSI_A))
         p8.equal(commandFront, "TextEdit", "Command left set: the app in front after the click")
@@ -373,7 +383,7 @@ final class MirrorPointerCheck {
         leaveDraft(caret: draftText.count, focused: true)
         startUndoOver()
         other.bringToFront()
-        hands.click(at: point(atCharacter: 8))
+        clickMirror(at: point(atCharacter: 8))
         hands.key(CGKeyCode(kVK_Escape), flags: [])
         let firstEsc = box(), hint = hintRow(), marked = hud.inputBox.showsEscMark
         if wantsCaptures { capture(hud.mirror, as: "mirror-esc-again-to-clear", in: scratch) }
@@ -460,7 +470,7 @@ final class MirrorPointerCheck {
         leaveDraft("", caret: 0, focused: false)
         other.bringToFront()
         let linesBefore = inboxTexts().count
-        hands.click(at: pointInBox())
+        clickMirror(at: pointInBox())
         let hintWhenEmpty = hintRow()
         typeKeys([kVK_ANSI_A])
         hands.key(CGKeyCode(kVK_Return), flags: .maskShift)
@@ -596,7 +606,7 @@ final class MirrorPointerCheck {
             self.leaveDraft("", caret: 0, focused: false)
             self.other.bringToFront()
             let lines = self.sideQuestions().count, inbox = self.inboxTexts().count
-            self.hands.click(at: self.pointInBox())
+            self.clickMirror(at: self.pointInBox())
             self.typeKeys([kVK_ANSI_W, kVK_ANSI_H, kVK_ANSI_Y])
             self.hands.key(CGKeyCode(kVK_Return), flags: .maskCommand)
             let isSent = reach { self.sideQuestions().count > lines }
@@ -629,11 +639,14 @@ final class MirrorPointerCheck {
             self.hud.side.field.setText("")
             self.hud.toggleQuestionField()
             reach { self.hud.side.field.hasKeyboard }
-            self.hands.click(at: self.pointInBox())
+            let target = self.pointInBox(), before = self.whoHasTheKeyboard(at: target)
+            self.clickMirror(at: target)
+            let clicked = self.whoHasTheKeyboard(at: target)
             self.typeKeys([kVK_ANSI_W, kVK_ANSI_H, kVK_ANSI_Y])
             spin(0.5)
-            expect.equal(self.hud.side.field.isOpen, false, "the field open")
-            expect.equal(self.box().text, "why", "the box")
+            let seen = "before the click: \(before); after it: \(clicked); at the end: \(self.whoHasTheKeyboard(at: target)), the box [\(self.box().text)], the field [\(self.hud.side.field.text)]"
+            expect.isTrue(!self.hud.side.field.isOpen, found: "the field is open. \(seen)", expected: "closed by the click")
+            expect.equal(self.box().text, "why", "the box. \(seen)")
             self.leaveDraft("", caret: 0, focused: false)
         }
         hud.side.field.close(keepsText: false)
@@ -641,6 +654,17 @@ final class MirrorPointerCheck {
         hud.annotations.clear(also: true)
         hud.side.sent = nil
         spin(0.3)
+    }
+
+    /// Which window has the keyboard and which one lies under a point, for the line of a case that failed: without it the log of a
+    /// failed P28 did not tell a field that kept the keyboard from a click that never came (issue 389).
+    private func whoHasTheKeyboard(at point: NSPoint) -> String {
+        let field = hud.side.field.panel, under = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        let windows = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(clamping: under)) as? [[String: Any]] ?? []
+        let owner = windows.first?[kCGWindowOwnerName as String] as? String ?? "nobody"
+        let name = under == hud.mirror.windowNumber ? "the Mirror" : under == field.windowNumber ? "the field" : "window \(under) of \(owner)"
+        let key = field.isKeyWindow ? "the field" : hud.mirror.isKeyWindow ? "the Mirror" : NSApp.keyWindow.map { "\(type(of: $0))" } ?? "none"
+        return "key \(key), under the point \(name), in front \(other.front), the field \(hud.side.field.isOpen ? "open" : "closed")"
     }
 
     /// P29 and P30: `show UI term on hover` under a real pointer (issue 356).
@@ -691,7 +715,7 @@ final class MirrorPointerCheck {
         //   for tooltips; no_claim=the tooltip's words (W500)
         let name = "while the user writes in the Mirror, macOS shows its tooltip for a button of the bar with show UI term on hover off, and none with it on"
         // AppKit shows a tooltip in the active app alone: the HUD is active while the user writes in the Input box
-        hands.click(at: pointInBox())
+        clickMirror(at: pointInBox())
         settings.set(UITermRule.setting, 0)
         hands.move(to: away, rest: 0.5)
         hands.move(to: middle(hud.explainerButton), rest: 0.2)
@@ -748,7 +772,7 @@ final class MirrorPointerCheck {
         other.bringToFront()
         let linesBefore = inboxTexts().count
         let rewriting = rewriteTranscript()
-        hands.click(at: pointInBox())
+        clickMirror(at: pointInBox())
         // What the page shows as the keys begin: a later round at their end says it was redrawn while they were typed
         let roundAtFirstKey = roundThePageShows()
         typeKeys(nihongo)
@@ -793,7 +817,7 @@ final class MirrorPointerCheck {
         leaveDraft("", caret: 0, focused: false)
         other.bringToFront()
         let linesBeforeConversion = inboxTexts().count
-        hands.click(at: pointInBox())
+        clickMirror(at: pointInBox())
         typeKeys(nihongo)
         typeKeys([kVK_Space])
         hands.key(CGKeyCode(kVK_Return), flags: [])
@@ -836,7 +860,7 @@ final class MirrorPointerCheck {
         leaveDraft("", caret: 0, focused: false)
         other.bringToFront()
         let linesBeforeTypingOn = inboxTexts().count
-        hands.click(at: pointInBox())
+        clickMirror(at: pointInBox())
         typeKeys(nihongo)
         typeKeys([kVK_Space])
         // The next letters confirm 日本語 and begin the next phrase
@@ -877,7 +901,7 @@ final class MirrorPointerCheck {
         var p12 = Expectation()
         leaveDraft(caret: draftText.count, focused: true)
         other.bringToFront()
-        hands.click(at: point(atCharacter: 8))
+        clickMirror(at: point(atCharacter: 8))
         p12.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == "入力中：Enter で送信。画面操作は待機中です" },
                    found: "typing \(exists(typingPath)), line \(hud.sentenceLabel.stringValue)", expected: "typing and the typing line while the box has the keyboard")
         other.bringToFront()
@@ -891,7 +915,7 @@ final class MirrorPointerCheck {
         // The status line crossfades when its mode changes: the picture waits for the change to end
         spin(1)
         if wantsCaptures { capture(hud.panel, as: "bar-draft-dot", in: scratch) }
-        hands.click(at: point(atCharacter: 8))
+        clickMirror(at: point(atCharacter: 8))
         p12.isTrue(reach { exists(typingPath) && self.hud.mirrorButton.badgeColor == nil },
                    found: "typing \(exists(typingPath)), dot \(String(describing: hud.mirrorButton.badgeColor))", expected: "typing and no dot once the box has the keyboard again")
         leaveDraft("", caret: 0, focused: false)
