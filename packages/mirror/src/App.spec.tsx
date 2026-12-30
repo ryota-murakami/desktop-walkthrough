@@ -431,7 +431,8 @@ for (const input of ['End', 'press']) {
     else fireEvent.click(button)
     // Assert
     await waitFor(() => expect(scroll.element.scrollTop).toBe(800))
-    expect(screen.queryByRole('button', { name: '新しい行へ移動' })).toBeNull()
+    // Drawn after the last step of the motion, not with it
+    await waitFor(() => expect(screen.queryByRole('button', { name: '新しい行へ移動' })).toBeNull())
     scroll.setGeometry({ scrollHeight: 1150 })
     act(() => {
       receiveTranscript(transcriptDoc('one', ['a', 'b', 'c', 'd']))

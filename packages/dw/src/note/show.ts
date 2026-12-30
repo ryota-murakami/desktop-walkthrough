@@ -157,9 +157,10 @@ const placeOf = (ask: NoteAsk, lines: LinesToMark | undefined): string =>
 /** The frame that the HUD reports once the Note is on screen, in words; undefined when no report came. */
 async function frameOnScreen(dw: Dw, { shown }: NoteFiles, id: string): Promise<string | undefined> {
   for (let look = 0; look <= LOOKS; look++) {
-    // Switched off meanwhile: it is not before the user, whatever was reported
-    if (!surfaceOn(dw, 'banner')) return undefined
     const report = readObject(shown)
+    // Switched off meanwhile: it is not before the user, whatever was reported. The switch is read after the report: read
+    // before it, a press between the two would leave a Note that counts as shown (issue 377)
+    if (!surfaceOn(dw, 'banner')) return undefined
     if (report?.['id'] === id) return frameText(report['frame'])
     if (look < LOOKS) await dw.sleep(50)
   }

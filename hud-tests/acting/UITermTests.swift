@@ -314,7 +314,8 @@ extension ActingCheck {
         // Value: protects=issue 362: the Menu bar item's icon has its name, though macOS draws it in a process of its own, and so
         //   have the Caption, the Question field and what celebrates; fails_when=the finder asks the list of the HUD's windows
         //   alone, or the page of the effects has no names; why_new=W502 shows three of the surfaces that let clicks through;
-        //   seam=the settings and files a session writes, the effects as the HUD plays them; no_claim=the menu, once it is open
+        //   seam=the settings and files a session writes, the effects as the HUD plays them, each held until the label was read;
+        //   no_claim=the menu, once it is open, and how soon the label comes on an effect
         report.test("W518", "the Menu bar item, a Caption, the Question field, a Clear banner and an Achievement are named") { expect in
             func middle(_ frame: NSRect) -> NSPoint { NSPoint(x: frame.midX, y: frame.midY) }
             let kept = ["bar.menuBarItem", "feedback.effects", "mirror.visible", "explain.visible"].map { ($0, settings.value($0)) }
@@ -324,7 +325,19 @@ extension ActingCheck {
             for id in ["bar.menuBarItem", "feedback.effects"] { settings.set(id, 1) }
             try? FileManager.default.createDirectory(atPath: explainDir, withIntermediateDirectories: true)
             try? FileManager.default.removeItem(atPath: effectsPagePath)
-            try? FileManager.default.copyItem(atPath: "explainer/effects.html", toPath: effectsPagePath)
+            // The page of the effects, whose longer waits stand still until the label was read: what celebrates is there for a
+            // second or two, and on a busy Mac the label comes later than that (issue 372)
+            let holding = """
+            <script>
+            let holds = true;
+            const wakes = [], later = window.setTimeout;
+            window.setTimeout = (wake, ms) => (holds && ms >= 1000 ? wakes.push(wake) : later(wake, ms));
+            function letGo() { holds = false; for (const wake of wakes.splice(0)) wake(); }
+            </script>
+            </body>
+            """
+            let effectsPage = try? String(contentsOfFile: "explainer/effects.html", encoding: .utf8)
+            try? effectsPage?.replacingOccurrences(of: "</body>", with: holding).write(toFile: effectsPagePath, atomically: true, encoding: .utf8)
             let area = hud.usableFrame(of: screen)
             var icon: UITermFound?, caption: String?, field: String?, banner: String?, achievement: String?
             withUITerms {
@@ -354,13 +367,22 @@ extension ActingCheck {
                 self.hud.side.field.close(keepsText: false)
                 // Act: what celebrates, for the second or two it is there; the pointer waits at its place
                 let page = NSRect(x: area.midX - 300, y: area.midY - 150, width: 600, height: 300)
+                func effects(_ script: String) {
+                    NSApp.windows.compactMap { $0.contentView as? WKWebView }.first { $0.url?.lastPathComponent == "effects.html" }?.evaluateJavaScript(script)
+                }
                 func play(_ name: String, _ payload: [String: Any], at place: NSPoint) -> String? {
                     self.label.pointer = { place }
                     reach { self.label.shown == nil }
+                    effects("holds = true")
                     self.hud.effects.play(name, payload, on: screen)
-                    reach(within: 6) { self.label.shown != nil }
+                    // A page that is still being loaded may never answer: a few points on, the label asks again
+                    for step in 0..<5 where self.label.shown == nil {
+                        self.label.pointer = { NSPoint(x: place.x + CGFloat(step * 8), y: place.y) }
+                        reach(within: 3) { self.label.shown != nil }
+                    }
                     let said = self.label.shown?.words
                     // It leaves by itself, and the label with it
+                    effects("letGo()")
                     reach(within: 6) { self.label.shown == nil }
                     return said
                 }

@@ -10257,8 +10257,8 @@ var placeOf$1 = (ask, lines) => lines ? `${path.basename(lines.file)}:${rangeTex
 /** The frame that the HUD reports once the Note is on screen, in words; undefined when no report came. */
 async function frameOnScreen(dw, { shown }, id) {
 	for (let look = 0; look <= LOOKS; look++) {
-		if (!surfaceOn(dw, "banner")) return void 0;
 		const report = readObject(shown);
+		if (!surfaceOn(dw, "banner")) return void 0;
 		if (report?.["id"] === id) return frameText(report["frame"]);
 		if (look < LOOKS) await dw.sleep(50);
 	}
@@ -10785,11 +10785,9 @@ async function waitForReport(dw, number, build) {
 	const files = [reportFile(dw, build), path.join(dw.paths.explain, "rendered.json")];
 	for (let look = 0; look <= 200; look++) {
 		if (look > 0) await dw.sleep(50);
+		const report = files.map((file) => fieldsOf(readJson(file))).find((one) => one["page"] === number && one["buildId"] === build);
 		if (!surfaceOn(dw, "explainer")) return void 0;
-		for (const file of files) {
-			const report = fieldsOf(readJson(file));
-			if (report["page"] === number && report["buildId"] === build) return report;
-		}
+		if (report) return report;
 	}
 }
 // src/debug/pausePage.ts
