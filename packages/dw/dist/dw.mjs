@@ -6459,6 +6459,7 @@ var RENEW_MS = 5e3;
 */
 async function annotate(dw, args) {
 	if (args.length === 1 && args[0] === "--clear") return clearAll(dw);
+	stopGate(dw);
 	refuseWhenOff(dw, "dw annotate", "annotation");
 	const asked = await askOf(dw, args);
 	if (!asked) {
@@ -16387,6 +16388,7 @@ var COMMANDS = {
 		run: annotate,
 		demonstration: (dw, [option]) => {
 			if (option === "--clear" || !isFile(path.join(dw.paths.bridge, "demonstration"))) return "none";
+			stopGate(dw);
 			refuseWhenOff(dw, "dw annotate", "annotation");
 			return "acts";
 		}

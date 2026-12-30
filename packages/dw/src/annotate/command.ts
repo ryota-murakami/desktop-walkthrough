@@ -63,6 +63,7 @@ interface AnnotateAsk {
  */
 export async function annotate(dw: Dw, args: string[]): Promise<number> {
   if (args.length === 1 && args[0] === '--clear') return clearAll(dw)
+  stopGate(dw)
   refuseWhenOff(dw, 'dw annotate', 'annotation')
   const asked = await askOf(dw, args)
   if (!asked) {
