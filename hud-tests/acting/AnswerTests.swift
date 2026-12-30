@@ -386,6 +386,53 @@ extension ActingCheck {
             expect.equal(hud.mirror.alphaValue, 0, "returning to the chat conceals the Mirror as usual")
         }
 
+        // Value: protects=issue 371: a long Answer stands whole in its box from the start, at its first line, and its last
+        //   line comes into view by scrolling; the area keeps its share of the Mirror;
+        //   fails_when=the text is folded again, the box grows with the text instead of scrolling, or it opens at its end;
+        //   seam=mirror-live.json as the Bridge writes it, laid out by WebKit; no_claim=the wheel and the motion
+        report.test("W524", "a long Answer shows its first line and scrolls to its last, with nothing folded") { expect in
+            // Arrange: the Answer that was read gets 60 lines, more than the Mirror holds
+            let before = try? Data(contentsOf: URL(fileURLWithPath: mirrorLivePath))
+            defer {
+                try? before?.write(to: URL(fileURLWithPath: mirrorLivePath), options: .atomic)
+                hud.refresh()
+            }
+            let lines = (1...60).map { "- \($0) 行目" }.joined(separator: "\n")
+            let now = Date().timeIntervalSince1970 * 1000
+            let answer: [String: Any] = [
+                "id": 0, "items": items.filter { $0["kind"] as? String == "prompt" } + [["kind": "reply", "text": lines, "at": now]],
+                "end": ["reason": "wait", "at": now],
+            ]
+            try? JSONSerialization.data(withJSONObject: ["v": 1, "isBusy": true, "answers": [answer]]).write(
+                to: URL(fileURLWithPath: mirrorLivePath), options: .atomic)
+            hud.summonMirror()
+            hud.refresh()
+            let hasText = reach { self.answerPage("document.querySelector('.answer-content')?.innerText").contains("60 行目") }
+            /// Whether the line that reads TEXT lies inside the box of the Answer.
+            func isInView(_ text: String) -> String {
+                answerPage("""
+                    (() => {
+                      const box = document.querySelector('.answer-content').getBoundingClientRect()
+                      const line = [...document.querySelectorAll('.answer-text *')].findLast(e => e.innerText?.includes('\(text)'))
+                      const at = line.getBoundingClientRect()
+                      return at.top >= box.top - 1 && at.bottom <= box.bottom + 1
+                    })()
+                    """)
+            }
+            // Act
+            let atStart = [answerPage("document.querySelector('.answer-content').scrollTop"), isInView("60 行目")]
+            let folds = answerPage("[...document.querySelectorAll('.answers button')].filter(b => b.innerText.includes('続きを読む')).length")
+            let scrolls = answerPage("(b => b.scrollHeight > b.clientHeight)(document.querySelector('.answer-content'))")
+            let share = answerPage("document.querySelector('.answers').offsetHeight <= innerHeight * 0.75 + 1")
+            _ = answerPage("(b => { b.scrollTop = b.scrollHeight })(document.querySelector('.answer-content'))")
+            // Assert
+            expect.equal(hasText, true, "the whole text is in the box")
+            expect.equal(atStart, ["0", "false"], "the box starts at its top, with the last line below its edge")
+            expect.equal(folds, "0", "no button stands for the rest")
+            expect.equal([scrolls, share], ["true", "true"], "the box scrolls, and the area keeps to 75% of the Mirror")
+            expect.equal(isInView("60 行目"), "true", "the last line after scrolling")
+        }
+
         // Value: protects=delivery warnings for an unacknowledged Prompt after disconnection (#96);
         // fails_when=the eight-second warning cancels the two-minute deadline;
         // seam=the Bridge state file and the rendered Answers area;

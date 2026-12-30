@@ -108,6 +108,25 @@ test('the duplicate Issue explanation and link remain unread until the reader ac
   )
 })
 
+// Value: protects=issue 371: the whole of a long Answer is there from the start, to scroll through;
+//   fails_when=the text is folded again and a button stands for the rest of it;
+//   no_claim=WebKit's layout and the scroll itself (hud-tests/acting/AnswerTests.swift)
+test('a long Answer shows its whole text from the start, with no button for the rest', () => {
+  // Arrange
+  const lines = Array.from({ length: 28 }, (_, at) => `- ${at + 1} 行目`)
+  receiveAnswers({
+    ...doc,
+    answers: [{ ...doc.answers[0]!, items: [{ kind: 'reply', text: lines.join('\n'), at: 4 }] }],
+  })
+  // Act
+  render(<App />)
+  const area = screen.getByRole('region', { name: '回答欄' })
+  // Assert
+  expect(within(area).getByText('1 行目').hidden).toBe(false)
+  expect(within(area).getByText('28 行目').hidden).toBe(false)
+  expect(within(area).queryByRole('button', { name: /続きを読む/ })).toBeNull()
+})
+
 // Value: protects=each Prompt in an interrupted Answer (#96)
 //   fails_when=the later question can only restore the first one or the page resends it
 //   no_claim=the native Input box's Draft and composition checks
