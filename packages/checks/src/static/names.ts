@@ -17,7 +17,7 @@ const OLD_NAMES: readonly OldName[] = [
   { pattern: /\bask (?:--\S+ )*--banner\b/i, now: 'dw ask --note' },
   {
     // The Clear banner, the effect "banner" that draws it, the refused option and macOS's own .banner keep the word
-    pattern: /(?<!clear[ -]|["'.-])\bbanners?\b(?!"|'(?!s\b))/i,
+    pattern: /(?<!clear[ -]|[.-])\b(?!(?<=["'])banner["'])banners?\b/i,
     now: 'Note',
     only: /^(?:hud-tests\/|packages\/(?:dw|checks)\/src\/|references\/|SKILL\.md$|README\.md$)/,
   },

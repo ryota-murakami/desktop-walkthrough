@@ -95,6 +95,7 @@ test('scripts/check names a line that calls the Note a banner or a popup, and le
     'GLOSSARY.md': ['**Note**:'],
     'hud-tests/acting/SwitchTests.swift': [
       'report.test("W505", "a banner goes at once with its switch") { expect in',
+      'report.test("W508", "banner first, and the banner\'s switch") { expect in',
     ],
     'packages/dw/src/debug/pause.spec.ts': [
       "test('dw pause succeeds by the page while the banner is off', () => {})",
@@ -118,6 +119,7 @@ test('scripts/check names a line that calls the Note a banner or a popup, and le
   // Assert
   expect(found).toEqual([
     expect.stringMatching(/^hud-tests\/acting\/SwitchTests\.swift:1:.*\(now: Note\)$/),
+    expect.stringMatching(/^hud-tests\/acting\/SwitchTests\.swift:2:.*\(now: Note\)$/),
     expect.stringMatching(/^packages\/dw\/src\/debug\/pause\.spec\.ts:1:.*\(now: Note\)$/),
     expect.stringMatching(/^packages\/dw\/src\/note\/show\.ts:1:.*\(now: Note\)$/),
     RULE,
