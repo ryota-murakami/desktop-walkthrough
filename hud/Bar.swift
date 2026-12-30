@@ -1016,7 +1016,11 @@ extension HUD {
             gaps = AnswerPlaceRule.gaps(widths: shown.map { Double(($0 as? AnswerButton)?.intrinsicContentSize.width ?? Self.wholeLineButtonWidth) },
                                         trailing: Double(screenRect(of: besideAnswers).minX), leading: Double(panel.frame.minX) + AnswerPlaceRule.sentenceStart,
                                         bar: panel.frame, notches: notches)
-            set(gaps)
+            // The sentence's width is read next, for its hole and for ⌄: with the steps it is narrower
+            if gaps.contains(where: { $0 != AnswerPlaceRule.spacing }) {
+                set(gaps)
+                box.layoutSubtreeIfNeeded()
+            }
         }
         // ⌄ is the left one: the sentence gets its width and its gap when it goes
         wholeLineRoom = wholeLineButton.isHidden ? 0 : Self.wholeLineButtonWidth + CGFloat((gaps.last ?? ownGap) - (shown.count == 1 ? ownGap : 0))
