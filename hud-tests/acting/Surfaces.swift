@@ -40,9 +40,21 @@ extension ActingCheck {
                 }
             }
             // At 360 pt the system's font decides which of its two the missing Bridge has
-            words.remove(at: 8)
+            let narrow = words.remove(at: 8)
+            expect.isTrue(["（Bridge 未接続）", "Bridge 未接続"].contains(narrow), found: narrow, expected: "one of the two for a missing Bridge")
             expect.equal(words, ["○ 待機中（メッセージ待ち）", "● 作業中", "（Bridge 未接続）", "○ 待機中", "● 作業中", "（Bridge 未接続）",
                                  "○ 待機中", "● 作業中", "○ 待機中（メッセージ待ち）", "● 作業中", "（Bridge 未接続）"], "the words at 864, 397, 360 and 864 pt")
+            // Act: the same session waits on while the Mirror gets narrow and wide again
+            Session.busy(false)
+            hud.refresh()
+            let waiting = [864.0, 360, 864].map { width -> String in
+                hud.mirror.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: max(frame.height, 420)), display: true)
+                hud.mirrorRoot.layoutSubtreeIfNeeded()
+                hud.refresh()
+                return hud.mirrorStateLabel.stringValue
+            }
+            // Assert
+            expect.equal(waiting, ["○ 待機中（メッセージ待ち）", "○ 待機中", "○ 待機中（メッセージ待ち）"], "the words of one waiting session at 864, 360 and 864 pt")
         }
 
         // Value: protects=issue 84, the code under the Explainer could not be read: the panel stayed above the editor
