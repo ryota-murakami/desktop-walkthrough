@@ -423,6 +423,24 @@ test.each([
   },
 )
 
+// Value: protects=the Stop button ends the agent's work whatever the switches say, as it does for dw note and dw explain
+//   fails_when=the switch is looked at first, and the agent reads 78 "and go on" after the user pressed Stop
+test('with Annotation OFF and Stop pressed dw annotate ends with 130, in a demonstration too', async () => {
+  // Arrange
+  const [outside, inside] = [hudAnnotates(), hudAnnotates()].map(({ scratch }) => scratch)
+  for (const scratch of [outside!, inside!]) {
+    scratch.write('settings.json', '{"annotation.on": 0}')
+    scratch.write('bridge/stop', 'on\n')
+  }
+  inside!.write('bridge/demonstration', 'act-1\n')
+  // Act
+  const near = ['annotate', '--near', '1,2,3,4', 'ここです']
+  const ended = await Promise.all([outside!, inside!].map((scratch) => scratch.dw(...near)))
+  // Assert
+  expect(ended.map(({ status }) => status)).toEqual([130, 130])
+  for (const { stderr } of ended) expect(stderr).not.toContain('go on')
+})
+
 // Value: protects=issue 380: what stands on the screen can be taken away at any time; fails_when=--clear is refused with the rest
 test('with Annotation OFF dw annotate --clear still takes them away', async () => {
   // Arrange

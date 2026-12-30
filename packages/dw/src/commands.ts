@@ -66,7 +66,8 @@ export const COMMANDS = {
     run: annotate,
     demonstration: (dw, [option]) => {
       if (option === '--clear' || !isFile(path.join(dw.paths.bridge, 'demonstration'))) return 'none'
-      // Switched off it is refused before the demonstration is renewed for it (issue 380)
+      // Switched off it is refused before the demonstration is renewed for it (issue 380), and Stop goes before both
+      stopGate(dw)
       refuseWhenOff(dw, 'dw annotate', 'annotation')
       return 'acts'
     },

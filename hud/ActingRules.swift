@@ -788,7 +788,7 @@ enum AnswerPlaceRule {
     ///
     /// @example
     /// ```swift
-    /// // 回答, 準備中 and ⌄ end at 1000 beside a notch that takes 761.5 to 966.5
+    /// // Three buttons end at 1000 beside a notch that takes 761.5 to 966.5
     /// AnswerPlaceRule.gaps(widths: [42, 55, 26], trailing: 1020, leading: 80, bar: bar, notches: [notch]) // [6, 211, 6]
     /// ```
     static func gaps(widths: [Double], trailing: Double, leading: Double, bar: CGRect, notches: [CGRect]) -> [Double] {
