@@ -65,6 +65,8 @@ struct AnnotationScript: Equatable {
         var words: [String] = []
         /// The words as they are drawn.
         var text: String { words.joined(separator: "\n") }
+        /// It is about a block of an Explainer page.
+        var isBlock: Bool { if case .block = target { true } else { false } }
     }
 
     /// What a line that begins with `>` asks for.
@@ -117,6 +119,19 @@ struct AnnotationPlace: Equatable {
     let size: Int
 }
 
+/// What the other Annotations of one script need left free.
+///
+/// Why it exists: on a list with a row every 49 pt the second block lay over the name that the third one explained, and the
+/// line of the third ran through the words of the second (issue 378). Made by {@link AnnotationStage} for each block.
+struct AnnotationCrowd {
+    /// What the others are about: those that stand, and those that come later as far as they are known.
+    var targets: [CGRect] = []
+    /// Where their words stand: no line goes through them.
+    var blocks: [CGRect] = []
+    /// Their lines: no words stand on them.
+    var lines: [(from: CGPoint, to: CGPoint)] = []
+}
+
 enum AnnotationRule {
     // MARK: place
 
@@ -154,10 +169,13 @@ enum AnnotationRule {
     /// @param taken - What no block may touch: the HUD's surfaces, other blocks, the pointers.
     /// @param texts - Text in the app that is better left in view.
     /// @param last - The block that stood beside this target before: its corner is taken again.
+    /// @param crowd - The other Annotations of the script: a place over one of their targets or lines is refused, and one whose
+    ///   own line would go through their words.
     /// @returns The place; nil when there is none.
     static func place(sizes: [CGSize], target: CGRect, area: CGRect, taken: [CGRect] = [], texts: [CGRect] = [],
-                      last: CGRect? = nil) -> AnnotationPlace? {
+                      last: CGRect? = nil, crowd: AnnotationCrowd = AnnotationCrowd()) -> AnnotationPlace? {
         let core = core(of: target), kept = core.insetBy(dx: -clearance, dy: -clearance)
+        let names = crowd.targets.map { Self.core(of: $0) }
         for (index, size) in sizes.enumerated() {
             guard size.width <= area.width, size.height <= area.height else { continue }
             var best: (cost: CGFloat, frame: CGRect)?
@@ -166,6 +184,8 @@ enum AnnotationRule {
                 let frame = CGRect(x: min(max(origin.x, area.minX), area.maxX - size.width),
                                    y: min(max(origin.y, area.minY), area.maxY - size.height), width: size.width, height: size.height)
                 guard !frame.intersects(kept), !taken.contains(where: { $0.intersects(frame) }) else { return }
+                guard !names.contains(where: { $0.intersects(frame) }), !crowd.lines.contains(where: { crosses($0, frame) }) else { return }
+                if let own = line(from: frame, to: target), crowd.blocks.contains(where: { crosses(own, $0) }) { return }
                 let covered = texts.reduce(0) { $0 + surface($1.intersection(frame)) }
                 let cost = covered / 100 + price
                 if best == nil || cost < best!.cost { best = (cost, frame) }
@@ -184,6 +204,43 @@ enum AnnotationRule {
             if let best { return AnnotationPlace(frame: best.frame, size: index) }
         }
         return nil
+    }
+
+    /// The place of a block among the others of its script.
+    ///
+    /// Why it exists: where the others leave no room, a block that covers a name or whose line runs through words is still
+    /// better than none.
+    ///
+    /// @param takens - What no block may touch, the list to try first in front ({@link AnnotationRule.place} says the rest).
+    /// @returns The first place that leaves the others free, else the first of all; nil when there is none.
+    static func place(sizes: [CGSize], target: CGRect, area: CGRect, takens: [[CGRect]], texts: [CGRect] = [], last: CGRect? = nil,
+                      crowd: AnnotationCrowd) -> AnnotationPlace? {
+        for crowd in [crowd, AnnotationCrowd()] {
+            for taken in takens {
+                if let place = place(sizes: sizes, target: target, area: area, taken: taken, texts: texts, last: last, crowd: crowd) { return place }
+            }
+        }
+        return nil
+    }
+
+    /// Whether a block hides what an Annotation is about, or stands where its line goes.
+    static func isInTheWay(_ block: CGRect, of target: CGRect, wordsAt place: CGRect) -> Bool {
+        core(of: target).intersects(block) || line(from: place, to: target).map { crosses($0, block) } == true
+    }
+
+    /// Whether a line goes through a rectangle: the part of it inside, from the line's cuts with the two pairs of sides.
+    static func crosses(_ line: (from: CGPoint, to: CGPoint), _ rect: CGRect) -> Bool {
+        var enters: CGFloat = 0, leaves: CGFloat = 1
+        for (start, way, low, high) in [(line.from.x, line.to.x - line.from.x, rect.minX, rect.maxX), (line.from.y, line.to.y - line.from.y, rect.minY, rect.maxY)] {
+            guard way != 0 else {
+                if start <= low || start >= high { return false }
+                continue
+            }
+            let cuts = [(low - start) / way, (high - start) / way].sorted()
+            enters = max(enters, cuts[0])
+            leaves = min(leaves, cuts[1])
+        }
+        return enters < leaves
     }
 
     private static func surface(_ rect: CGRect) -> CGFloat { rect.isNull ? 0 : rect.width * rect.height }

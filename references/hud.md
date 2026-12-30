@@ -58,7 +58,7 @@ EOF
 - 1 to 12 Annotations, 1 to 4 lines each, 28 full-width characters a line. Words before the first target line stand without a place.
 - It takes no focus and needs no Demonstration. Outside one no other app is scrolled: a target out of view is named and left out. Inside one the HUD scrolls it to the middle; in a browser the pointer goes there for a quarter of a second and comes back.
 - It ends when the last words were read: `0`, or `1` with each target it could not show, the reason (not found, out of view, no free place, something lies over it, it left the screen) and names like it. Correct those and call it again with them alone. With `its app does not say yet what is on its page` the name may well be right: a browser that has just started needs some seconds. Call it again with the same name. `--no-wait` comes back once the first one is there.
-- At most three stand at a time. Each goes along with its target, hides while another window covers it, and leaves with it. `$DW annotate --clear`, `$DW step`, `$DW act`, Stop and hiding the HUD take them away.
+- At most three stand at a time. Their words leave the other places of the call free where there is room, so give the names of a list in one call. Each goes along with its target, hides while another window covers it, and leaves with it. `$DW annotate --clear`, `$DW step`, `$DW act`, Stop and hiding the HUD take them away.
 - Settings → 説明: `注釈の文字サイズ`, `注釈を黒地にする`.
 
 ## Caption
