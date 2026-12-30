@@ -1014,8 +1014,8 @@ func actingFollowupTests(_ report: TestReport) {
         // Assert
         expect.equal(defaultLayout, [6, 6, 6], "Default Layout with the Dialog button")
         expect.equal(fullSlot, [true, true, true, false], "the full slot in Default Layout without and with questions, and on a bar of 984 pt that begins beside the notch")
-        expect.equal(oneRight, [6, 210.5, 6], "回答 from 972 stays; 準備中 ends at 761.5, and ⌄ beside it")
-        expect.equal([touching, inMargin], [[6, 6, 6], [6, 6, 236.5]], "⌄ from 966.5, and from 966")
+        expect.equal(oneRight, [6, 211, 6], "回答 from 972 stays; 準備中 ends at 761, and ⌄ beside it")
+        expect.equal([touching, inMargin], [[6, 6, 6], [6, 6, 237]], "⌄ from 966.5, and from 966")
         expect.equal([below, noNotch], [[6, 6, 6], [6, 6, 6]], "a bar below the notch, and a display without one")
         expect.equal(noRoom, [6, 6, 6], "a bar that begins beside the notch")
     }

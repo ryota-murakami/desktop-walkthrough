@@ -789,7 +789,7 @@ enum AnswerPlaceRule {
     /// @example
     /// ```swift
     /// // 回答, 準備中 and ⌄ end at 1000 beside a notch that takes 761.5 to 966.5
-    /// AnswerPlaceRule.gaps(widths: [42, 55, 26], trailing: 1020, leading: 80, bar: bar, notches: [notch]) // [6, 210.5, 6]
+    /// AnswerPlaceRule.gaps(widths: [42, 55, 26], trailing: 1020, leading: 80, bar: bar, notches: [notch]) // [6, 211, 6]
     /// ```
     static func gaps(widths: [Double], trailing: Double, leading: Double, bar: CGRect, notches: [CGRect]) -> [Double] {
         var beside = trailing
@@ -797,7 +797,8 @@ enum AnswerPlaceRule {
             var end = beside - spacing
             let place = CGRect(x: end - width, y: Double(bar.minY), width: width, height: Double(bar.height))
             if let notch = notches.first(where: { ActingRule.underNotch(plate: place, notch: $0, margin: ActingRule.notchMargin) }) {
-                let left = min(end, Double(notch.minX) - ActingRule.notchMargin)
+                // A whole point: between two pixels the button would be drawn into the margin
+                let left = min(end, (Double(notch.minX) - ActingRule.notchMargin).rounded(.down))
                 if left - width >= leading { end = left }
             }
             defer { beside = end - width }

@@ -239,6 +239,8 @@ extension ActingCheck {
                         publishAnswers(preparing: preparing, unread: unread, owner: "narrow-\(width)-\(preparing)-\(unread)-\(withHand)-\(withVoice)")
                         hand(withHand)
                         microphone(withVoice)
+                        // As the next refresh does: the words follow the room that is left
+                        hud.updateAnswerButtons()
                         let what = "a bar of \(width) pt, \(preparing) preparing, \(unread) unread, the Dialog button \(withHand), the microphone \(withVoice)"
                         // Sentences around the length that needs ⌄, and a long one
                         let room = hud.sentenceLabel.frame.width
@@ -264,8 +266,8 @@ extension ActingCheck {
                             var next = hud.screenRect(of: hud.besideAnswers).minX
                             for button in shown.reversed() {
                                 let place = hud.screenRect(of: button)
-                                expect.isTrue(abs(next - place.maxX - 6) < 0.01 || (abs(notch.minX - 10 - place.maxX) < 0.01 && next > notch.maxX),
-                                              found: "it ends at \(place.maxX), the next one begins at \(next)", expected: "6 pt before it, or 10 pt before the notch at \(notch.minX): \(what)")
+                                expect.isTrue(abs(next - place.maxX - 6) < 0.01 || ((0..<1).contains(notch.minX - 10 - place.maxX) && next > notch.maxX),
+                                              found: "it ends at \(place.maxX), the next one begins at \(next)", expected: "6 pt before it, or 10 pt and less than 11 before the notch at \(notch.minX): \(what)")
                                 next = place.minX
                             }
                             if let first = shown.first {
