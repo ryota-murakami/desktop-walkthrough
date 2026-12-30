@@ -174,6 +174,9 @@ async function waitForReceipt(
   let isTimed = false
   let offSince: number | undefined
   while (true) {
+    // Looked at before the receipt: the words that were up as the user wrote are in it, also ones that came up right then
+    // (issue 399). A message that comes later is seen at the next look
+    const hasMessage = inboxSize(dw) > inbox
     const receipt = readReceipt(dw, id)
     // The first words are on the screen: what the user waited for since the request, or since 次へ (issue 354)
     if (receipt && receipt.drawn > 0 && !isTimed) {
@@ -195,7 +198,7 @@ async function waitForReceipt(
       return switchedOff(dw, receipt?.drawn ?? 0, parts.length)
     }
     stopGate(dw)
-    if (inboxSize(dw) > inbox) {
+    if (hasMessage) {
       cancelRequest(dw, id)
       dw.err(
         `✍️ the user sent a message in the HUD after ${receipt?.drawn ?? 0} of ${parts.length} Annotations: read it before you go on\n`,

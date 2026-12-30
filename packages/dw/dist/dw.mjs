@@ -6567,6 +6567,7 @@ async function waitForReceipt(dw, id, parts, waits, inbox) {
 	let isTimed = false;
 	let offSince;
 	while (true) {
+		const hasMessage = inboxSize(dw) > inbox;
 		const receipt = readReceipt(dw, id);
 		if (receipt && receipt.drawn > 0 && !isTimed) {
 			isTimed = true;
@@ -6585,7 +6586,7 @@ async function waitForReceipt(dw, id, parts, waits, inbox) {
 			return switchedOff(dw, receipt?.drawn ?? 0, parts.length);
 		}
 		stopGate(dw);
-		if (inboxSize(dw) > inbox) {
+		if (hasMessage) {
 			cancelRequest(dw, id);
 			dw.err(`✍️ the user sent a message in the HUD after ${receipt?.drawn ?? 0} of ${parts.length} Annotations: read it before you go on\n`);
 			return 76;
