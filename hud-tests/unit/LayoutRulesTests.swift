@@ -4,7 +4,7 @@
 // controls (U121 to U124), when the bar is in the layout and the `top` dw reads (U125, U126 and U134),
 // how long the surfaces take to move (U483), where the bar starts at launch from its saved files
 // (U128 to U133 and U135), and when layout.json is written again (U136); whether a saved bar is on a
-// connected screen (U137); where turning Default Layout off puts the surfaces (U290 to U296, issue 75).
+// connected screen (U137); a bar dragged near the top of the screen (U703); where turning Default Layout off puts the surfaces (U290 to U296, issue 75).
 // Each test is named by what the user sees and compares with hard-coded values.
 import Foundation
 
@@ -13,6 +13,26 @@ private let notchScreen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
 private let notchVisible = CGRect(x: 0, y: 0, width: 1728, height: 1079)
 /// The Status bar in Default Layout on a display without a notch and a 24 pt menu bar, 1117 pt high.
 private let layoutBar = CGRect(x: 0, y: 1069, width: 1728, height: 24)
+
+/// U703: where a bar goes that is dragged near the top of the screen.
+func snappedToTopTests(_ report: TestReport) {
+    // Value: protects=issue 379: a bar dragged to within 12 pt of the top of the screen, or past it, goes to the top as it is;
+    //   one further down, in Default Layout's place too, goes along with the pointer;
+    //   fails_when=the reach shrinks to less than the 4 and 7 pt a hand missed by, or grows to the menu bar's height, a bar
+    //   past the edge stays cut off, or the left edge, the width or the height changes;
+    //   why_new=no rule changed the place of a dragged bar; seam=none, a pure function; no_claim=the drag itself (W526, P33)
+    report.test("U703", "a bar dragged to within 12 pt of the top of the screen or past it goes to the top, and one further down goes with the pointer") { expect in
+        // Arrange: upper edges at the top, 4 pt and 12 pt under it, 16 pt past it, then 12.5 pt and a 38 pt menu bar under it
+        let bars = [1084.0, 1080, 1072, 1100, 1071.5, 1046].map { CGRect(x: 5, y: $0, width: 1593, height: 33) }
+        let highBar = CGRect(x: -40, y: 1010, width: 900, height: 100)
+        // Act
+        let lowerEdges = bars.map { LayoutRule.snappedToTop($0, screen: notchScreen).minY }
+        let high = LayoutRule.snappedToTop(highBar, screen: notchScreen)
+        // Assert
+        expect.equal(lowerEdges, [1084, 1084, 1084, 1084, 1071.5, 1046], "the lower edges of the bars, 33 pt high")
+        expect.equal(high, CGRect(x: -40, y: 1017, width: 900, height: 100), "a bar 100 pt high, 7 pt under the top and partly left of the screen")
+    }
+}
 
 /// U107 to U110: how high the menu bar's strip is.
 func menuBarHeightTests(_ report: TestReport) {

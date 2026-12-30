@@ -53,6 +53,31 @@ enum LayoutRule {
         return max(safeTop, statusThickness)
     }
 
+    /// How near the top of the screen a dragged bar sticks to it, in points: more than a hand misses by, and well under the
+    /// menu bar's height, so a bar can be dragged to Default Layout's place.
+    static let topSnapReach = 12.0
+
+    /// Where a dragged bar goes: to the top of its screen when the pointer has it near the top or past it, else along with
+    /// the pointer.
+    ///
+    /// Why it exists: a bar put at the top by hand ended a few points under it, and the menu bar showed in the gap, where a
+    /// click opens a menu (issue 379). Asked at each move of a drag by the bar's grip ({@link Grip.placeWindow}).
+    ///
+    /// @param bar - The Status bar's frame as the pointer has it.
+    /// @param screen - The frame of the screen the bar is on.
+    /// @returns The bar's frame with its upper edge on the screen's, or unchanged.
+    ///
+    /// @example
+    /// ```swift
+    /// LayoutRule.snappedToTop(CGRect(x: 5, y: 1080, width: 1593, height: 33),
+    ///                         screen: CGRect(x: 0, y: 0, width: 1728, height: 1117)) // (5, 1084, 1593, 33)
+    /// ```
+    static func snappedToTop(_ bar: CGRect, screen: CGRect) -> CGRect {
+        // Past the edge counts as near: with the pointer at the top of the screen the bar's upper part would be over it
+        guard Double(screen.maxY - bar.maxY) <= topSnapReach else { return bar }
+        return CGRect(x: bar.minX, y: screen.maxY - bar.height, width: bar.width, height: bar.height)
+    }
+
     /// Frame of the Status bar in Default Layout, in screen points (origin at the bottom left).
     ///
     /// Across the whole screen, its top edge on the menu bar's lower edge, as high as the menu bar

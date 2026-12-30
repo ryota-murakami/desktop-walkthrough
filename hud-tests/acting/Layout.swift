@@ -1130,7 +1130,8 @@ extension ActingCheck {
     /// The frames of the four surfaces a layout moves: the bar, the Explainer, the Mirror and the Dialog.
     var surfaceFrames: [NSRect] { [hud.panel.frame, hud.explainer.panel.frame, hud.mirror.frame, hud.dialog.panel.frame] }
 
-    /// W72 to W79, W215, W216 and W287 cover the menu action 解除（前の配置に戻す） and its retry.
+    /// W72 to W79, W215, W216 and W287 cover the menu action 解除（前の配置に戻す） and its retry; W526 a bar dragged
+    /// near the top of the screen.
     func turningTheLayoutOff() {
         turnedOffPutsTheSurfacesBack()
         checkedItemAppliesAgain()
@@ -1139,6 +1140,7 @@ extension ActingCheck {
         turnedOffAfterFirstLaunch()
         draggedInWithNoSet()
         dragRestingBeforeRelease()
+        draggedNearTheTop()
         restoreDefaultSurfaces()
     }
 
@@ -1576,10 +1578,9 @@ extension ActingCheck {
         //   hud-layout again, the moves with the button down write hud-position alone, and nothing after the release takes
         //   it out of the layout (the state seen on the reporter's Mac on 2026-12-15);
         //   why_new=no case held the button through a drag of the bar;
-        //   seam=the grip's mouseDown handed a mouse-down; its window drag replaced by the window's origin set (the window
-        //   server's drag moves the window the same way); NSEvent.pressedMouseButtons held by the check
-        //   (hud-tests/support/HeldButton.swift) through the move, then let go;
-        //   no_claim=the window server's own drag with a real pointer, and when its last move and the release arrive;
+        //   seam=the grip's mouseDown handed a mouse-down; the window's origin set in place of the grip's own moves (W526);
+        //   NSEvent.pressedMouseButtons held by the check (hud-tests/support/HeldButton.swift) through the move, then let go;
+        //   no_claim=a drag with a real pointer (P13, P33);
         //   detail=a drag of the bar by its grip out of Default Layout whose hand rests before the release leaves no
         //   `hud-layout`, and a change of screens leaves the bar where it was put (the grip waits for the button's
         //   release: `NSWindow.performDrag` returns at once)
@@ -1588,12 +1589,9 @@ extension ActingCheck {
             let applied = applyFromMenu()
             let bar = hud.panel.frame
             let wroteLayoutFile = exists(barLayoutPath)
-            let realDrag = hud.barGrip.dragWindow
-            hud.barGrip.dragWindow = { _, _ in }
             let point = hud.barGrip.convert(NSPoint(x: hud.barGrip.bounds.midX, y: hud.barGrip.bounds.midY), to: nil)
             guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                 windowNumber: hud.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else {
-                hud.barGrip.dragWindow = realDrag
                 return expect.isTrue(false, found: "no mouse-down event", expected: "one for the grip")
             }
             // Act: the button down on the grip, the bar moved 100 pt down with it held, the hand resting, then the release
@@ -1605,13 +1603,55 @@ extension ActingCheck {
             let ended = reach { !exists(barLayoutPath) && !self.hud.barInDefaultLayout }
             hud.screenParametersChanged()
             let afterScreens = hud.panel.frame
-            hud.barGrip.dragWindow = realDrag
             // Assert
             expect.equal([applied, wroteLayoutFile], [true, true], "the bar in the layout, and hud-layout written")
             expect.isTrue(ended, found: "hud-layout \(exists(barLayoutPath) ? "still there" : "gone"), barInDefaultLayout \(hud.barInDefaultLayout)",
                           expected: "hud-layout gone and the bar out of the layout once the button is up")
             expect.equal(afterScreens.origin, NSPoint(x: bar.minX, y: bar.minY - 100), "the bar after a change of screens")
             expect.equal(try? String(contentsOfFile: positionPath, encoding: .utf8), "\(bar.minX),\(bar.minY - 100)", "hud-position after the release")
+        }
+    }
+
+    private func draggedNearTheTop() {
+        // Value: protects=issue 379: a bar dragged by its grip sticks to the top of the screen from 12 pt under it on and past it,
+        //   comes off again when the pointer pulls it further down, and is kept where it was let go;
+        //   fails_when=the grip's drag does not ask the rule, or asks it for where the bar stands, so that a bar at the top never
+        //   comes off, it follows where the pointer is by now and not where it was at the move, or another place is kept;
+        //   why_new=W79 drags a bar far from every edge;
+        //   seam=the check hands the grip mouse events that say where the pointer was, and holds the button; the real pointer
+        //   is somewhere else;
+        //   no_claim=the window server's delivery of a real drag (P33), the room beside a display notch (the VM has none)
+        report.test("W526", "a bar dragged by its grip sticks to the top of the screen from 5 pt under it and past it, comes off at 20 pt, and is kept where it is let go") { expect in
+            // Arrange
+            let before = hud.panel.frame, top = hud.panel.screen?.frame.maxY ?? 0
+            defer {
+                holdButton(false)
+                hud.setBarFrameSilently(before)
+                hud.saveBarFrame()
+            }
+            /// A mouse event at the bar's left end, 10 pt from it, and at a height on the screen.
+            func event(_ type: CGEventType, at height: CGFloat) -> NSEvent? {
+                CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: before.minX + 10, y: top - height), mouseButton: .left)
+                    .flatMap { NSEvent(cgEvent: $0) }
+            }
+            /// How far under the top the bar stands once the pointer has it `gap` under the top; nil when there was no event.
+            func gapWithThePointer(at gap: CGFloat) -> CGFloat? {
+                guard let dragged = event(.leftMouseDragged, at: top - gap - before.height / 2) else { return nil }
+                hud.barGrip.mouseDragged(with: dragged)
+                return top - hud.panel.frame.maxY
+            }
+            guard let down = event(.leftMouseDown, at: before.midY) else { return expect.isTrue(false, found: "no press", expected: "one for the grip") }
+            // Act
+            holdButton(true)
+            hud.barGrip.mouseDown(with: down)
+            let gaps = [40, 5, 20, 12, -16].map { gapWithThePointer(at: $0) }
+            holdButton(false)
+            // The grip asks for the button every 50 ms
+            spin(0.3)
+            // Assert
+            expect.equal(gaps, [40, 0, 20, 0, 0], "points under the top with the pointer at 40, 5, 20, 12 and 16 past it")
+            expect.equal(hud.panel.frame, NSRect(x: before.minX, y: top - before.height, width: before.width, height: before.height), "the bar once it was let go")
+            expect.equal(try? String(contentsOfFile: positionPath, encoding: .utf8), "\(before.minX),\(top - before.height)", "hud-position then")
         }
     }
 

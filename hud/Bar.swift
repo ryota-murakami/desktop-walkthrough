@@ -373,6 +373,11 @@ extension HUD {
         barGrip.addSubview(barGripMark)
         barGrip.helpText = "ドラッグでバーを移動"
         barGrip.onDragEnd = { [weak self] in self?.handleBarMoved() }
+        // Near the top of the screen the bar sticks to it while the drag goes on
+        barGrip.placeWindow = { [weak self] wanted in
+            guard let screen = self?.panel.screen else { return wanted }
+            return LayoutRule.snappedToTop(wanted, screen: screen.frame)
+        }
         barResizeHandle.helpText = "ドラッグでバーの幅を変更"
         // A hairline keeps the stop button visually apart from the everyday controls
         divider.wantsLayer = true

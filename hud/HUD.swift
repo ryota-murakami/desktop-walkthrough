@@ -386,15 +386,24 @@ final class Grip: HoverCursorView {
     required init?(coder: NSCoder) { fatalError("not used") }
     /// Called once the drag is over: when the primary button is up after the window server took the drag.
     var onDragEnd: (() -> Void)?
-    /// Hands the drag of the window to the window server.
+    /// Where the window goes when the pointer has it at a frame; nil: the window server drags the window.
     ///
-    /// Why it is a property: the acting check replaces it and moves the window itself, as the window
-    /// server's drag moves it, so that no drag starts on the screen of the Mac it runs on.
-    var dragWindow: (NSWindow, NSEvent) -> Void = { window, event in window.performDrag(with: event) }
+    /// Why it exists: the bar sticks to the top of the screen while it is dragged near it (issue 379), and a window that the
+    /// window server drags takes no other place until it is let go. There macOS also takes a drag to the menu bar for "Drag
+    /// windows to menu bar to fill screen", and put the bar into the middle of the screen. `NSWindow.h` names this way, a
+    /// drag by the app's own mouse events, for snapping (at `movable`). Set by {@link HUD.buildStatusBar} for the bar alone.
+    var placeWindow: ((NSRect) -> NSRect)?
+    /// The pointer's place in the window when the drag began, from the window's lower left corner.
+    private var held: NSPoint?
     /// Asks for the primary button every 50 ms from the drag's start until it is up; nil between drags.
     private var releaseWatch: Timer?
     override func mouseDown(with event: NSEvent) {
-        if let window { dragWindow(window, event) }
+        if let window, placeWindow != nil {
+            let at = Self.place(of: event)
+            held = NSPoint(x: at.x - window.frame.minX, y: at.y - window.frame.minY)
+        } else {
+            window?.performDrag(with: event)
+        }
         // NSWindow.h of performWindowDragWithEvent: "The method will return right away, and a mouseUp may not
         // get sent." Its return is the drag's start: the end is the button's release, which the window server
         // tells nobody, so it is asked for. A move of the window with the button up (HUD.windowDidMove) may end
@@ -409,6 +418,22 @@ final class Grip: HoverCursorView {
         // In the common modes: a timer of the default mode alone waits while AppKit tracks a mouse or a menu
         RunLoop.main.add(watch, forMode: .common)
         releaseWatch = watch
+    }
+    /// Move the window along with the pointer. The window server sends no such event while it drags the window itself.
+    override func mouseDragged(with event: NSEvent) {
+        guard let window, let held, let placeWindow else { return }
+        let at = Self.place(of: event)
+        // From where the pointer has the window, not from where it stands: stuck to an edge, it comes off again further away
+        let wanted = NSRect(x: at.x - held.x, y: at.y - held.y, width: window.frame.width, height: window.frame.height)
+        window.setFrameOrigin(placeWindow(wanted).origin)
+    }
+    /// Where the pointer was at a mouse event, in screen points.
+    ///
+    /// Not `NSEvent.mouseLocation`, which is where it is by now: a busy HUD takes a move late, and the bar would follow a
+    /// pointer that went on after the button was let go.
+    private static func place(of event: NSEvent) -> NSPoint {
+        guard let at = event.cgEvent?.location, let screen = NSScreen.main else { return NSEvent.mouseLocation }
+        return NSPoint(x: at.x, y: screen.frame.maxY - at.y)
     }
 }
 
