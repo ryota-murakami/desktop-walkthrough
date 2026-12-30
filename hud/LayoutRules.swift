@@ -559,7 +559,7 @@ enum PanelEdgeRule {
 /// event across the whole screen. Keeping the bounding check, margin constants and pure hit-test
 /// rules here lets off-bar pointer moves take a single O(1) rect check without converting subview
 /// coordinates, and lets `scripts/hud-unit` test every boundary case without a screen. Read by
-/// `HUD.updateClickThrough`, `HUD.barTakesPointer` and `HUD.barHeightHandle`.
+/// `HUD.updateClickThrough`, `HUD.barTakesPointer`, `HUD.coversMenuBar` and `HUD.barHeightHandle`.
 enum BarPointerRule {
     /// Extra hit padding around every bar button, grip and right-edge resize handle, in points.
     static let controlMargin: Double = 4
@@ -619,6 +619,24 @@ enum BarPointerRule {
             return true
         }
         return heightHandleIndex(at: point, shownButtons: shownButtons, heightHandles: heightHandles) != nil
+    }
+
+    /// True when a point lies on the part of the Status bar that covers the menu bar.
+    ///
+    /// Why it exists: the bar's words let a click through to what lies behind, and behind them in the menu bar is always a
+    /// menu title or an icon: a click meant for the bar opened a menu (issue 374). There the whole bar takes the pointer.
+    /// Asked by {@link HUD.coversMenuBar}.
+    ///
+    /// @param point - Pointer location in screen coordinates.
+    /// @param barFrame - The Status bar's window frame in screen coordinates.
+    /// @param menuBar - The strip of the menu bar on the bar's screen.
+    /// @returns False for a bar that only touches the menu bar, as in Default Layout.
+    static func coversMenuBar(at point: CGPoint, barFrame: CGRect, menuBar: CGRect) -> Bool {
+        let covered = barFrame.intersection(menuBar)
+        guard !covered.isEmpty else { return false }
+        // The upper edge counts and the lower one does not (CGRect.contains has it the other way round): a pointer against
+        // the top of the screen is at its maxY, and one on the first row under the menu bar is at the strip's minY
+        return point.x >= covered.minX && point.x < covered.maxX && point.y > covered.minY && point.y <= covered.maxY
     }
 
     /// Index of the height-resize handle that takes the pointer at `point`, or nil when none does

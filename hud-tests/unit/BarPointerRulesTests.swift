@@ -1,7 +1,8 @@
 // Unit tests of BarPointerRule in hud/LayoutRules.swift (issue 8): fast off-bar bounding check
 // (U175), skipping off-bar moves when idle while clearing active bar state on departure (U176,
 // U177), ignoring drags started outside the bar while preserving active bar drags (U178), and
-// control hot-zone / height-handle hit testing including button priority on thin bars (U179). And PanelEdgeRule beside it:
+// control hot-zone / height-handle hit testing including button priority on thin bars (U179). The part of the bar that covers
+// the menu bar (U701, U702, issue 374). And PanelEdgeRule beside it:
 // which places are the border of a panel (U594, issue 329).
 // Each test is named by observable behavior and compares with hard-coded values.
 import Foundation
@@ -157,6 +158,46 @@ func barPointerTests(_ report: TestReport) {
         expect.equal(overHiddenButton, 0, "the same point selects the top handle when the button is hidden")
         expect.equal(overStatusTop, 0, "top edge over the status text selects the top handle")
         expect.equal(overStatusBottom, 1, "bottom edge over the status text selects the bottom handle")
+    }
+}
+
+/// U701 and U702: where the Status bar covers the menu bar.
+func barOverMenuBarTests(_ report: TestReport) {
+    let menuBar = CGRect(x: 0, y: 1084, width: 1728, height: 33)
+
+    // Value: protects=issue 374: on the part of the bar that covers the menu bar a click stays with the bar, so no menu behind
+    //   it opens, also for a pointer against the top of the screen; under the menu bar and beside the bar nothing changes;
+    //   fails_when=the bar's whole frame keeps clicks (an app under its lower edge gets none), the menu bar's whole strip does,
+    //   or the row at the top of the screen (y = maxY) falls through;
+    //   why_new=the bar's rule knew its controls and nothing of what lies behind the bar;
+    //   seam=none, a pure function; no_claim=the strip's height (U107 to U110), the window server's delivery (P31, P32)
+    report.test("U701", "a bar over the menu bar keeps the clicks on the part that covers it, up to the top of the screen, and no others") { expect in
+        // Arrange: a bar that reaches 4 pt under the menu bar and leaves 4 pt above it, and one at the top of the screen
+        let bar = CGRect(x: 5, y: 1080, width: 1593, height: 33)
+        let barAtTheTop = CGRect(x: 5, y: 1084, width: 1593, height: 33)
+        // Act
+        let overBar = [CGPoint(x: 400, y: 1100), CGPoint(x: 5, y: 1085), CGPoint(x: 400, y: 1113), CGPoint(x: 400, y: 1084), CGPoint(x: 400, y: 1082),
+                       CGPoint(x: 400, y: 1115), CGPoint(x: 4, y: 1100), CGPoint(x: 1598, y: 1100)]
+            .map { BarPointerRule.coversMenuBar(at: $0, barFrame: bar, menuBar: menuBar) }
+        let atTheTop = BarPointerRule.coversMenuBar(at: CGPoint(x: 400, y: 1117), barFrame: barAtTheTop, menuBar: menuBar)
+        // Assert
+        expect.equal(overBar, [true, true, true, false, false, false, false, false],
+                     "the words, the first row and the left edge, the bar's upper edge; the first row under the menu bar, the bar's part under it, above the bar, left and right of it")
+        expect.equal(atTheTop, true, "a pointer against the top of the screen, on a bar that reaches it")
+    }
+
+    // Value: protects=issue 374: a bar that does not lie over the menu bar goes on letting clicks through to the app under it;
+    //   fails_when=touching the menu bar counts as covering it, or a bar with no frame yet covers something;
+    //   why_new=in Default Layout the bar's upper edge is the menu bar's lower one;
+    //   seam=none, a pure function; no_claim=the real bar in Default Layout (W525)
+    report.test("U702", "a bar directly under the menu bar, one lower on the screen and one without a frame cover nothing of it") { expect in
+        // Arrange
+        let bars = [CGRect(x: 0, y: 1051, width: 1728, height: 33), CGRect(x: 100, y: 500, width: 900, height: 38), .zero]
+        let places = [CGPoint(x: 400, y: 1084), CGPoint(x: 400, y: 519), CGPoint(x: 0, y: 0)]
+        // Act
+        let covers = zip(bars, places).map { BarPointerRule.coversMenuBar(at: $1, barFrame: $0, menuBar: menuBar) }
+        // Assert
+        expect.equal(covers, [false, false, false], "Default Layout at its upper edge, a bar in the middle of the screen, a bar not placed yet")
     }
 }
 

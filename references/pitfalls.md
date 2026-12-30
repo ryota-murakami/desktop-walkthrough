@@ -75,7 +75,7 @@ Each row is something that actually went wrong, why, the rule or helper that now
 - `set-value` on text inputs and `check`/`uncheck` on checkboxes work for web forms; verify with a fresh read.
 - A file dialog is a sheet: click the sidebar folder, then the row whose child text is the file name.
 - `pgrep` on macOS skips its own ancestors unless `-a` is given.
-- The HUD bar lets clicks through except where the pointer rests: to click one of its buttons physically, `mouse-move` onto it, wait a moment, then `mouse-click` (the same before a `drag` that starts on its edge: without the wait the drag lands on the window behind); or press it through accessibility (`find --app StatusHUD --role button`), which moves no pointer.
+- The HUD bar lets clicks through except where the pointer rests: to click one of its buttons physically, `mouse-move` onto it, wait a moment, then `mouse-click` (the same before a `drag` that starts on its edge: without the wait the drag lands on the window behind); or press it through accessibility (`find --app StatusHUD --role button`), which moves no pointer. Where the bar lies over the menu bar it takes every click: open a menu under it through accessibility (`--surface menubar`).
 - The stop button and Control-Option-Command-S abort the agent's own turn: never press them on the live HUD to test it; use a scratch state folder (`StatusHUD /tmp/x`).
 
 **JetBrains IDEs**
