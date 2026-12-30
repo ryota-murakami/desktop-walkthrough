@@ -21,7 +21,7 @@ For when the user asks about the HUD, when something on it is missing or out of 
 | Key display | the keys you send, large at the bottom-left corner of the screen for a few seconds (⌘V, ⇧↓ ×3) | `$DW press`; `$DW keycast` for a key sent another way | switch it off in the settings |
 | Mirror | the conversation (Claude Code TUI redraw) with the Input box under it | nothing: the bridge fills it | write to you (Return sends, Shift+Return breaks the line); Esc in the empty box returns the keyboard when no turn runs. Otherwise it stops your turn. Esc on text marks it (`もう一度 Esc で消去`), a second Esc clears it and Command-Z brings it back |
 | UI term label | the name of the part of the HUD under a pointer that rests, as `GLOSSARY.md` has it (`Status bar › Explainer button`), and what a press there does | nothing | switch it on with `show UI term on hover` (settings → 全般, off as installed), rest the pointer on a part for 0.3 s, and call the part by that name. It takes no click, and it shows during a Demonstration too |
-| Answers area | the last five Answers in the Mirror, with links and delivery state | reply in text before the next foreground wait | open an Answer, read it, follow links, close it and undo for six seconds |
+| Answers area | the last five Answers in the Mirror, each whole, with links and delivery state | reply in text before the next foreground wait | open an Answer, scroll through it, follow links, close it and undo for six seconds |
 
 ## The switches of the Explainer and 説明バナー
 
