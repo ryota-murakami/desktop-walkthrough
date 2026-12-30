@@ -35,3 +35,17 @@ test('a stand-in for the HUD and a program that waits for a file end by themselv
   expect(whileTheTestsRan).toEqual([true, true])
   expect(scratch.read('hud.alive')).toBeDefined()
 })
+
+// Value: protects=issue 395: a test that waits for the end of a process looks at that process
+//   fails_when=the empty file before the pid counts as the pid, which no process has: the process is gone at once
+//   seam=the file is made empty, and gets its pid later; no_claim=how long a real program leaves it empty
+test('the pid of a program is read once it is in its file, not from the empty file before it', async () => {
+  // Arrange
+  const scratch = makeScratch()
+  scratch.write('backend', '')
+  setTimeout(() => writeFileSync(scratch.at('backend'), `${process.pid}\n`), 100)
+  // Act
+  const pid = await scratch.pidIn('backend')
+  // Assert
+  expect([pid, isAlive(pid)]).toEqual([process.pid, true])
+})

@@ -34,8 +34,8 @@ ${standWhile(':', '/bin/sleep 0.05')}`
 async function running(scratch: Scratch, step = NOTE, options: StartOptions = {}): Promise<RunningStep> {
   const armed = await arm(scratch, step, options)
   press(scratch, armed.dialog)
-  await eventually(() => scratch.read('step'))
-  const group = Number(await eventually(() => scratch.read('bridge/acting')))
+  await scratch.pidIn('step')
+  const group = await scratch.pidIn('bridge/acting')
   onTestFinished(() => {
     signalGroup(group, 'SIGKILL')
     if (isAlive(armed.pid)) process.kill(armed.pid, 'SIGKILL')
@@ -115,7 +115,7 @@ test('a step whose wait was ended by KILL as it started the step does not run', 
   // Act
   press(scratch, dialog)
   const { status } = await done
-  const watcher = Number(await eventually(() => scratch.read('watcher')))
+  const watcher = await scratch.pidIn('watcher')
   await eventually(() => !isAlive(watcher), 15_000)
   // Assert
   expect(status).toBe(137)

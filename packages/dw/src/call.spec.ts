@@ -139,7 +139,7 @@ test('a dw that is ended while it builds the HUD ends its compiler and leaves no
   scratch.program('python3', 'mkdir -p "$3" && echo "{}" > "$3/sounds.json"')
   scratch.program('swiftc', `echo half > "\${!#}"; echo $$ > '${scratch.at('compiler')}'; exec sleep 30`)
   const saying = scratch.start(['say', '次の手順へ進みます'])
-  const compiler = (await eventually(() => scratch.read('compiler'))).trim()
+  const compiler = await scratch.pidIn('compiler')
   // Act
   process.kill(saying.pid, 'SIGTERM')
   const { status } = await saying.done

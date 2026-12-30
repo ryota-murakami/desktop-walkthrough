@@ -160,6 +160,16 @@ export class Scratch {
     }
   }
 
+  /**
+   * The pid that a program of the test writes into a file of the state folder, as soon as it is there.
+   *
+   * Why it exists: the file is there before the pid is in it. An empty text counts as a process that is gone, and a test that
+   * waits for the end of one passed without having looked at it (issue 395).
+   */
+  pidIn(name: string): Promise<number> {
+    return eventually(() => Number(this.read(name)) || undefined)
+  }
+
   /** Dates a file: SECONDS ago. */
   age(name: string, seconds: number): void {
     const then = new Date(Date.now() - seconds * 1000)
