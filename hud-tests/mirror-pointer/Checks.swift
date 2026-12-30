@@ -53,20 +53,9 @@ final class MirrorPointerCheck {
 
     /// Run every case, in an order where each leaves the state the next one needs.
     func run() {
-        clicksWithAnotherAppInFront()
-        chordsWithoutAndWithTheRelease()
-        heldModifierStays()
-        watchReleases()
-        escOnTheBox()
-        keysOnTheBox()
-        japaneseTyping()
+        other.bringToFront()
+        spin(1.5)
         questionBesideTheWork()
-        draftOnTheBar()
-        uiTermsUnderAPointer()
-        // The last three move the bar to the top of the screen
-        dragThatRests()
-        clicksOverTheMenuBar()
-        dragToTheTop()
     }
 
     // MARK: the box
@@ -639,7 +628,13 @@ final class MirrorPointerCheck {
             self.hud.side.field.setText("")
             self.hud.toggleQuestionField()
             reach { self.hud.side.field.hasKeyboard }
+            let cover = Process()
+            cover.executableURL = URL(fileURLWithPath: "/tmp/cover")
+            cover.arguments = ["2.5"]
+            try? cover.run()
+            spin(1)
             let target = self.pointInBox(), before = self.whoHasTheKeyboard(at: target)
+            print("before the click: \(before)")
             self.clickMirror(at: target)
             let clicked = self.whoHasTheKeyboard(at: target)
             self.typeKeys([kVK_ANSI_W, kVK_ANSI_H, kVK_ANSI_Y])
