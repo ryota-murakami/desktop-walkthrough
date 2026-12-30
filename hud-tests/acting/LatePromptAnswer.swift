@@ -343,6 +343,44 @@ extension ActingCheck {
             expect.equal(answerFiles(), [], "both files were claimed")
         }
 
+        // Value: protects=issue 366: the next HUD goes on where a crash cut a press off: the waiting dw gets it, or the inbox
+        //   once, and an answered question never comes back; a question that was only held for a look does
+        //   fails_when=a HUD that starts leaves a kept press or a held question on the disk, sends a message that is in the inbox
+        //   again, or takes the question of another press for the answered one
+        //   seam=the files as each step of answerDialog leaves them, and takeUpPresses as the launch calls it
+        //   no_claim=that the steps leave them so (W521); dw taking the press itself while no HUD runs (its own tests)
+        report.test("W522", "a HUD that starts goes on with a press from each point where a crash can cut it off") { expect in
+            // Arrange
+            let line = "[HUD] ❓ 進む？ → 「続ける」を押しました"
+            /// Leave the press of a crash, with the question where the crash left it, and start again. Gives what the inbox got,
+            /// the files of the press, and the question on ask.json.
+            func start(_ id: String, press: String?, question: String?, isSent: Bool = false, waits: Bool = false) -> [String] {
+                removeAnswerFiles()
+                for path in [dialogPath, dialogHeldPath, dialogWaiterPath] { unlink(path) }
+                if waits { waitAsThisProcess(for: id) }
+                var out = DialogAnswerOut(dialogID: id, label: "続ける", lateMessage: line, journalLine: "続ける")
+                if let press { _ = out.stage("ok", at: press == "pressed" ? out.pressedPath : out.claimedPath) }
+                let before = inboxTexts().count
+                if isSent { _ = appendedLineEnd(inboxPath, ["text": line, "card": true, "claimID": out.claimID]) }
+                if let question { try? #"{"id":"\#(id)","text":"進む？"}"#.write(toFile: question, atomically: true, encoding: .utf8) }
+                hud.takeUpPresses()
+                hud.followDialogAnswer()
+                let left = answerFiles() + [exists(dialogHeldPath) ? "held" : nil, DialogHandover.id(at: dialogPath)].compactMap { $0 }
+                hud.dialog.answersOut.removeAll()
+                return Array(inboxTexts().dropFirst(before)) + left
+            }
+            // Act and assert
+            expect.equal(start("w522-a", press: "pressed", question: dialogPath), [line], "the press on file, its question not taken yet")
+            expect.equal(start("w522-b", press: "pressed", question: dialogHeldPath), [line], "its question held")
+            expect.equal(start("w522-c", press: "pressed", question: nil), [line], "its question gone")
+            expect.equal(start("w522-d", press: "pressed", question: dialogHeldPath, waits: true), ["ask-answer.w522-d"], "with a dw that waits for it")
+            expect.equal(start("w522-e", press: "pending", question: dialogHeldPath), [line], "claimed for the inbox, which has nothing yet")
+            expect.equal(start("w522-f", press: "pending", question: dialogHeldPath, isSent: true), [line], "claimed, and the inbox has it")
+            expect.equal(start("w522-g", press: nil, question: dialogHeldPath), ["w522-g"], "a question held with no press goes back")
+            removeAnswerFiles()
+            for path in [dialogPath, dialogWaiterPath] { unlink(path) }
+        }
+
         // Value: protects=issue 354: a press that the HUD of the version before left on file reaches the agent after an update
         //   fails_when=the name of a property goes into the file: the old press cannot be read and is dropped without a word
         //   seam=the attribute as that version wrote it, by its own names; no_claim=an update while the HUD runs

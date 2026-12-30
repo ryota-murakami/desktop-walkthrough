@@ -99,19 +99,28 @@ final class DialogGrip: HoverCursorView {
     }
 }
 
-/// An answer the HUD wrote to `ask-answer.<id>` for a waiting `dw`, with what goes out if the HUD has to
-/// take it back.
+/// A press on an answer of the Dialog, on file from before its question goes until `dw` or the inbox has it, with
+/// what goes out if no `dw` takes it.
 ///
 /// Why it exists: a `dw` that ends between the HUD's look at the waiter and its write never takes the
-/// answer (issue 71, point 1); the HUD follows the file until it is gone ({@link HUD.followDialogAnswer}).
-/// Made by {@link HUD.answerDialog}.
+/// answer (issue 71, point 1); the HUD follows the file until it is gone ({@link HUD.followDialogAnswer}). And a HUD that
+/// crashed at the press left neither the question nor the answer (issue 366). One file goes from name to name by rename,
+/// so whoever finds it knows how far the press came: {@link pressedPath}, {@link path}, {@link claimedPath}.
+/// Made by {@link HUD.answerDialog}, read back by {@link HUD.takeUpPresses}.
 struct DialogAnswerOut: Codable {
     /// Only the winner of the rename can retry. A failed append keeps the claimed file on disk.
     var claimed = false
+    /// True while the file is at {@link pressedPath}. The name says it, so it is not written.
+    var isPressed = false
     /// The id of the Dialog answered.
     let dialogID: String
-    /// `ask-answer.<id>`.
+    /// `ask-answer.<id>`: for the waiting `dw`, which takes it by rename.
     var path: String { dialogAnswerPath(for: dialogID) }
+    /// `ask-answer.<id>.pressed`: made, and handed over to nobody yet. A `dw` takes it from here only while no HUD runs
+    /// (`answerThere` in packages/dw/src/ask/answer.ts).
+    var pressedPath: String { path + ".pressed" }
+    /// `ask-answer.<id>.pending`: the HUD sends it as a message. The inbox may have it already.
+    var claimedPath: String { path + ".pending" }
     /// The words on the pressed answer, for the bar.
     let label: String
     /// The late answer's message, sent to the inbox if the answer is taken back.
@@ -151,7 +160,28 @@ struct DialogAnswerOut: Codable {
         return data.withUnsafeBytes { setxattr(file, Self.attribute, $0.baseAddress, data.count, 0, XATTR_NOFOLLOW) } == 0
     }
 
-    /// Recover this walkthrough's unanswered files and claims. Only a .pending file has won the rename.
+    /// Put the press on file, whole or not at all. Before anything else of a press changes ({@link HUD.answerDialog}).
+    ///
+    /// @returns False when it could not be written: the press did not go then.
+    mutating func keep(_ answer: String) -> Bool {
+        // Under a name that nobody reads until its text and its attribute are both there
+        let part = pressedPath + ".part"
+        defer { unlink(part) }
+        guard stage(answer, at: part), rename(part, pressedPath) == 0 else { return false }
+        isPressed = true
+        return true
+    }
+
+    /// Leave a kept press for the waiting `dw`.
+    ///
+    /// @returns False when it is not there for `dw`: the press is still kept, or somebody else took it.
+    mutating func publish() -> Bool {
+        guard rename(pressedPath, path) == 0 else { return false }
+        isPressed = false
+        return true
+    }
+
+    /// Recover this walkthrough's presses: kept, unanswered and claimed. Only a .pending file has won the rename.
     static func recovered() -> [DialogAnswerOut] {
         guard let current = currentWalkthrough(), let names = try? FileManager.default.contentsOfDirectory(atPath: stateDir) else { return [] }
         return names.sorted().compactMap { name in
@@ -162,8 +192,9 @@ struct DialogAnswerOut: Codable {
             var data = Data(count: size)
             guard data.withUnsafeMutableBytes({ getxattr(path, attribute, $0.baseAddress, size, 0, XATTR_NOFOLLOW) }) == size,
                   var out = try? JSONDecoder().decode(Self.self, from: data), out.walkthrough == current,
-                  out.path == path || out.path + ".pending" == path else { return nil }
-            out.claimed = out.path != path
+                  [out.pressedPath, out.path, out.claimedPath].contains(path) else { return nil }
+            out.isPressed = path == out.pressedPath
+            out.claimed = path == out.claimedPath
             out.checkInbox = out.claimed
             return out
         }
@@ -280,8 +311,8 @@ final class Dialog {
     /// When a Dialog that `dw` had replaced was last pressed (nil = the last press was on the open one):
     /// presses within one double-click interval of it are passed over ({@link DialogNotificationRule.ignoresPress}).
     var replacedPressedAt: Date?
-    /// A new Dialog may be answered while an earlier answer still waits for a writable inbox.
-    lazy var answersOut: [DialogAnswerOut] = DialogAnswerOut.recovered()
+    /// The presses still on file. A new Dialog may be answered while an earlier answer still waits for a writable inbox.
+    var answersOut: [DialogAnswerOut] = []
 
     var isOpen: Bool { !id.isEmpty }
 
@@ -1010,6 +1041,10 @@ extension HUD {
     /// {@link DialogNotificationRule.lateAnswerMessage} builds ({@link DialogNotificationRule.answerRoute}
     /// decides). Called by the Dialog's two answers and by the actions of its system notification.
     ///
+    /// The press is on file before its question goes, and the question goes before the press leaves that file: a HUD that
+    /// crashes anywhere in between leaves the question on `ask.json` or the whole press, never neither (issue 366). The next
+    /// HUD goes on from there ({@link HUD.takeUpPresses}), or the waiting `dw` takes it while no HUD runs.
+    ///
     /// `ask.json` is taken by rename before anything is decided ({@link DialogHandover}): the Dialog held is
     /// the one that was there at that instant, a Dialog that is not the one pressed goes back with an
     /// exclusive rename, and a Dialog `dw` writes meanwhile lands at `ask.json` beside it (issue 71).
@@ -1032,6 +1067,24 @@ extension HUD {
         guard answer != "no" || !dialog.noButton.isHidden else { return }
         let dialogID = dialog.id
         let label = answer == "ok" ? dialog.okButton.attributedTitle.string : dialog.noButton.title
+        // A Next dialog's second answer is a pause: the message says so, as the CLI tells a live waiter
+        let lateMessage = DialogNotificationRule.lateAnswerMessage(question: dialog.question, label: label, secondAnswer: answer != "ok",
+                                                                isNext: dialog.isNext)
+        let lateLine = DialogNotificationRule.lateAnswerJournalLine(question: dialog.question, label: label,
+                                                                route: .lateAnswer, replacedByAnotherDialog: false)
+        // Before the answer is there: the agent's next command reads the switch
+        // Also for a Dialog that dw has replaced meanwhile: its answer goes out as a message
+        if let walkthrough = dialog.asksForBannerIn, answer == "ok", !grantBanner(in: walkthrough) {
+            // A yes that switched nothing on is no yes: the Dialog stays, and the bar says that the press did not go
+            return noteNotSent(label)
+        }
+        /// Not written: the Dialog stays as it was, and the bar says the press did not go.
+        func pressDidNotGo() {
+            if dialog.asksForBannerIn != nil { endBannerGrant() }
+            noteNotSent(label)
+        }
+        var out = DialogAnswerOut(dialogID: dialogID, label: label, lateMessage: lateMessage, journalLine: lateLine, byVoice: byVoice ? true : nil)
+        guard out.keep(answer) else { return pressDidNotGo() }
         // dw may have rewritten or removed ask.json since the last refresh: the Dialog it holds now decides.
         // Taken whole, so that dw cannot write a Dialog between the read and the removal
         let held = DialogHandover.take(dialogPath, holdingAt: dialogHeldPath)
@@ -1040,48 +1093,35 @@ extension HUD {
         let route = DialogNotificationRule.answerRoute(dialogID: dialogID, idInAskJSON: held?.id, waiterAlive: dialogWaiterAlive(for: dialogID))
         if byVoice, route != .answer {
             if let held, held.id == dialogID { DialogHandover.putBack(held, to: dialogPath) }
+            unlink(out.pressedPath)
             return showVoiceNotice(VoiceRule.notPressed)
         }
         // The Dialog that opens in a replaced Dialog's place is under the pointer whether this press went or not
         dialog.replacedPressedAt = route == .lateAnswerToReplacedDialog ? pressedAt : nil
         // One click gets strictly one delivery route: ask-answer.<id> or inbox.jsonl, never both
-        // A Next dialog's second answer is a pause: the message says so, as the CLI tells a live waiter
-        let lateMessage = DialogNotificationRule.lateAnswerMessage(question: dialog.question, label: label, secondAnswer: answer != "ok",
-                                                                isNext: dialog.isNext)
-        // Before the answer is there: the agent's next command reads the switch
-        // Also for a Dialog that dw has replaced meanwhile: its answer goes out as a message
-        if let walkthrough = dialog.asksForBannerIn, answer == "ok", !grantBanner(in: walkthrough) {
-            // A yes that switched nothing on is no yes: the Dialog stays, and the bar says that the press did not go
-            if let held, held.id == dialogID { DialogHandover.putBack(held, to: dialogPath) }
-            noteNotSent(label)
-            return
-        }
-        let sent: Bool
         switch route {
         case .answer:
-            let line = DialogNotificationRule.lateAnswerJournalLine(question: dialog.question, label: label,
-                                                                route: .lateAnswer, replacedByAnotherDialog: false)
-            var out = DialogAnswerOut(dialogID: dialogID, label: label, lateMessage: lateMessage, journalLine: line, byVoice: byVoice ? true : nil)
-            sent = publishAnswer(answer, out: &out)
-            if sent { dialog.answersOut.append(out) }
+            // The question pressed goes while the press is still on file; one that dw put in its place was put back above
+            if let held, held.id == dialogID { unlink(held.path) }
+            // Not published: the next refresh tries again
+            _ = out.publish()
+            dialog.answersOut.append(out)
         case .lateAnswer, .lateAnswerToReplacedDialog:
             // Deliver the answer as a message, the same way the mirror's message box does, so the click
             // is never lost. Leave bridge/stop intact so the Bridge clears it only after accepting the message.
-            let lineEnd = appendedLineEnd(inboxPath, ["text": lateMessage, "card": true])
-            sent = lineEnd != nil
-            // A Dialog that was there held another id, or none: replaced, not withdrawn
-            if let lineEnd {
-                rememberSent(label, inboxText: lateMessage, inboxEnd: lineEnd, at: pressedAt)
-                appendJournal(DialogNotificationRule.lateAnswerJournalLine(question: dialog.question, label: label, route: route,
-                                                                        replacedByAnotherDialog: held != nil))
+            // Claimed before it is sent: the next HUD then looks for it in the inbox first, by its claimID
+            guard rename(out.pressedPath, out.claimedPath) == 0,
+                  let lineEnd = appendedLineEnd(inboxPath, ["text": lateMessage, "card": true, "claimID": out.claimID]) else {
+                if let held, held.id == dialogID { DialogHandover.putBack(held, to: dialogPath) }
+                for path in [out.pressedPath, out.claimedPath] { unlink(path) }
+                return pressDidNotGo()
             }
-        }
-        // Not written: the Dialog stays as it was, its ask.json back in place, and the bar says the press did not go
-        guard sent else {
-            if let held, held.id == dialogID { DialogHandover.putBack(held, to: dialogPath) }
-            if dialog.asksForBannerIn != nil { endBannerGrant() }
-            noteNotSent(label)
-            return
+            if let held, held.id == dialogID { unlink(held.path) }
+            unlink(out.claimedPath)
+            rememberSent(label, inboxText: lateMessage, inboxEnd: lineEnd, at: pressedAt)
+            // A Dialog that was there held another id, or none: replaced, not withdrawn
+            appendJournal(DialogNotificationRule.lateAnswerJournalLine(question: dialog.question, label: label, route: route,
+                                                                    replacedByAnotherDialog: held != nil))
         }
         // The press, at the time it was made, once its answer is written (issue 80: 次へ → the next Note is measured from here)
         timingMark(.dialogPress, .press(isFirstAnswer: answer == "ok", isNext: dialog.isNext), at: pressedAt)
@@ -1089,8 +1129,6 @@ extension HUD {
         // page may no longer be the one in front
         if DialogNotificationRule.celebratesClear(firstAnswer: answer == "ok", route: route) { celebrateClear() }
         dialog.okButton.isBreathing = false
-        // The Dialog pressed goes with its answer; a Dialog dw put in place of this one was put back above
-        if let held, held.id == dialogID { unlink(held.path) }
         dialog.notifier.cancel(dialogID: dialogID)
         dialog.close()
         raiseDialog()
@@ -1102,11 +1140,21 @@ extension HUD {
                     answerID: route == .answer ? dialogID : nil)
     }
 
-    /// Publish a complete answer for the waiter: `dw` must never read half of one.
-    private func publishAnswer(_ answer: String, out: inout DialogAnswerOut) -> Bool {
-        let staged = "\(stateDir)/.ask-answer-\(out.claimID)"
-        defer { unlink(staged) }
-        return out.stage(answer, at: staged) && rename(staged, out.path) == 0
+    /// Go on with the presses that an earlier HUD left, and never ask an answered question again.
+    ///
+    /// Why it exists: a HUD that crashed at a press left the question held and nothing that anybody looked for: the user had
+    /// answered, the agent never heard it, and the Dialog was gone (issue 366). Called once as the HUD starts, right
+    /// before its first refresh, whose {@link HUD.followDialogAnswer} sends them.
+    func takeUpPresses() {
+        dialog.answersOut = DialogAnswerOut.recovered()
+        let answered = Set(dialog.answersOut.map(\.dialogID))
+        /// A question goes before its press leaves the file, so one without a press was not answered: it goes back.
+        func settle(_ question: HeldDialog) {
+            if let id = question.id, answered.contains(id) { unlink(question.path) } else { DialogHandover.putBack(question, to: dialogPath) }
+        }
+        if exists(dialogHeldPath) { settle(HeldDialog(path: dialogHeldPath, id: DialogHandover.id(at: dialogHeldPath))) }
+        // A crash between the press on file and the look at ask.json leaves the question there
+        if !answered.isEmpty, let open = DialogHandover.take(dialogPath, holdingAt: dialogHeldPath) { settle(open) }
     }
 
     /// Follow an answer written for a waiting `dw` until `dw` takes it, and take it back when no `dw`
@@ -1122,7 +1170,13 @@ extension HUD {
         let answers = dialog.answersOut
         dialog.answersOut.removeAll(keepingCapacity: true)
         for var out in answers {
-            let claimedPath = out.path + ".pending"
+            let claimedPath = out.claimedPath
+            // Left by a crash, or its rename failed at the press
+            if out.isPressed, !out.publish() {
+                // One that is gone went to the waiting dw while no HUD ran
+                if exists(out.pressedPath) { dialog.answersOut.append(out) }
+                continue
+            }
             if !out.claimed {
                 switch DialogNotificationRule.answerFollowUp(answerFileExists: exists(out.path), waiterAliveForDialog: dialogWaiterAlive(for: out.dialogID)) {
                 case .waiting:

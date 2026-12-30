@@ -1,14 +1,14 @@
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
-import { isFile, readJson, remove, replaceFile, works } from '../os/files.ts'
+import { readJson, remove, replaceFile, works } from '../os/files.ts'
 import { fieldsOf } from '../os/json.ts'
 import { noteOwner } from '../session/owner.ts'
 import { type GivesWay, preparedStepStatus, SUPERSEDED } from '../session/preparedStep.ts'
 import { hudAlive, inboxSize, stopOn } from '../session/state.ts'
 import { STOPPED } from '../session/stop.ts'
 import { timingUserAway, timingUserBack } from '../session/timing.ts'
-import { answerFile, type OpenDialog, sayNo, sayYes, takeAnswer } from './answer.ts'
+import { answerThere, type OpenDialog, sayNo, sayYes, takeAnswer } from './answer.ts'
 import { type ArmedStep, givesWay, runStep } from './runStep.ts'
 import { releaseWaiter } from './waiter.ts'
 
@@ -113,7 +113,8 @@ async function untilOver(waiting: Waiting): Promise<number> {
   while (true) {
     const look = step ? preparedStepStatus(dw, step.wait, true) : 0
     // 次へ came before this look, with typing or a message: the Dialog is answered, and `runStep` says what became of it
-    const atPress = (look === 75 || look === 76) && isFile(answerFile(dw, dialog.id)) ? look : undefined
+    const atPress =
+      (look === 75 || look === 76) && answerThere(dw, dialog.id) !== undefined ? look : undefined
     if (look === 130) return stopped(waiting)
     if (look !== 0 && !atPress) return over(waiting, () => givesWay(dw, look))
     const answered = await afterAnswer(waiting, atPress)

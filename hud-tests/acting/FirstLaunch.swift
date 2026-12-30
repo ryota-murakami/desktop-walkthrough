@@ -2,7 +2,7 @@
 // once more on a scratch folder of its own (`hud-acting-check <folder> --first-launch`), which starts the
 // real HUD as hud/main.swift does, writes what that HUD shows into `first-launch.json` and ends. The
 // HUD of the check itself cannot start a second time: its state folder is fixed for its process.
-// W41 to W43, W46 to W49, W51, W52, W56, W76, W77, W124, W287, W359 and the second half of W39 read those reports and the files the HUD
+// W41 to W43, W46 to W49, W51, W52, W56, W76, W77, W124, W287, W359, W521 and the second half of W39 read those reports and the files the HUD
 // left in the folder.
 import AppKit
 @testable import StatusHUD
@@ -111,6 +111,12 @@ func runFirstLaunch(folder: String) -> Never {
                 try? "<!doctype html><meta charset=\"utf-8\"><body>2</body>".write(toFile: "\(explainDir)/pages/002.html", atomically: true, encoding: .utf8)
                 try? "{\"current\":2,\"pages\":[{\"n\":1,\"title\":\"1\",\"step\":\"\",\"file\":\"pages/001.html\"},{\"n\":2,\"title\":\"2\",\"step\":\"\",\"file\":\"pages/002.html\"}]}"
                     .write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+            } else if let bytes = action.split(separator: " ").last.flatMap({ rlim_t($0) }), action.hasPrefix("crash-at-press ") {
+                // The system ends the process where it writes past that many bytes of a file (SIGXFSZ), in the middle of the press
+                guard reach(within: 5, { hud.dialog.isOpen }) else { exit(1) }
+                var size = rlimit(rlim_cur: bytes, rlim_max: rlim_t(Int64.max))
+                setrlimit(RLIMIT_FSIZE, &size)
+                hud.dialogOKTapped()
             } else {
                 settings.perform(action)
             }
@@ -214,8 +220,9 @@ extension ActingCheck {
     ///
     /// @param folder - A folder made by {@link ActingCheck.firstLaunchFolder}.
     /// @param actions - The settings' actions that HUD performs once it has started (`bar.reset`, `layout.name`), in
-    ///   their order, as the settings card's controls call them, or `drag-bar` and `add-page` (a page `dw explain`
-    ///   adds); the report is read after them. None without one.
+    ///   their order, as the settings card's controls call them, or `drag-bar`, `add-page` (a page `dw explain`
+    ///   adds) and `crash-at-press <bytes>` (the first answer of the open Dialog, in a process that ends at its first write
+    ///   past that size, and makes no report); the report is read after them. None without one.
     /// @returns The report, or nil when the launch wrote none within 30 s.
     func firstLaunch(in folder: String, then actions: String...) -> FirstLaunchReport? {
         let run = ProcessInfo.processInfo.environment["HUD_ACTING_CHECK_RUN"] ?? ""
@@ -755,6 +762,48 @@ extension ActingCheck {
             expect.equal(exists("\(locked)/layout-before/.kept") && exists("\(locked)/layout-before/.applied"), true, "child completed after unlock")
         }
         pagesAtLaunch()
+        crashAtPress()
+    }
+
+    /// W521: a HUD that crashes at a press, and the one that starts after it.
+    private func crashAtPress() {
+        // Value: protects=issue 366: a press on the Dialog outlives a crash of the HUD in the middle of it: the next HUD sends it once
+        //   and does not ask again, or, when the crash came before the press was on file, asks again;
+        //   fails_when=answerDialog takes ask.json before the press is on file, or sends the message before the press has the name
+        //   under which the next HUD looks for it, or no HUD takes a press up as it starts (takeUpPresses not called by the launch);
+        //   seam=two processes one after the other on one folder; the first is ended by the system at a write (RLIMIT_FSIZE), the
+        //   press by calling dialogOKTapped;
+        //   no_claim=a crash between two renames (W522 has those states; every step was tried once on a HUD of its own, PR of
+        //   issue 366); a dw that waits (packages/dw/src/ask/ask.spec.ts)
+        report.test("W521", "a press that a crash of the HUD cuts off is sent once by the next HUD, or its question is asked again") { expect in
+            /// Crash at the first write past BYTES, start again, and read what is left: the messages and the files of the Dialog.
+            func afterCrash(past bytes: Int) -> (crashed: Bool, started: Bool, messages: [String], files: [String]) {
+                let folder = firstLaunchFolder("crash-at-press-\(bytes)", appliedBefore: true, frames: [:])
+                let inbox = "\(folder)/bridge/inbox.jsonl"
+                try? FileManager.default.createDirectory(atPath: "\(folder)/bridge", withIntermediateDirectories: true)
+                // A message that was there before: longer than BYTES, so the next one starts past them
+                let files = ["bridge/watch.gen": "one", "bridge/owner": "a-session",
+                             "bridge/inbox.jsonl": #"{"at":1,"text":"\#(String(repeating: "前", count: 40))"}"# + "\n",
+                             "ask.json": #"{"id":"cut-off","text":"消しますか","ok":"続ける","no":"キャンセル","icon":"❓","buttons":[]}"#]
+                for (name, text) in files { try? text.write(toFile: "\(folder)/\(name)", atomically: true, encoding: .utf8) }
+                let crashed = firstLaunch(in: folder, then: "crash-at-press \(bytes)") == nil
+                let started = firstLaunch(in: folder) != nil
+                let lines = ((try? String(contentsOfFile: inbox, encoding: .utf8)) ?? "").split(separator: "\n").dropFirst()
+                let messages = lines.map { ((try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any])?["text"] as? String ?? "(broken)" }
+                let left = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [])
+                    .filter { $0 == "ask.json" || $0.hasSuffix(".pressed") || $0.hasSuffix(".pending") || $0 == ".ask-pressed.json" }
+                return (crashed, started, messages, left.sorted())
+            }
+            // Act: at the message, and before anything of the press is on file
+            let atMessage = afterCrash(past: 64)
+            let atOnce = afterCrash(past: 0)
+            // Assert
+            expect.equal([atMessage.crashed, atMessage.started, atOnce.crashed, atOnce.started], [true, true, true, true], "each HUD crashed, and the next one started")
+            expect.equal(atMessage.messages, ["[HUD] ❓ 消しますか → 「続ける」を押しました"], "the messages after a crash at the message")
+            expect.equal(atMessage.files, [], "the question and the press after it")
+            expect.equal(atOnce.messages, [], "the messages after a crash before the press was on file")
+            expect.equal(atOnce.files, ["ask.json"], "its question is there again")
+        }
     }
 
     /// W124: pages that are there when a HUD starts open nothing; a page added while it runs does.

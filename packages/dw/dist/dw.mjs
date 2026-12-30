@@ -8138,6 +8138,20 @@ function readingBrief(dw) {
 // src/ask/answer.ts
 /** The file that the HUD leaves the answer to a Dialog in: `<id> ok` or `<id> no`. */
 var answerFile = (dw, dialog) => path.join(dw.paths.home, `ask-answer.${dialog}`);
+/** The same answer from the press until the HUD hands it over, which takes it no time while it lives. */
+var pressedFile = (dw, dialog) => `${answerFile(dw, dialog)}.pressed`;
+/**
+* The file that holds the answer to a Dialog for this `dw` to take; undefined while there is none.
+*
+* A HUD that crashed at the press has not handed the answer over (issue 366). While no HUD runs the waiting `dw` takes it
+* itself: the wait would else end without an answer that the user gave. A HUD that runs sends it.
+*/
+function answerThere(dw, dialog) {
+	const file = answerFile(dw, dialog);
+	if (isFile(file)) return file;
+	const pressed = pressedFile(dw, dialog);
+	return isFile(pressed) && !hudAlive(dw) ? pressed : void 0;
+}
 /**
 * Takes the answer to a Dialog; undefined while there is none.
 *
@@ -8145,15 +8159,24 @@ var answerFile = (dw, dialog) => path.join(dw.paths.home, `ask-answer.${dialog}`
 * delivered twice (issue 71). Called at every look of a wait, and once more after `releaseWaiter`.
 */
 function takeAnswer(dw, dialog) {
-	const file = answerFile(dw, dialog.id);
+	const file = answerThere(dw, dialog.id);
+	if (file === void 0) return void 0;
+	if (file === pressedFile(dw, dialog.id)) dropQuestion(dw, dialog.id);
 	const taken = path.join(dw.paths.home, `.ask-answer.${dialog.id}.${process.pid}`);
-	if (!isFile(file) || !works(() => renameSync(file, taken))) return void 0;
+	if (!works(() => renameSync(file, taken))) return void 0;
 	const words = firstLine$1(taken).split(" ");
 	const isYes = words.at(-1) === "ok";
 	if (words[0] === dialog.id) writeReceipt(dw, dialog, isYes, taken);
 	works(() => remove(taken));
 	if (words[0] !== dialog.id) return void 0;
 	return isYes ? "ok" : "no";
+}
+/** Takes an answered question away: from ask.json, or from where the HUD held it for the press (`dialogHeldPath`). */
+function dropQuestion(dw, dialog) {
+	for (const name of ["ask.json", ".ask-pressed.json"]) {
+		const file = path.join(dw.paths.home, name);
+		if (readObject(file)?.["id"] === dialog) works(() => remove(file));
+	}
 }
 /**
 * Has the bar say which answer was given, while it still shows this Dialog: bridge/answered.json, dated as the press, so that
@@ -8273,7 +8296,7 @@ async function untilOver(waiting) {
 	let nextSecond = 1e3;
 	while (true) {
 		const look = step ? preparedStepStatus(dw, step.wait, true) : 0;
-		const atPress = (look === 75 || look === 76) && isFile(answerFile(dw, dialog.id)) ? look : void 0;
+		const atPress = (look === 75 || look === 76) && answerThere(dw, dialog.id) !== void 0 ? look : void 0;
 		if (look === 130) return stopped(waiting);
 		if (look !== 0 && !atPress) return over(waiting, () => givesWay(dw, look));
 		const answered = await afterAnswer(waiting, atPress);
@@ -13239,6 +13262,7 @@ var OF_A_WALKTHROUGH = [
 	"ask.json",
 	"ask-waiter",
 	"ask-answer.*",
+	".ask-pressed.json",
 	"ask-step-file",
 	"explain/note.json",
 	"explain/note-shown.json",

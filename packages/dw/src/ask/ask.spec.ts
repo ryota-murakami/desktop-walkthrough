@@ -10,7 +10,16 @@ import { eventually, makeScratch, SESSION, type Scratch } from '../testing/scrat
 import { type OpenDialog, takeAnswer } from './answer.ts'
 import { ask as askCommand } from './command.ts'
 import { notesAreShown } from '../note/testing.ts'
-import { acknowledge, asking, dialogOf, dialogWalkthrough, holdDialog, press, send } from './testing.ts'
+import {
+  acknowledge,
+  asking,
+  dialogOf,
+  dialogWalkthrough,
+  holdDialog,
+  press,
+  pressAndCrash,
+  send,
+} from './testing.ts'
 
 /** A clock that only a wait moves, for a limit of minutes. AT is told the time at each wait. */
 function countedClock(at: (waited: number) => void = () => {}): {
@@ -169,6 +178,50 @@ test('dw ask keeps waiting while the HUD is gone for 10 s and takes the answer a
   // Assert
   expect(back).toEqual([0, '✅ 続ける: the user answered yes / finished\n', 14])
   expect(gone).toEqual([3, '❓ the HUD closed before an answer: ask in the chat instead\n', 16])
+})
+
+// Value: protects=issue 366: the answer that the user gave reaches the waiting dw when the HUD crashes at the press, and the
+//   next HUD does not ask the same question again
+//   fails_when=dw waits until it gives the HUD up (3) or the Dialog (77), or leaves the question for the next HUD
+//   seam=the files as a crash leaves them; no_claim=that the HUD leaves them so (W521, and the crashes of a real HUD in PR)
+test.each(['open', 'held', 'gone'] as const)(
+  'dw ask takes the answer of a HUD that crashed at the press at once, and its question goes (%s)',
+  async (question) => {
+    // Arrange
+    const { scratch, hud } = dialogWalkthrough()
+    const { dialog, done } = await asking(scratch, ['ask', 'このファイルを消しますか'])
+    // Act
+    let status: number | undefined
+    const ms = await timed(async () => {
+      pressAndCrash(scratch, hud, dialog, question)
+      ;({ status } = await done)
+    })
+    // Assert
+    expect(status).toBe(0)
+    expect(ms).toBeLessThan(2000)
+    expect(
+      readdirSync(scratch.state).filter((name) => /ask-answer|ask-pressed|^ask\.json$/.test(name)),
+    ).toEqual([])
+  },
+)
+
+// Value: protects=issue 366: one press is never delivered twice: the HUD that runs sends it
+//   fails_when=dw takes a press that the HUD is about to hand over; no_claim=two that rename in the same instant
+test('dw ask leaves a press to a HUD that runs until the HUD hands it over', async () => {
+  // Arrange
+  const { scratch } = dialogWalkthrough()
+  const { dialog, done } = await asking(scratch, ['ask', 'このファイルを消しますか'])
+  let isOver = false
+  void done.then(() => (isOver = true))
+  // Act
+  scratch.write(`ask-answer.${dialog.id}.pressed`, `${dialog.id} ok`)
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  const waits = !isOver
+  press(scratch, dialog)
+  const { status } = await done
+  // Assert
+  expect([waits, status]).toEqual([true, 0])
+  expect(scratch.read(`ask-answer.${dialog.id}.pressed`)).toBe(`${dialog.id} ok`)
 })
 
 // Value: protects=issue 80: a wait that runs as a background task ends with the answer, not with a limit
