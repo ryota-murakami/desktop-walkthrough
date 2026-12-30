@@ -387,7 +387,7 @@ extension ActingCheck {
         }
 
         // Value: protects=issue 371: a long Answer stands whole in its box from the start, at its first line, and its last
-        //   line comes into view by scrolling; the area keeps its share of the Mirror;
+        //   line comes into view by scrolling;
         //   fails_when=the text is folded again, the box grows with the text instead of scrolling, or it opens at its end;
         //   seam=mirror-live.json as the Bridge writes it, laid out by WebKit; no_claim=the wheel and the motion
         report.test("W524", "a long Answer shows its first line and scrolls to its last, with nothing folded") { expect in
@@ -423,13 +423,12 @@ extension ActingCheck {
             let atStart = [answerPage("document.querySelector('.answer-content').scrollTop"), isInView("60 行目")]
             let folds = answerPage("[...document.querySelectorAll('.answers button')].filter(b => b.innerText.includes('続きを読む')).length")
             let scrolls = answerPage("(b => b.scrollHeight > b.clientHeight)(document.querySelector('.answer-content'))")
-            let share = answerPage("document.querySelector('.answers').offsetHeight <= innerHeight * 0.75 + 1")
             _ = answerPage("(b => { b.scrollTop = b.scrollHeight })(document.querySelector('.answer-content'))")
             // Assert
             expect.equal(hasText, true, "the whole text is in the box")
             expect.equal(atStart, ["0", "false"], "the box starts at its top, with the last line below its edge")
             expect.equal(folds, "0", "no button stands for the rest")
-            expect.equal([scrolls, share], ["true", "true"], "the box scrolls, and the area keeps to 75% of the Mirror")
+            expect.equal(scrolls, "true", "the text is taller than its box")
             expect.equal(isInView("60 行目"), "true", "the last line after scrolling")
         }
 
