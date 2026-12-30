@@ -216,7 +216,17 @@ extension ActingCheck {
         //   seam=the notch is handed to the HUD, at this Mac's place beside the owner's bar and two narrower ones;
         //   no_claim=every width and place of the bar (U704), and a real notch
         report.test("W527", "on a narrower bar the Answer buttons and ⌄ that would lie under the notch stand on its other side, and ⌄ does not flicker") { expect in
-            defer { hand(false) }
+            /// Put the microphone on the bar, whose setting would listen, or take it away.
+            func microphone(_ shown: Bool) {
+                hud.voiceButton.isHidden = !shown
+                hud.voiceButtonWidth?.constant = shown ? 38 : 0
+                hud.voiceButtonGap?.constant = shown ? -6 : 0
+                hud.layoutBarForHeight()
+            }
+            defer {
+                microphone(false)
+                hand(false)
+            }
             for (width, notchAt) in [(1592.75, 766.5), (1200, 420), (1000, 300)] {
                 let bar = NSRect(x: saved.minX, y: saved.minY, width: width, height: 33)
                 let notch = NSRect(x: bar.minX + notchAt, y: bar.minY + 1, width: 185, height: 32)
@@ -224,11 +234,12 @@ extension ActingCheck {
                 hud.setBarFrameSilently(bar)
                 hud.layoutBarForHeight()
                 for (preparing, unread) in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 2)] {
-                    for withHand in [false, true] {
+                    for (withHand, withVoice) in [(false, false), (true, false), (true, true)] {
                         // Act
-                        publishAnswers(preparing: preparing, unread: unread, owner: "narrow-\(width)-\(preparing)-\(unread)-\(withHand)")
+                        publishAnswers(preparing: preparing, unread: unread, owner: "narrow-\(width)-\(preparing)-\(unread)-\(withHand)-\(withVoice)")
                         hand(withHand)
-                        let what = "a bar of \(width) pt, \(preparing) preparing, \(unread) unread, the Dialog button \(withHand)"
+                        microphone(withVoice)
+                        let what = "a bar of \(width) pt, \(preparing) preparing, \(unread) unread, the Dialog button \(withHand), the microphone \(withVoice)"
                         // Sentences around the length that needs ⌄, and a long one
                         let room = hud.sentenceLabel.frame.width
                         for words in stride(from: room - 260, through: room + 40, by: 20).map({ sentence(of: max($0, 20)).text }) + [String(repeating: "長い文", count: 200)] {
