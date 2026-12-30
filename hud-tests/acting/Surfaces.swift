@@ -11,6 +11,38 @@ extension ActingCheck {
 
     /// W120, W123, W126 to W128: levels, desktops, materials and clicks at a corner.
     func phaseSurfaces() {
+        // Value: protects=the user reads the Mirror's state whole and presses − on a Mirror as narrow as this Mac's: 397 pt, where
+        //   ○ 待機中（メッセージ待ち） ran 13 pt under that button; fails_when=a state is wider than the room before the zoom
+        //   buttons, is cut with …, or stays short once the Mirror is wide again;
+        //   seam=the Bridge's state file and the frames of the real Mirror; no_claim=how it looks (the pictures of the pull request)
+        report.test("W531", "the Mirror's state stands whole and clear of the zoom buttons at every width") { expect in
+            let frame = hud.mirror.frame, wasVisible = settings.isOn("mirror.visible")
+            defer {
+                Session.busy(false)
+                hud.mirror.setFrame(frame, display: true)
+                settings.set("mirror.visible", wasVisible ? 1 : 0)
+                hud.refresh()
+            }
+            settings.set("mirror.visible", 1)
+            var words: [String] = []
+            for width in [864.0, 397, 360, 864] {
+                hud.mirror.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: max(frame.height, 420)), display: true)
+                for (name, state) in [("idle", { Session.busy(false) }), ("busy", { Session.busy(true) }), ("no Bridge", { Session.noBridge() })] as [(String, () -> Void)] {
+                    // Act
+                    state()
+                    hud.refresh()
+                    hud.mirrorRoot.layoutSubtreeIfNeeded()
+                    // Assert
+                    let label = hud.mirrorStateLabel, needed = label.intrinsicContentSize.width
+                    words.append(label.stringValue)
+                    expect.isTrue(label.frame.maxX <= hud.mirrorZoomOut.frame.minX && label.frame.width >= needed - 0.5,
+                                  found: "\(label.stringValue) from \(label.frame.minX) to \(label.frame.maxX), \(needed) pt needed", expected: "whole, and before \(hud.mirrorZoomOut.frame.minX): \(name) at \(width) pt")
+                }
+            }
+            expect.equal(words, ["○ 待機中（メッセージ待ち）", "● 作業中", "（Bridge 未接続）", "○ 待機中", "● 作業中", "（Bridge 未接続）",
+                                 "○ 待機中", "● 作業中", "（Bridge 未接続）", "○ 待機中（メッセージ待ち）", "● 作業中", "（Bridge 未接続）"], "the words at 864, 397, 360 and 864 pt")
+        }
+
         // Value: protects=issue 84, the code under the Explainer could not be read: the panel stayed above the editor
         //   whatever was clicked, as it floated above every app like the bar. By default it stacks at the ordinary
         //   level, so a click in the editor puts the editor in front; 常に手前 (explain.floating) keeps it on top, and
