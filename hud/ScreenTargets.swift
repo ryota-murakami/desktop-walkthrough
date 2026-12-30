@@ -105,64 +105,98 @@ enum ScreenTargets {
 
     // MARK: finding
 
-    /// The element with an accessibility name: the `nth` in view in reading order, else the `nth` of all.
+    /// A name to look for, and which of the elements that have it is meant.
+    struct Wanted { let name: String, nth: Int }
+
+    /// Find the elements with these accessibility names, each the `nth` in view in reading order, else the `nth` of all.
+    ///
+    /// Why it takes several: a script asks for the names after its first one before the first words are out, and a search for
+    /// each read the whole window again (issue 394). Each gets what a search for it alone would give.
     ///
     /// @param number - The window to look in. Without one the windows of the app in front are searched from front to back, as
     ///   a small one (a message, a panel) often lies over the one that is meant, then those of the other apps.
-    /// @returns The target, or why there is none with up to three names like it.
-    static func find(_ name: String, nth: Int, in number: Int?) -> Result<ScreenTarget, Missing> {
+    /// @param tell - Gets each name's place in `wanted` with its target, or why there is none with up to three names like it. A
+    ///   name in view is told as soon as a look finds it: one that is not there takes the time of five windows, and the wait for a page.
+    ///
+    /// @example
+    /// ```swift
+    /// ScreenTargets.find([.init(name: "Save", nth: 1), .init(name: "Close", nth: 2)], in: nil) { index, result in … }
+    /// ```
+    static func find(_ wanted: [Wanted], in number: Int?, tell: (Int, Result<ScreenTarget, Missing>) -> Void) {
         let all = windows(), front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let windows = number.map { n in all.filter { $0.number == n } } ?? (all.filter { $0.pid == front } + all.filter { $0.pid != front })
-        var names: Set<String> = [], outOfView: ScreenTarget?, left = PageWaits.longest, isAsleep = false
-        for window in windows.prefix(5) {
+        var open = Array(wanted.indices), seen: [Seen] = [], outOfView: [Int: ScreenTarget] = [:], asleep: Set<Int> = [], left = PageWaits.longest
+        for window in windows.prefix(5) where !open.isEmpty {
             guard let root = element(of: window) else { continue }
-            let (found, saysNothing) = search(root, name, of: window, left: &left)
-            isAsleep = isAsleep || saysNothing
-            names.formUnion(found.names)
-            // A button and the text in it have one name: the outer one is meant
-            let outer = found.matches.filter { inner in
-                !found.matches.contains { $0.element != inner.element && $0.frame != inner.frame && $0.frame?.contains(inner.frame ?? .null) == true }
+            /// Tell the names that a look at the window found in view, and keep the others for the windows behind it.
+            func settle(_ found: Search) {
+                open.removeAll { index in
+                    guard let (target, isInView) = choose(wanted[index], of: found.matches(wanted[index].name), in: window, texts: found.texts) else { return false }
+                    if isInView { tell(index, .success(target)) } else { outOfView[index] = outOfView[index] ?? target }
+                    return isInView
+                }
             }
-            let inOrder = outer.sorted { one, other in
-                guard let a = one.frame, let b = other.frame else { return false }
-                return abs(a.minY - b.minY) > 4 ? a.minY < b.minY : a.minX < b.minX
-            }
-            let inView = inOrder.filter { isInView($0.element, $0.frame ?? .null, window.frame) }
-            guard let chosen = inView.count >= nth ? inView[nth - 1] : inOrder.count >= nth ? inOrder[nth - 1] : nil, let frame = chosen.frame else { continue }
-            let target = ScreenTarget(window: window.number, title: window.title, pid: window.pid, element: chosen.element, role: chosen.role,
-                                      name: name, part: nil, frame: frame, page: page(around: chosen.element),
-                                      around: found.texts.filter { $0 != frame && !$0.contains(frame) && !frame.contains($0) && $0.intersects(frame.insetBy(dx: -640, dy: -240)) })
-            if inView.count >= nth { return .success(target) }
-            outOfView = outOfView ?? target
+            let first = search(root), missing = open.filter { first.matches(wanted[$0].name).isEmpty }
+            seen += first.named
+            settle(first)
+            // A look that finds the page goes there too: a window that was given up may say nothing again, as its next page loads
+            guard isChromium(window.pid) else { continue }
+            let names = Set(missing.map { wanted[$0].name })
+            let last = waits.look(at: window.number, left: &left, first: first.look(for: names), ask: { ask(window.pid) }, again: {
+                // One that is there now does not wait for the others
+                let found = search(root)
+                settle(found)
+                return found.look(for: names)
+            })
+            guard !missing.isEmpty else { continue }
+            seen += last.found.named
+            // The page still says nothing: a name that is missing may be on it all the same
+            if !last.hasPage, waits.isWorthAWait(window.number) { asleep.formUnion(missing.filter { last.found.matches(wanted[$0].name).isEmpty }) }
         }
-        return outOfView.map { .success($0) } ?? .failure(Missing(miss: isAsleep ? .asleep : .notFound, near: AnnotationRule.near(name, among: names)))
+        for index in open {
+            if let target = outOfView[index] { tell(index, .success(target)); continue }
+            let name = wanted[index].name, names = Set(seen.lazy.filter { !$0.names.contains(name) }.flatMap(\.names).filter { $0.count <= 60 })
+            tell(index, .failure(Missing(miss: asleep.contains(index) ? .asleep : .notFound, near: AnnotationRule.near(name, among: names))))
+        }
+    }
+
+    /// The element that is meant among those of a window with one name, and whether it is in view.
+    private static func choose(_ wanted: Wanted, of matches: [Seen], in window: Window, texts: [CGRect]) -> (target: ScreenTarget, isInView: Bool)? {
+        // A button and the text in it have one name: the outer one is meant
+        let outer = matches.filter { inner in
+            !matches.contains { $0.element != inner.element && $0.frame != inner.frame && $0.frame?.contains(inner.frame ?? .null) == true }
+        }
+        let inOrder = outer.sorted { one, other in
+            guard let a = one.frame, let b = other.frame else { return false }
+            return abs(a.minY - b.minY) > 4 ? a.minY < b.minY : a.minX < b.minX
+        }
+        let inView = inOrder.filter { isInView($0.element, $0.frame ?? .null, window.frame) }, nth = wanted.nth
+        guard let chosen = inView.count >= nth ? inView[nth - 1] : inOrder.count >= nth ? inOrder[nth - 1] : nil, let frame = chosen.frame else { return nil }
+        let target = ScreenTarget(window: window.number, title: window.title, pid: window.pid, element: chosen.element, role: chosen.role,
+                                  name: wanted.name, part: nil, frame: frame, page: page(around: chosen.element),
+                                  around: texts.filter { $0 != frame && !$0.contains(frame) && !frame.contains($0) && $0.intersects(frame.insetBy(dx: -640, dy: -240)) })
+        return (target, inView.count >= nth)
     }
 
     /// What a search of a window found.
     private struct Search {
-        var matches: [Seen] = [], names: Set<String> = []
+        /// Its elements that have a name and a place.
+        var named: [Seen] = []
         /// Where its texts and buttons are.
         var texts: [CGRect] = []
         /// How many elements were read, and whether a web page among them says what is on it.
         var count = 0, hasPage = false
 
-        var look: PageLook<Search> { PageLook(found: self, isThere: !matches.isEmpty, hasPage: hasPage, count: count) }
-    }
+        func matches(_ name: String) -> [Seen] { named.filter { $0.names.contains(name) } }
 
-    /// Search a window, and again while its page says nothing yet.
-    ///
-    /// @param left - The seconds this may still wait.
-    /// @returns Also whether the page still says nothing: the name may be on it all the same.
-    private static func search(_ root: AXUIElement, _ name: String, of window: Window, left: inout Double) -> (found: Search, saysNothing: Bool) {
-        let first = search(root, name)
-        // A look that finds the page goes there too: a window that was given up may say nothing again, as its next page loads
-        guard isChromium(window.pid) else { return (first, false) }
-        let last = waits.look(at: window.number, left: &left, first: first.look, ask: { ask(window.pid) }, again: { search(root, name).look })
-        return (last.found, !last.isThere && !last.hasPage && waits.isWorthAWait(window.number))
+        /// The search as {@link PageWaits} takes it: what is looked for is there once every name is.
+        func look(for names: Set<String>) -> PageLook<Search> {
+            PageLook(found: self, isThere: names.allSatisfy { name in named.contains { $0.names.contains(name) } }, hasPage: hasPage, count: count)
+        }
     }
 
     /// Read a window's elements, those near its top first.
-    private static func search(_ root: AXUIElement, _ name: String) -> Search {
+    private static func search(_ root: AXUIElement) -> Search {
         let began = CFAbsoluteTimeGetCurrent()
         var queue = [root], next = 0, found = Search()
         while next < queue.count, next < mostElements, CFAbsoluteTimeGetCurrent() - began < longestSearch {
@@ -174,7 +208,7 @@ enum ScreenTargets {
             guard next > 0, let frame = seen.frame else { continue }
             // A line of text or a control, not a paragraph's box or a whole list
             if words.contains(seen.role), frame.height >= 6, frame.height <= 80 { found.texts.append(frame) }
-            if seen.names.contains(name) { found.matches.append(seen) } else { found.names.formUnion(seen.names.filter { $0.count <= 60 }) }
+            if !seen.names.isEmpty { found.named.append(seen) }
         }
         found.count = next
         return found
@@ -232,7 +266,7 @@ enum ScreenTargets {
         }
         /// The same with what its page says. A thing that holds others says nothing about what the user sees there.
         func hit(in root: AXUIElement) -> PageLook<Seen?> {
-            let page = search(root, ""), seen = hit()
+            let page = search(root), seen = hit()
             return PageLook(found: seen, isThere: seen.map { !holders.contains($0.role) } ?? false, hasPage: page.hasPage, count: page.count)
         }
         var seen = hit()

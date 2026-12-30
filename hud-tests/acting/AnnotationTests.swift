@@ -29,12 +29,15 @@ private final class MadeUpApps {
 
     var world: AnnotationWorld {
         var world = AnnotationWorld()
-        world.find = { name, _, _ in
-            guard let result = self.lock.withLock({ self.things[name] }) else {
-                return name == "Go to Shipping" ? .failure(.init(miss: .asleep, near: [])) : .failure(.init(miss: .notFound, near: ["Split Editor Right", "Split Editor Down"]))
+        world.find = { wanted, _, tell in
+            for (index, one) in wanted.enumerated() {
+                guard let result = self.lock.withLock({ self.things[one.name] }) else {
+                    tell(index, .failure(one.name == "Go to Shipping" ? .init(miss: .asleep, near: []) : .init(miss: .notFound, near: ["Split Editor Right", "Split Editor Down"])))
+                    continue
+                }
+                let frame = if case .at(let place) = result { place } else { CGRect(x: 300, y: 300, width: 80, height: 24) }
+                tell(index, .success(ScreenTarget(window: 7, title: "Shop", pid: 77, element: nil, role: "AXButton", name: one.name, part: nil, frame: frame, page: self.page, around: self.around)))
             }
-            let frame = if case .at(let place) = result { place } else { CGRect(x: 300, y: 300, width: 80, height: 24) }
-            return .success(ScreenTarget(window: 7, title: "Shop", pid: 77, element: nil, role: "AXButton", name: name, part: nil, frame: frame, page: self.page, around: self.around))
         }
         world.at = { _, _ in nil }
         world.look = { target in (self.lock.withLock { self.things[target.name] ?? .gone }, self.page) }
@@ -280,10 +283,10 @@ extension ActingCheck {
                 for x in [790.0, 960, 1130] { apps.around.append(row(number, x, 120)) }
                 if number > 2 { apps.around.append(row(number, 236, 300)) }
             }
-            self.stage.world.find = { name, nth, window in
+            self.stage.world.find = { wanted, window, tell in
                 // As long as a search of a real window takes
-                if name != "Orders of the week" { usleep(60_000) }
-                return find(name, nth, window)
+                if wanted.first?.name != "Orders of the week" { usleep(60_000) }
+                find(wanted, window, tell)
             }
             // Act
             var script = ""
@@ -309,6 +312,75 @@ extension ActingCheck {
             expect.isTrue(names[2].place.contains(tip) && !self.blocks.contains { $0.block.contains(tip) }, found: "\(tip)", expected: "the pointer on the third name, in no words")
             expect.equal(self.receipt("list")["written"] as? Int ?? 0, 3, "written, as the receipt says")
             empty()
+        }
+
+        // Value: protects=issue 394: a call with many names begins as soon as one with two: the names after the first are looked for in
+        //   one search, and the first words wait for no other one;
+        //   fails_when=each name reads the whole window again (0.5 s for eight names on a page of 900 elements), or the first words
+        //   begin before the others are found and may stand on them;
+        //   why_new=W528 has its names whatever the number of searches; seam=made-up places, and a search that is held;
+        //   no_claim=what a search finds in a real window, and how long it takes
+        report.test("W532", "the names after the first one are looked for in one search, which the first words wait for") { expect in
+            let find = self.stage.world.find, lock = NSLock(), search = DispatchSemaphore(value: 0)
+            defer { self.stage.world.find = find }
+            // Arrange
+            let names = (1...8).map { "Row \($0)" }
+            for (index, name) in names.enumerated() { apps.put(name, .at(CGRect(x: 300, y: 200 + Double(index) * 30, width: 80, height: 16))) }
+            var searches: [[String]] = []
+            self.stage.world.find = { wanted, window, tell in
+                lock.withLock { searches.append(wanted.map(\.name)) }
+                if wanted.first?.name != "Row 1" { search.wait() }
+                find(wanted, window, tell)
+            }
+            // Act
+            self.annotate("many", names.map { "@\"\($0)\"\n\($0) の説明です" }.joined(separator: "\n"))
+            pass(0.4)
+            // Read now: once its turn comes, each name is looked for again by itself
+            let before = self.blocks.map(\.written), asked = lock.withLock { searches.sorted { $0.count < $1.count } }
+            for _ in names { search.signal() }
+            reach(within: 4) { pass(0.02); return self.blocks.first?.written.isEmpty == false }
+            let after = self.blocks.first?.written ?? ""
+            // Assert
+            expect.equal(asked, [["Row 1"], Array(names.dropFirst())], "the searches")
+            expect.equal(before.filter { !$0.isEmpty }, [], "the words while the others are looked for")
+            expect.isTrue(!after.isEmpty && "Row 1 の説明です".hasPrefix(after), found: "[\(after)]", expected: "the first words once they are found")
+            empty()
+        }
+
+        // Value: protects=issues 378 and 394: the first words keep off a name that was found, also when another one is not on the screen;
+        //   fails_when=the names of one search are told together at its end: one that is not there is looked for in five windows, the
+        //   first words wait 0.6 s at most, and then they stand on the name that was found long before;
+        //   why_new=in W528 and W532 every name is there; seam=made-up places, and a search that is held once it told what it found;
+        //   no_claim=how long the other windows take
+        report.test("W533", "a name that is not on the screen does not put the first words over one that is") { expect in
+            let area = self.stage.area, surfaces = self.stage.surfaces, find = self.stage.world.find, search = DispatchSemaphore(value: 0)
+            defer { self.stage.area = area; self.stage.surfaces = surfaces; self.stage.world.find = find; apps.around = [] }
+            // Arrange: the place under the first name is the one its words take by themselves
+            self.stage.area = { CGRect(x: 0, y: 40, width: 1600, height: 900) }
+            self.stage.surfaces = { [] }
+            let first = CGRect(x: 236, y: 141, width: 433, height: 16)
+            func words(over second: CGRect?) -> CGRect {
+                apps.put("Orders of the week", .at(first))
+                if let second { apps.put("Refunds", .at(second)) }
+                self.stage.world.find = { wanted, window, tell in
+                    guard wanted.count > 1 else { find(wanted, window, tell); return }
+                    find([wanted[0]], window) { tell(0, $1) }
+                    search.wait()
+                    tell(1, .failure(.init(miss: .notFound, near: [])))
+                }
+                self.annotate("one-missing", "@\"Orders of the week\"\nここに今週の注文がまとまっています\n" + (second == nil ? "" : "@\"Refunds\"\n返金です\n@\"Not there\"\nありません\n"))
+                // The first words wait 0.6 s at most
+                pass(1.2)
+                let block = self.blocks.first?.block ?? .zero
+                if second != nil { search.signal() }
+                empty()
+                return block
+            }
+            // Act
+            let alone = words(over: nil), name = CGRect(x: alone.midX - 40, y: alone.midY - 8, width: 80, height: 16)
+            let beside = words(over: name)
+            // Assert
+            expect.isTrue(!alone.isEmpty && !beside.isEmpty && !beside.intersects(name), found: "\(beside), and \(alone) without the second name", expected: "words clear of the name at \(name)")
         }
 
         // Value: protects=issue 319: words never stay over something they say nothing about (Skydive's did, 47 s over seven

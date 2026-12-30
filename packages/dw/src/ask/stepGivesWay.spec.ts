@@ -62,7 +62,7 @@ async function givesWayDuring(
   stepIs(scratch, HOLDS)
   const { dialog, done } = await arm(scratch, stepOf(scratch, kind))
   press(scratch, dialog)
-  const backend = Number(await eventually(() => scratch.read('backend')?.trim()))
+  const backend = await scratch.pidIn('backend')
   const group = Number(scratch.read('bridge/acting'))
   expect(existsInGroup(group)).toBe(true)
   // Act
