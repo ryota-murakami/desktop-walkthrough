@@ -151,7 +151,7 @@ async function tellPause(dw: Dw, asked: ShowAsk, place: string, folder: string):
     ...(asked.note ? (['note'] as const) : []),
   ]
   const off = wanted.filter((surface) => !surfaceOn(dw, surface))
-  dw.err(`${offLine('dw debug show', off, 'the Pause is printed above and is not on the screen')}\n`)
+  dw.err(`${offLine(dw, 'dw debug show', off, 'the Pause is printed above and is not on the screen')}\n`)
   return { status: SURFACE_OFF }
 }
 

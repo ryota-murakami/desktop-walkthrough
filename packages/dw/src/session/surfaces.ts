@@ -15,18 +15,39 @@ import { settingOn } from './settings.ts'
 const SURFACES = {
   note: { setting: 'note.on', usual: false, name: 'Note' },
   explainer: { setting: 'explain.on', usual: true, name: 'Explainer' },
+  annotation: { setting: 'annotation.on', usual: true, name: 'Annotation' },
 } as const
 
-/** A surface with a switch: the Note or the Explainer. */
+/** A surface with a switch: the Note, the Explainer or the Annotations. */
 export type Surface = keyof typeof SURFACES
 
 /** The status of a command whose surface the user has switched off. */
 export const SURFACE_OFF = 78
 
-const INSTEAD =
-  'Fix: write it beside the thing with dw annotate, and go on. Do not ask the user to switch it on'
+/** Never a way round the user's choice: the agent goes on with what is ON. */
+const NO_ASKING = 'and go on. Do not ask the user to switch it on'
 /** The one question about the Note that there is. */
 const EXCEPT_FOR_CODE = ', unless code needs more words than that: then dw ask --note'
+
+/**
+ * Where the agent writes what it explains, by the switches as they are now: the words of every `Fix:` line.
+ *
+ * Beside the thing with Annotations, as usual. With those OFF in a Note. Without either on a page, or in the agent's reply,
+ * which the Mirror shows: only the agent knows whether the user chose pages, so the line says both.
+ *
+ * @param text - What is written.
+ * @param thing - What it is about.
+ * @returns Words that follow `Fix: `, without an end.
+ * @example
+ * writeWhere(dw) // => 'write it beside the thing with dw annotate'
+ */
+export function writeWhere(dw: Dw, text = 'it', thing = 'the thing'): string {
+  if (surfaceOn(dw, 'annotation')) return `write ${text} beside ${thing} with dw annotate`
+  if (surfaceOn(dw, 'note')) return `write ${text} beside ${thing} with dw note`
+  const inReply = 'in your reply, which the Mirror shows, with one line of dw say that says where to look'
+  if (!surfaceOn(dw, 'explainer')) return `write ${text} ${inReply}`
+  return `write ${text} on a page with dw explain if the user chose pages, else ${inReply}`
+}
 
 /** Whether the user lets a surface show. Read anew by every command: the user can press the switch at any moment. */
 export function surfaceOn(dw: Dw, surface: Surface): boolean {
@@ -62,7 +83,7 @@ const walkthroughNow = (dw: Dw): string => firstLine(path.join(dw.paths.bridge, 
  */
 export function refuseWhenOff(dw: Dw, command: string, surface: Surface): void {
   if (surfaceOn(dw, surface)) return
-  throw new Exit(SURFACE_OFF, offLine(command, [surface], 'nothing was shown or saved'))
+  throw new Exit(SURFACE_OFF, offLine(dw, command, [surface], 'nothing was shown or saved'))
 }
 
 /**
@@ -74,7 +95,7 @@ export function refuseWhenBothOff(dw: Dw, command: string, noPage: boolean): voi
   if (surfaceOn(dw, 'note') || (!noPage && surfaceOn(dw, 'explainer'))) return
   throw new Exit(
     SURFACE_OFF,
-    offLine(command, noPage ? ['note'] : ['explainer', 'note'], 'nothing was shown or saved'),
+    offLine(dw, command, noPage ? ['note'] : ['explainer', 'note'], 'nothing was shown or saved'),
   )
 }
 
@@ -83,18 +104,18 @@ export function refuseWhenBothOff(dw: Dw, command: string, noPage: boolean): voi
  *
  * @param saved - What became of the text: `nothing was shown or saved`, or where it is.
  * @example
- * offLine('dw note', ['note'], 'nothing was shown or saved')
+ * offLine(dw, 'dw note', ['note'], 'nothing was shown or saved')
  * // => "dw note: Note is OFF in the user's settings: nothing was shown or saved. Fix: write it beside …"
  */
-export function offLine(command: string, surfaces: readonly Surface[], saved: string): string {
+export function offLine(dw: Dw, command: string, surfaces: readonly Surface[], saved: string): string {
   const names = surfaces.map((surface) => SURFACES[surface].name).join(' and ')
   const verb = surfaces.length > 1 ? 'are' : 'is'
-  return `${command}: ${names} ${verb} OFF in the user's settings: ${saved}. ${INSTEAD}${surfaces.includes('note') ? EXCEPT_FOR_CODE : ''}.`
+  return `${command}: ${names} ${verb} OFF in the user's settings: ${saved}. Fix: ${writeWhere(dw)}, ${NO_ASKING}${surfaces.includes('note') ? EXCEPT_FOR_CODE : ''}.`
 }
 
-/** The switches as `dw go` prints them: `Explainer ON, Note OFF`. */
+/** The switches as `dw go` prints them: `Explainer ON, Note OFF, Annotation ON`. */
 export function surfacesText(dw: Dw): string {
-  const inOrder: Surface[] = ['explainer', 'note']
+  const inOrder: Surface[] = ['explainer', 'note', 'annotation']
   return inOrder
     .map((surface) => `${SURFACES[surface].name} ${surfaceOn(dw, surface) ? 'ON' : 'OFF'}`)
     .join(', ')
@@ -151,8 +172,9 @@ export function sayChangedSurfaces(dw: Dw): void {
     const press = `settings: ${changed.join(', ')} (the user switched ${changed.length > 1 ? 'them' : 'it'})`
     // They want more words now, not at the next section
     const isNoteNew = changed.includes(`${SURFACES.note.name} ON`)
-    if (changed.length > 0)
-      dw.err(`${press}${isNoteNew ? ': put a Note beside what you explain now, and go on with both' : ''}\n`)
+    const goOn = surfaceOn(dw, 'annotation') ? 'go on with both' : 'go on'
+    const beside = isNoteNew ? `: put a Note beside what you explain now, and ${goOn}` : ''
+    if (changed.length > 0) dw.err(`${press}${beside}\n`)
   }
   // The walkthrough's again, also when another command had told it meanwhile
   works(() => replaceFile(file, `${header}\n${now}\n`))

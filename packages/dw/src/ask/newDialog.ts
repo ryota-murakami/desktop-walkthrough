@@ -7,7 +7,7 @@ import { plainNote } from '../note/files.ts'
 import { dialogIsForPage, shownLast } from '../note/shown.ts'
 import { runOnFile } from '../note/steps.ts'
 import { readObject } from '../os/json.ts'
-import { refuseWhenOff } from '../session/surfaces.ts'
+import { refuseWhenOff, writeWhere } from '../session/surfaces.ts'
 import type { DialogArguments, DialogKind } from './arguments.ts'
 import type { NewDialog } from './dialog.ts'
 
@@ -63,7 +63,7 @@ export function checkPlace(kind: DialogKind, { anchor, noAnchor, next, again }: 
 }
 
 /** Refuses options that only a Next dialog takes, and those that it does not take. */
-export function checkNext(kind: DialogKind, asked: DialogArguments): void {
+export function checkNext(dw: Dw, kind: DialogKind, asked: DialogArguments): void {
   const { next, no, ofStep, text, again } = asked
   if (next) {
     if (kind !== 'wait-user') die(`dw ${kind} takes no --next`)
@@ -73,7 +73,7 @@ export function checkNext(kind: DialogKind, asked: DialogArguments): void {
     if (text !== '' && !again) {
       throw new Exit(
         2,
-        "dw wait-user --next takes no text: its words are dw's own. Fix: leave the text out, and write it beside the thing with dw annotate.",
+        `dw wait-user --next takes no text: its words are dw's own. Fix: leave the text out, and ${writeWhere(dw)}.`,
       )
     }
   }
@@ -103,7 +103,7 @@ const TEXT_COLUMNS = 60
  *
  * What it explains goes where the user can switch it off, and what they agree to stands in the Dialog whole.
  */
-export function checkText(kind: DialogKind, text: string): void {
+export function checkText(dw: Dw, kind: DialogKind, text: string): void {
   const columns = columnsOf(text)
   const why = new RegExp(BREAKS, 'u').test(text)
     ? 'a question has one line'
@@ -113,7 +113,7 @@ export function checkText(kind: DialogKind, text: string): void {
   if (why === undefined) return
   throw new Exit(
     2,
-    `dw ${kind}: ${why}. Fix: ask one short thing here, and write what it is about beside it with dw annotate first.`,
+    `dw ${kind}: ${why}. Fix: ask one short thing here, and ${writeWhere(dw, 'what it is about', 'it')} first.`,
   )
 }
 

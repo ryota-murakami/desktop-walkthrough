@@ -64,8 +64,12 @@ export const COMMANDS = {
   // It takes no focus, so it needs no demonstration. Inside one it belongs to it, as a Diff page does
   annotate: {
     run: annotate,
-    demonstration: (dw, [option]) =>
-      option !== '--clear' && isFile(path.join(dw.paths.bridge, 'demonstration')) ? 'acts' : 'none',
+    demonstration: (dw, [option]) => {
+      if (option === '--clear' || !isFile(path.join(dw.paths.bridge, 'demonstration'))) return 'none'
+      // Switched off it is refused before the demonstration is renewed for it (issue 380)
+      refuseWhenOff(dw, 'dw annotate', 'annotation')
+      return 'acts'
+    },
   },
   build: { run: build },
   clear: { run: clear, access: endsWalkthrough, demonstration: clearNeeds },

@@ -1059,6 +1059,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             notePanel.switched()
             codePreviews.surfaceSwitched()
             updateDimming()
+        case "annotation.on":
+            annotations.switched()
+            updateDimming()
         case "explain.floating": explainer.applyLevel()
         case "border.performing", "border.width", "border.glowStrength": updateScreenBorder()
         case "bar.flashStrength":

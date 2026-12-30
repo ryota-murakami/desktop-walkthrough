@@ -78,13 +78,16 @@ final class SettingsStore {
         // Its menu applies a layout, the one in effect too, and its last item turns the layout off (issue 75)
         Setting(id: "layout.name", section: "layout", title: "Layout", symbol: "rectangle.topthird.inset.filled",
                 kind: .choice(options: LayoutRule.names), defaultValue: 0, short: "Layout", offTitle: "解除（前の配置に戻す）"),
-        // The two surfaces with text to read (issue 354). `dw` reads both before it shows anything
+        // The three surfaces that explain (issues 354 and 380). `dw` reads them before it shows anything
         // (`SURFACES` in packages/dw/src/session/surfaces.ts holds the same ids and defaults)
         Setting(id: "explain.on", section: "explain", title: "Explainer", symbol: "book",
                 kind: .toggle, defaultValue: 1, short: "Explainer"),
         // Off as installed: the words beside each thing are enough, and text to read tires the user
         Setting(id: "note.on", section: "explain", title: "Note", symbol: "note.text",
                 kind: .toggle, defaultValue: 0, short: "Note"),
+        // The words of `dw annotate` alone: a Side answer is what the user asked for, and shows all the same
+        Setting(id: "annotation.on", section: "explain", title: "Annotation", symbol: "text.bubble",
+                kind: .toggle, defaultValue: 1, short: "Annotation"),
         // The switch above is on by the user's 出す to `dw ask --note`, and goes back with the walkthrough
         Setting(id: "note.granted", section: "explain", title: "Note はこの Walkthrough だけ", symbol: "note.text",
                 kind: .toggle, defaultValue: 0, isListed: false),

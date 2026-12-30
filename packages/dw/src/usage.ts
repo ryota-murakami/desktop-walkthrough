@@ -10,7 +10,8 @@ window, a session blocked on a slow command, a HUD nobody could dismiss). Called
 following SKILL.md. The programs it runs are the fixed paths of scripts/tools; window ids, shells and owners
 are read at run time.
 
-Exit 78: the user has switched the surface off in the settings (Explainer, Note): go on with dw annotate.
+Exit 78: the user has switched the surface off in the settings (Explainer, Note, Annotation): the line says what is on
+and where to write instead.
 
 Usage: dw <command> [args]
   doctor                         check agent-desktop install, permissions (the microphone's too, for Spoken question), tools
@@ -48,7 +49,8 @@ Usage: dw <command> [args]
                                  name; [2] after it takes the second), @X,Y,W,H (screen points), @p2.b3 (block 3 of
                                  Explainer page 2), @xX,Y (a pixel of --shot's picture). No demonstration needed; only inside a
                                  demonstration it scrolls another app. Ends when the last words were read: 0, or 1 with
-                                 the targets it could not show, 76 user message, 77 a newer one, 130 Stop.
+                                 the targets it could not show, 76 user message, 77 a newer one, 78 Annotation is OFF,
+                                 130 Stop.
                                  --no-wait: ends once the first one is written
   annotate --near X,Y,W,H "<words>" | annotate --clear
                                  one, beside a rectangle | takes them away (dw step and dw act do too)

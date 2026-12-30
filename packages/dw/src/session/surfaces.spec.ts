@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 
 import { diffOf, pullRequestIsOpen } from '../diff/testing.ts'
+import { dialogWalkthrough } from '../ask/testing.ts'
 import { noteWalkthrough, notesAreShown, plainNoteOf } from '../note/testing.ts'
 import { drawPages, htmlData, listedPages, makePageScratch, report } from '../testing/panel.ts'
 import { eventually, makeScratch, type Scratch } from '../testing/scratch.ts'
@@ -183,7 +184,7 @@ test('dw go names the switches, and the next command says once what the user swi
   const back = await scratch.dw('say', '合計を見ました')
   await endHud(scratch)
   // Assert
-  expect(stdout).toContain('surfaces: Explainer ON, Note OFF\n')
+  expect(stdout).toContain('surfaces: Explainer ON, Note OFF, Annotation ON\n')
   expect(before.stderr).toBe('')
   const told = atOnce.map(({ stderr }) => stderr).join('')
   expect(told.match(/^settings: .*$/gm)).toEqual([
@@ -210,7 +211,7 @@ test('a switch that an earlier version named another way is not said to have bee
   await endHud(scratch)
   // Assert
   expect(stderr).toBe('settings: Explainer ON (the user switched it)\n')
-  expect(told).toBe(`${whose}\nExplainer ON, Note OFF\n`)
+  expect(told).toBe(`${whose}\nExplainer ON, Note OFF, Annotation ON\n`)
 })
 
 // Value: protects=issue 354: a page or a Note that the HUD reported in the moment the user switched it off counts as not shown
@@ -234,4 +235,36 @@ test('a report that comes together with the switch does not count as shown', asy
   const [shownPage, shownNote] = await Promise.all([page.done, note.done])
   // Assert
   expect([shownPage.status, shownNote.status]).toEqual([78, 78])
+})
+
+// Value: protects=issue 380: while the Annotations are OFF no message sends the agent to them, and each names what is ON
+//   fails_when=a Fix line of the Note, the Explainer, a Dialog or a Pause still says dw annotate, or a surface that is OFF
+//   no_claim=what the agent does with the line (skill-eval)
+test.each([
+  [{ 'note.on': 1, 'explain.on': 1 }, 'with dw note'],
+  [
+    { 'note.on': 0, 'explain.on': 1 },
+    'on a page with dw explain if the user chose pages, else in your reply, which the Mirror shows',
+  ],
+  [{ 'note.on': 0, 'explain.on': 0 }, 'in your reply, which the Mirror shows, with one line of dw say'],
+])('with Annotation OFF and %j every Fix line names what is on', async (others, where) => {
+  // Arrange
+  const { scratch } = dialogWalkthrough()
+  switches(scratch, { 'annotation.on': 0, ...others })
+  const refused = [
+    ['annotate', '--near', '1,2,3,4', 'ここです'],
+    ['wait-user', '--next', '読んでください'],
+    ['wait-user', '--read', '読んでください'],
+    ['ask', '一行目\n二行目'],
+    ...(others['note.on'] === 0 ? [['note', '合計を計算する']] : []),
+    ...(others['explain.on'] === 0 ? [['explain', '--show']] : []),
+  ]
+  // Act
+  const said = await Promise.all(refused.map((args) => scratch.dw(...args)))
+  // Assert
+  for (const { stderr } of said) {
+    expect(stderr).toContain(where)
+    expect(stderr).not.toContain('dw annotate,')
+    expect(stderr).not.toContain('with dw annotate')
+  }
 })

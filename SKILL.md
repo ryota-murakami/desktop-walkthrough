@@ -25,7 +25,14 @@ Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. 
 | Key display | the keys you send, large for a few seconds | `$DW press`; `$DW keycast` for a key sent another way |
 | Mirror | the conversation, Answers area and Input box | nothing: the bridge fills it |
 
-- **Two switches.** The user switches `Explainer` (ON as installed) and `Note` (OFF as installed) in the settings, at any moment. `$DW go` prints `surfaces: Explainer ON, Note OFF`; after a change the next `$DW` says so once. A command for a surface that is OFF shows nothing and ends with 78: write it with `$DW annotate` and go on. Never ask for a switch. The one question about the Note, `$DW ask --note`, belongs to a Programming Walkthrough. What this manual says of a Note holds only while Note is ON, and what it says of pages only when the user chose them.
+- **Three switches.** The user switches `Explainer` (ON as installed), `Note` (OFF as installed) and `Annotation` (ON as installed) in the settings, at any moment. `$DW go` prints `surfaces: Explainer ON, Note OFF, Annotation ON`; after a change the next `$DW` says so once. A command for a surface that is OFF shows nothing and ends with 78: write it with `$DW annotate` and go on. Never ask for a switch, and do not speak of it. The one question about the Note, `$DW ask --note`, belongs to a Programming Walkthrough. What this manual says of a Note holds only while Note is ON, and what it says of pages only when the user chose them.
+- **With Annotation OFF** every `$DW annotate` of this manual, for an explanation, a reply or what a Dialog is about, becomes the first of these that holds. You go on from section to section all the same.
+
+  | When | Write it |
+  | --- | --- |
+  | Note is ON | in a Note beside the thing: `$DW note` |
+  | Explainer is ON and the user chose pages | on a page: `$DW explain` |
+  | else | as text of your reply, which the Mirror shows, with one `$DW say` that says where to look |
 - **Whose turn.** During a demonstration the bar shows `Claude using Mac` or the compact mark, a blue border and 停止. You drive the Mac and the user watches. At every other time the Mac is the user's. Read, prepare, answer on the HUD and use background CLIs, APIs and MCP tools. Leave the pointer, keyboard focus, frontmost app and Space alone.
 - **Spaces.** Every surface but the bar and the screen border stays on the Space where it opened: chain `$DW front <window> &&` with `$DW explain` / `$DW note` so they land on the app's Space.
 - **Reading marks.** The user marks blocks and notes as read. Read `$DW explain --progress` (and `wait-user`'s `📖 page N: x/y` line) before asking what was read; never require marks to proceed.
@@ -153,7 +160,7 @@ The exit status is the answer, of these commands and of every `dw` command that 
 | 76 | the HUD queued a message | Check `bridge/errors.txt` if it did not arrive. Answer first. Keep the Dialog open. Defer any demonstration, even code selection. Resume with `$DW wait-user --wait` or `$DW ask --wait`, and give one that carried a step its `--then …` again. If 次へ answered first (`✅ 次へ`, then `Fix: 次へ closed its Dialog`), none is left: answer, then run the step yourself. |
 | 2 | the command was refused and nobody was asked | correct it by its `Fix:` line |
 | 77 | the Dialog of the wait is gone: another `dw go`, `dw end`, `dw act` or a newer one took its place, or it was answered while nobody waited | do not wait for it again; a press then comes as a message: read it, else go on from what the HUD shows now |
-| 78 | the user has the Explainer or the Note switched OFF | ask for nothing: write it with `$DW annotate` and go on. The output says what was kept |
+| 78 | the user has the surface switched OFF (Explainer, Note, Annotation) | ask for nothing: write it where the output says and go on. It also says what was kept |
 | 130 | the user pressed stop | do nothing more; wait for their message |
 | 3 | the HUD is closed | ask in the chat |
 

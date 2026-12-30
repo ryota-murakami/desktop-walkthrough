@@ -364,7 +364,9 @@ export async function confirmPage(dw: Dw, page: PublishedPage): Promise<number> 
   if (!report && !surfaceOn(dw, 'explainer')) {
     // Without a Record the page lies in the panel alone, and comes up there with the switch
     const where = record === undefined ? 'kept in the panel' : 'saved in the Record'
-    dw.err(`${offLine('dw explain', ['explainer'], `page ${number} is ${where} and is not on the screen`)}\n`)
+    dw.err(
+      `${offLine(dw, 'dw explain', ['explainer'], `page ${number} is ${where} and is not on the screen`)}\n`,
+    )
     return SURFACE_OFF
   }
   if (!report) {

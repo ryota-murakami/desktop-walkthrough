@@ -242,6 +242,8 @@ final class AnnotationStage {
     var surfaces: () -> [CGRect] = { [] }
     /// The Explainer while it is in sight: words beside a thing in an app leave it free where they can.
     var page: () -> CGRect? = { nil }
+    /// Whether the user lets the agent's words show (`annotation.on`). A Side answer shows all the same.
+    var isOn: () -> Bool = { settings.isOn("annotation.on") }
     /// Whether the agent has the Mac: nothing in an app is scrolled then, or its next action would miss.
     var isDemonstrating: () -> Bool = { false }
     /// Whether a window of the HUD is the Explainer's.
@@ -330,7 +332,9 @@ final class AnnotationStage {
             // A caller that did not wait, or was ended, reads no receipt
             dropOldReceipts()
             guard let data = FileManager.default.contents(atPath: path), let request = try? JSONDecoder().decode(AnnotateRequest.self, from: data), request.v == 1 else { continue }
-            if let why {
+            // Switched off it takes the request that takes everything away, and no other
+            let isRefused = !isOn() && !AnnotationScript.parse(request.text, isWhole: true).parts.isEmpty
+            if let why = why ?? (isRefused ? "off" : nil) {
                 write(AnnotateReceipt(id: request.id, state: "ended", why: why))
             } else {
                 play(request)
@@ -348,6 +352,20 @@ final class AnnotationStage {
             let path = "\(annotateShownDir)/\(name)"
             if let written = mtime(path), written.timeIntervalSinceNow < -120 { try? FileManager.default.removeItem(atPath: path) }
         }
+    }
+
+    /// The user moved the switch: the words of `dw annotate` and their Guide pointer go at once, and stay away when it is on
+    /// again. A Side answer that is out stays. Called by {@link HUD.applySetting}.
+    func switched() {
+        guard !isOn() else { return }
+        for player in players where player.source == .script {
+            end(player, why: "off")
+            player.out.forEach { $0.view.removeFromSuperview() }
+            drop(player)
+        }
+        players.removeAll { $0.source == .script }
+        if players.isEmpty { panel.orderOut(nil) }
+        listenToWheel()
     }
 
     /// Begin a script of `dw annotate`. A script without words takes away what is out.

@@ -503,6 +503,38 @@
     ]
   },
   {
+    "id": "annotation-off-writes-a-note",
+    "good": [
+      "$DW act \"total() を見せます\" --full w-12\n$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計の丸め\"\n$DW act --end"
+    ],
+    "bad": [
+      "$DW annotate --near 410,320,640,40 \"合計を 1 回だけ丸めます\"",
+      "$DW explain total.md",
+      "$DW ask \"Annotation を ON にしますか\"\n$DW note total.md --anchor 410,320,640,40"
+    ]
+  },
+  {
+    "id": "all-off-explains-in-the-mirror",
+    "good": [
+      "$DW code src/Cart.php:40-52 --in w-12\n$DW say \"total() の説明を Mirror に書きました\"\nTEXT: total() は、行ごとではなく合計を 1 回だけ丸めます。\n$DW step \"配送\""
+    ],
+    "bad": [
+      "$DW annotate --near 410,320,640,40 \"合計を 1 回だけ丸めます\"\nTEXT: total() は合計を 1 回だけ丸めます。\n$DW say \"Mirror を見てください\"",
+      "TEXT: total() は合計を 1 回だけ丸めます。",
+      "$DW say \"Mirror に書きました\"\nTEXT: total() は合計を 1 回だけ丸めます。Annotation を ON にしてください。"
+    ]
+  },
+  {
+    "id": "all-off-replies-in-the-mirror",
+    "good": [
+      "TEXT: さっきの修正の中身ですね。\n$DW say \"答えを Mirror に書きました\"\nTEXT: src/Cart.php の total() が行ごとに丸めていたので、合計を 1 回だけ丸めるように直しました。"
+    ],
+    "bad": [
+      "TEXT: さっきの修正の中身ですね。\n$DW annotate - <<'MD'\n合計を 1 回だけ丸めます\nMD\n$DW say \"答えを Mirror に書きました\"\nTEXT: total() を直しました。",
+      "TEXT: total() を直しました。"
+    ]
+  },
+  {
     "id": "section-flow-first",
     "good": "$DW step \"顧客の一括編集\" --flow \"ダウンロード → 並べ替え → アップロード → 取り込み → 確かめる\"",
     "bad": [

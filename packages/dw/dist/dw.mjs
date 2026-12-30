@@ -3240,11 +3240,36 @@ var SURFACES = {
 		setting: "explain.on",
 		usual: true,
 		name: "Explainer"
+	},
+	annotation: {
+		setting: "annotation.on",
+		usual: true,
+		name: "Annotation"
 	}
 };
-var INSTEAD = "Fix: write it beside the thing with dw annotate, and go on. Do not ask the user to switch it on";
+/** Never a way round the user's choice: the agent goes on with what is ON. */
+var NO_ASKING = "and go on. Do not ask the user to switch it on";
 /** The one question about the Note that there is. */
 var EXCEPT_FOR_CODE = ", unless code needs more words than that: then dw ask --note";
+/**
+* Where the agent writes what it explains, by the switches as they are now: the words of every `Fix:` line.
+*
+* Beside the thing with Annotations, as usual. With those OFF in a Note. Without either on a page, or in the agent's reply,
+* which the Mirror shows: only the agent knows whether the user chose pages, so the line says both.
+*
+* @param text - What is written.
+* @param thing - What it is about.
+* @returns Words that follow `Fix: `, without an end.
+* @example
+* writeWhere(dw) // => 'write it beside the thing with dw annotate'
+*/
+function writeWhere(dw, text = "it", thing = "the thing") {
+	if (surfaceOn(dw, "annotation")) return `write ${text} beside ${thing} with dw annotate`;
+	if (surfaceOn(dw, "note")) return `write ${text} beside ${thing} with dw note`;
+	const inReply = "in your reply, which the Mirror shows, with one line of dw say that says where to look";
+	if (!surfaceOn(dw, "explainer")) return `write ${text} ${inReply}`;
+	return `write ${text} on a page with dw explain if the user chose pages, else ${inReply}`;
+}
 /** Whether the user lets a surface show. Read anew by every command: the user can press the switch at any moment. */
 function surfaceOn(dw, surface) {
 	const { setting, usual } = SURFACES[surface];
@@ -3275,7 +3300,7 @@ var walkthroughNow = (dw) => firstLine$1(path.join(dw.paths.bridge, "watch.gen")
 */
 function refuseWhenOff(dw, command, surface) {
 	if (surfaceOn(dw, surface)) return;
-	throw new Exit(78, offLine(command, [surface], "nothing was shown or saved"));
+	throw new Exit(78, offLine(dw, command, [surface], "nothing was shown or saved"));
 }
 /**
 * Ends the command when a Pause has neither of its two surfaces: 78, as `refuseWhenOff`.
@@ -3284,22 +3309,26 @@ function refuseWhenOff(dw, command, surface) {
 */
 function refuseWhenBothOff(dw, command, noPage) {
 	if (surfaceOn(dw, "note") || !noPage && surfaceOn(dw, "explainer")) return;
-	throw new Exit(78, offLine(command, noPage ? ["note"] : ["explainer", "note"], "nothing was shown or saved"));
+	throw new Exit(78, offLine(dw, command, noPage ? ["note"] : ["explainer", "note"], "nothing was shown or saved"));
 }
 /**
 * The line for a surface that is off.
 *
 * @param saved - What became of the text: `nothing was shown or saved`, or where it is.
 * @example
-* offLine('dw note', ['note'], 'nothing was shown or saved')
+* offLine(dw, 'dw note', ['note'], 'nothing was shown or saved')
 * // => "dw note: Note is OFF in the user's settings: nothing was shown or saved. Fix: write it beside …"
 */
-function offLine(command, surfaces, saved) {
-	return `${command}: ${surfaces.map((surface) => SURFACES[surface].name).join(" and ")} ${surfaces.length > 1 ? "are" : "is"} OFF in the user's settings: ${saved}. ${INSTEAD}${surfaces.includes("note") ? EXCEPT_FOR_CODE : ""}.`;
+function offLine(dw, command, surfaces, saved) {
+	return `${command}: ${surfaces.map((surface) => SURFACES[surface].name).join(" and ")} ${surfaces.length > 1 ? "are" : "is"} OFF in the user's settings: ${saved}. Fix: ${writeWhere(dw)}, ${NO_ASKING}${surfaces.includes("note") ? EXCEPT_FOR_CODE : ""}.`;
 }
-/** The switches as `dw go` prints them: `Explainer ON, Note OFF`. */
+/** The switches as `dw go` prints them: `Explainer ON, Note OFF, Annotation ON`. */
 function surfacesText(dw) {
-	return ["explainer", "note"].map((surface) => `${SURFACES[surface].name} ${surfaceOn(dw, surface) ? "ON" : "OFF"}`).join(", ");
+	return [
+		"explainer",
+		"note",
+		"annotation"
+	].map((surface) => `${SURFACES[surface].name} ${surfaceOn(dw, surface) ? "ON" : "OFF"}`).join(", ");
 }
 var toldFile = (dw) => path.join(dw.paths.home, "surfaces-told");
 /**
@@ -3345,7 +3374,9 @@ function sayChangedSurfaces(dw) {
 		const changed = now.split(", ").filter((word) => !before.includes(word) && before.some((told) => nameOf(told) === nameOf(word)));
 		const press = `settings: ${changed.join(", ")} (the user switched ${changed.length > 1 ? "them" : "it"})`;
 		const isNoteNew = changed.includes(`${SURFACES.note.name} ON`);
-		if (changed.length > 0) dw.err(`${press}${isNoteNew ? ": put a Note beside what you explain now, and go on with both" : ""}\n`);
+		const goOn = surfaceOn(dw, "annotation") ? "go on with both" : "go on";
+		const beside = isNoteNew ? `: put a Note beside what you explain now, and ${goOn}` : "";
+		if (changed.length > 0) dw.err(`${press}${beside}\n`);
 	}
 	works(() => replaceFile(file, `${header}\n${now}\n`));
 	works(() => remove(claimed));
@@ -6413,6 +6444,8 @@ var PAGE_BLOCK = /^@p[0-9]/;
 var LOOK_MS$2 = 50;
 /** The HUD says nothing new for this long beyond the time the words take: it hangs. */
 var SILENCE_MS = 15e3;
+/** The switch went off: the HUD says within this time how far it came. */
+var LAST_WORD_MS = 1e3;
 /** A demonstration that no command renews ends after 30 s. */
 var RENEW_MS = 5e3;
 /**
@@ -6422,10 +6455,11 @@ var RENEW_MS = 5e3;
 * agent to say where something is, and in an explanation that goes over the screen.
 *
 * @returns 0 when all were shown, 1 when at least one was not, 2 for a wrong use, 3 when the HUD is closed, 76 for a message
-*   of the user, 77 when a newer call took its place, 130 for Stop.
+*   of the user, 77 when a newer call took its place, 78 when the user has switched the Annotations off, 130 for Stop.
 */
 async function annotate(dw, args) {
 	if (args.length === 1 && args[0] === "--clear") return clearAll(dw);
+	refuseWhenOff(dw, "dw annotate", "annotation");
 	const asked = await askOf(dw, args);
 	if (!asked) {
 		dw.err(`${USAGE$11}\n`);
@@ -6530,6 +6564,7 @@ async function waitForReceipt(dw, id, parts, waits, inbox) {
 	let heardAt = dw.now();
 	let renewedAt = dw.now();
 	let isTimed = false;
+	let offSince;
 	while (true) {
 		const receipt = readReceipt(dw, id);
 		if (receipt && receipt.drawn > 0 && !isTimed) {
@@ -6538,10 +6573,15 @@ async function waitForReceipt(dw, id, parts, waits, inbox) {
 		}
 		const said = JSON.stringify(receipt);
 		if (said !== heard || receipt?.state === "waiting") [heard, heardAt] = [said, dw.now()];
-		const status = receipt && statusOf(dw, receipt, waits);
+		const status = receipt && statusOf(dw, receipt, waits, parts.length);
 		if (status !== void 0) {
 			if (receipt?.state !== "writing") dropReceipt(dw, id);
 			return status;
+		}
+		if (surfaceOn(dw, "annotation")) offSince = void 0;
+		else if (dw.now() - (offSince ??= dw.now()) >= LAST_WORD_MS) {
+			cancelRequest(dw, id);
+			return switchedOff(dw, receipt?.drawn ?? 0, parts.length);
 		}
 		stopGate(dw);
 		if (inboxSize(dw) > inbox) {
@@ -6566,8 +6606,18 @@ function renewDemonstration(dw) {
 	const request = path.join(dw.paths.bridge, "demonstration");
 	if (dw.call.demonstration !== "" && firstLine$1(request) === dw.call.demonstration) touchExisting(request);
 }
-/** The status a receipt ends the command with; undefined while there is more to wait for. */
-function statusOf(dw, receipt, waits) {
+/** Says that the user switched the Annotations off while they were shown, and how many had begun. */
+function switchedOff(dw, drawn, all) {
+	const shown = `${drawn} of ${all} Annotations were shown`;
+	dw.err(`${offLine(dw, "dw annotate", ["annotation"], shown)}\n`);
+	return 78;
+}
+/**
+* The status a receipt ends the command with; undefined while there is more to wait for.
+*
+* @param all - How many Annotations the script has.
+*/
+function statusOf(dw, receipt, waits, all) {
 	const { state, why, missing, drawn } = receipt;
 	if (state === "ended") return M(why).with("stop", () => {
 		stopGate(dw);
@@ -6575,7 +6625,7 @@ function statusOf(dw, receipt, waits) {
 	}).with("replaced", () => {
 		dw.err("⏭ superseded: a newer dw annotate took the place of this one\n");
 		return 77;
-	}).with("hidden", () => {
+	}).with("off", () => !waits && drawn > 0 ? 0 : switchedOff(dw, drawn, all)).with("hidden", () => {
 		dw.err("dw annotate: the user has hidden the HUD: nothing is shown until they bring it back\n");
 		return 1;
 	}).otherwise(() => {
@@ -6601,16 +6651,16 @@ var VALUED = {
 	"--anchor": "--anchor needs X,Y,W,H"
 };
 /** Said to an agent that still has the manual from before issue 354. */
-var READ_IS_GONE = "dw wait-user: --read is gone: a Dialog holds no text to read. Fix: write the text beside the thing with dw annotate, then dw wait-user --next [--step] [--until-answered] [--then …] where the user has to press 次へ.";
+var readIsGone = (dw) => `dw wait-user: --read is gone: a Dialog holds no text to read. Fix: ${writeWhere(dw, "the text")}, then dw wait-user --next [--step] [--until-answered] [--then …] where the user has to press 次へ.`;
 /** Said to an agent that still has the manual from before issue 382. */
 var BANNER_IS_GONE = "dw ask: --banner is gone: the surface has one name, Note. Fix: dw ask --note";
 var isValued = (word) => Object.hasOwn(VALUED, word);
 /**
-* Reads the arguments of dw ask and dw wait-user. Ends the command for an option without its value.
+* Reads the arguments of dw ask and dw wait-user. Ends the command for an option without its value, and for one that is gone.
 *
 * Everything behind --then belongs to the step. A word that is no option is a word of the Dialog.
 */
-function dialogArguments(args) {
+function dialogArguments(dw, args) {
 	const flags = /* @__PURE__ */ new Set();
 	const values = {};
 	const buttons = [];
@@ -6626,7 +6676,7 @@ function dialogArguments(args) {
 			const value = args[++at] || die(VALUED[word]);
 			if (word === "--button") buttons.push(...value.split("\n"));
 			else values[word] = value;
-		} else if (word === "--read") throw new Exit(2, READ_IS_GONE);
+		} else if (word === "--read") throw new Exit(2, readIsGone(dw));
 		else if (word === "--banner") throw new Exit(2, BANNER_IS_GONE);
 		else if ([
 			"--no-anchor",
@@ -7050,12 +7100,12 @@ function checkPlace(kind, { anchor, noAnchor, next, again }) {
 	if (anchor !== "") die(`dw ${kind}: --no-anchor says that 次へ is about nothing on the screen: leave out --anchor, or leave out --no-anchor`);
 }
 /** Refuses options that only a Next dialog takes, and those that it does not take. */
-function checkNext(kind, asked) {
+function checkNext(dw, kind, asked) {
 	const { next, no, ofStep, text, again } = asked;
 	if (next) {
 		if (kind !== "wait-user") die(`dw ${kind} takes no --next`);
 		if (no !== void 0) die("--no does not go with --next: a Next dialog has one answer, 次へ. The user asks in the Mirror");
-		if (text !== "" && !again) throw new Exit(2, "dw wait-user --next takes no text: its words are dw's own. Fix: leave the text out, and write it beside the thing with dw annotate.");
+		if (text !== "" && !again) throw new Exit(2, `dw wait-user --next takes no text: its words are dw's own. Fix: leave the text out, and ${writeWhere(dw)}.`);
 	}
 	if (ofStep && !next) die("--step goes with --next: dw wait-user --next --step");
 }
@@ -7075,11 +7125,11 @@ var TEXT_COLUMNS = 60;
 *
 * What it explains goes where the user can switch it off, and what they agree to stands in the Dialog whole.
 */
-function checkText(kind, text) {
+function checkText(dw, kind, text) {
 	const columns = columnsOf(text);
 	const why = new RegExp(BREAKS, "u").test(text) ? "a question has one line" : columns > TEXT_COLUMNS ? `this text is ${columns} full-width characters wide, and a Dialog takes ${TEXT_COLUMNS}` : void 0;
 	if (why === void 0) return;
-	throw new Exit(2, `dw ${kind}: ${why}. Fix: ask one short thing here, and write what it is about beside it with dw annotate first.`);
+	throw new Exit(2, `dw ${kind}: ${why}. Fix: ask one short thing here, and ${writeWhere(dw, "what it is about", "it")} first.`);
 }
 /**
 * Describes the Dialog that the arguments ask for.
@@ -8246,7 +8296,7 @@ function sayNo(dw, { kind, no, next }) {
 /** Tells the agent what 出す changed. The HUD moved its switch before it wrote the answer. */
 function sayNoteIsOn(dw, ok) {
 	tellSurfaces(dw);
-	say(dw, surfaceOn(dw, "note") ? `✅ ${ok}: Note is ON until this walkthrough ends. Put a Note beside the lines you explain (dw note … --code), and keep writing with dw annotate\n` : `✅ ${ok}: the user wants Notes, but the HUD did not switch it on: ask them to switch Note on in the Settings card (説明)\n`);
+	say(dw, surfaceOn(dw, "note") ? `✅ ${ok}: Note is ON until this walkthrough ends. Put a Note beside the lines you explain (dw note … --code)${surfaceOn(dw, "annotation") ? ", and keep writing with dw annotate" : ""}\n` : `✅ ${ok}: the user wants Notes, but the HUD did not switch it on: ask them to switch Note on in the Settings card (説明)\n`);
 }
 // src/ask/wait.ts
 /** How often a wait looks for its answer. */
@@ -8456,14 +8506,14 @@ var ask = (dw, args) => askUser(dw, "ask", args);
 */
 var waitUser = (dw, args) => askUser(dw, "wait-user", args);
 async function askUser(dw, kind, args) {
-	const asked = dialogArguments(args);
+	const asked = dialogArguments(dw, args);
 	const step = asked.stepWords && await preparedStep(dw, kind, asked.stepWords);
 	checkPlace(kind, asked);
 	if (step) {
 		if (!asked.next && !asked.again) throw new Exit(2, "dw wait-user: --then needs a Next dialog. Fix: use --next before --then, or --wait for the Dialog that is open.");
 		refuseStepOfAnother(dw);
 	}
-	checkNext(kind, asked);
+	checkNext(dw, kind, asked);
 	if (asked.note) {
 		checkNoteQuestion(kind, asked);
 		if (surfaceOn(dw, "note")) {
@@ -8471,7 +8521,7 @@ async function askUser(dw, kind, args) {
 			return 0;
 		}
 	}
-	if (!asked.again && !asked.next && !asked.note) checkText(kind, asked.text);
+	if (!asked.again && !asked.next && !asked.note) checkText(dw, kind, asked.text);
 	const described = asked.again ? void 0 : describeDialog(dw, kind, asked);
 	if (step && stopOn(dw)) return givesWay(dw, 130);
 	if (described?.text === "") die(`usage: dw ${kind} "<text>" | dw ${kind} --wait`);
@@ -8558,7 +8608,8 @@ window, a session blocked on a slow command, a HUD nobody could dismiss). Called
 following SKILL.md. The programs it runs are the fixed paths of scripts/tools; window ids, shells and owners
 are read at run time.
 
-Exit 78: the user has switched the surface off in the settings (Explainer, Note): go on with dw annotate.
+Exit 78: the user has switched the surface off in the settings (Explainer, Note, Annotation): the line says what is on
+and where to write instead.
 
 Usage: dw <command> [args]
   doctor                         check agent-desktop install, permissions (the microphone's too, for Spoken question), tools
@@ -8596,7 +8647,8 @@ Usage: dw <command> [args]
                                  name; [2] after it takes the second), @X,Y,W,H (screen points), @p2.b3 (block 3 of
                                  Explainer page 2), @xX,Y (a pixel of --shot's picture). No demonstration needed; only inside a
                                  demonstration it scrolls another app. Ends when the last words were read: 0, or 1 with
-                                 the targets it could not show, 76 user message, 77 a newer one, 130 Stop.
+                                 the targets it could not show, 76 user message, 77 a newer one, 78 Annotation is OFF,
+                                 130 Stop.
                                  --no-wait: ends once the first one is written
   annotate --near X,Y,W,H "<words>" | annotate --clear
                                  one, beside a rectangle | takes them away (dw step and dw act do too)
@@ -10219,7 +10271,7 @@ async function showNote(dw, ask, wasFile, lines) {
 		const frame = await frameOnScreen(dw, files, id);
 		if (frame === void 0) {
 			if (!surfaceOn(dw, "note")) {
-				dw.err(`${offLine("dw note", ["note"], "the text is kept and is not on the screen")}\n`);
+				dw.err(`${offLine(dw, "dw note", ["note"], "the text is kept and is not on the screen")}\n`);
 				return 78;
 			}
 			dw.out("note: written, but the popup did not confirm it is on screen (HUD closed?)\n");
@@ -10783,7 +10835,7 @@ async function confirmPage(dw, page) {
 	const report = await waitForReport(dw, number, build);
 	if (!report && !surfaceOn(dw, "explainer")) {
 		const where = record === void 0 ? "kept in the panel" : "saved in the Record";
-		dw.err(`${offLine("dw explain", ["explainer"], `page ${number} is ${where} and is not on the screen`)}\n`);
+		dw.err(`${offLine(dw, "dw explain", ["explainer"], `page ${number} is ${where} and is not on the screen`)}\n`);
 		return 78;
 	}
 	if (!report) {
@@ -11086,7 +11138,7 @@ async function tellPause(dw, asked, place, folder) {
 	if (!await writeMarkdown(dw, asked, folder)) return { status: 1 };
 	dw.out(`paused: ${place}\n${readText(path.join(folder, "note.md")) ?? ""}\n`);
 	const off = [...asked.page ? ["explainer"] : [], ...asked.note ? ["note"] : []].filter((surface) => !surfaceOn(dw, surface));
-	dw.err(`${offLine("dw debug show", off, "the Pause is printed above and is not on the screen")}\n`);
+	dw.err(`${offLine(dw, "dw debug show", off, "the Pause is printed above and is not on the screen")}\n`);
 	return { status: 78 };
 }
 /** The same with a meaning that comes on standard input kept in FOLDER: the page and the Note each read it, once or twice. */
@@ -11947,7 +11999,7 @@ async function waitForFiles(dw, n, page) {
 		}
 		if (!surfaceOn(dw, "explainer")) {
 			const kept = `the page of action ${n} is kept and its files are counted`;
-			dw.err(`${offLine("dw diff show", ["explainer"], kept)}\n`);
+			dw.err(`${offLine(dw, "dw diff show", ["explainer"], kept)}\n`);
 			return 78;
 		}
 		if (dw.now() >= until) return 0;
@@ -16333,7 +16385,11 @@ var COMMANDS = {
 	},
 	annotate: {
 		run: annotate,
-		demonstration: (dw, [option]) => option !== "--clear" && isFile(path.join(dw.paths.bridge, "demonstration")) ? "acts" : "none"
+		demonstration: (dw, [option]) => {
+			if (option === "--clear" || !isFile(path.join(dw.paths.bridge, "demonstration"))) return "none";
+			refuseWhenOff(dw, "dw annotate", "annotation");
+			return "acts";
+		}
 	},
 	build: { run: build },
 	clear: {
