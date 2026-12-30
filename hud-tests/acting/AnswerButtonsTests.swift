@@ -1,4 +1,4 @@
-// The Status bar's Answer buttons beside the button next to them, the sentence and the notch (W497 to W499, issue 353).
+// The Status bar's Answer buttons beside the button next to them, the sentence and the notch (W497 to W499, issue 353; W527, issue 358).
 // Two questions wait and two Answers are unread, as the Bridge writes them. Run by phaseAnswers.
 import AppKit
 @testable import StatusHUD
@@ -48,7 +48,7 @@ extension ActingCheck {
         return (text, measured(text))
     }
 
-    /// W497 to W499. The bar goes back to where it was, and the questions go with the owner of the next case.
+    /// W497 to W499 and W527. The bar goes back to where it was, and the questions go with the owner of the next case.
     func answerButtonsOnTheBar() {
         let saved = hud.panel.frame, notches = hud.sentenceNotches
         let cursor = "\(bridgeDir)/inbox.offset", delivered = FileManager.default.contents(atPath: cursor)
@@ -203,6 +203,64 @@ extension ActingCheck {
                 }
             }
             hand(false)
+        }
+
+        // Value: protects=issue 358: on a bar narrower than Default Layout's no Answer button and not ⌄ is drawn under the notch: what
+        //   would be goes to its other side, and the sentence ends before it;
+        //   fails_when=準備中 or ⌄ lies under the camera housing with the Dialog button on a bar of 1592.75 pt, as the owner's bar
+        //   is; a button that is clear of the notch moves; or ⌄ counts the room under the notch as the sentence's and then comes
+        //   and goes at each refresh;
+        //   seam=the notch is handed to the HUD, at this Mac's place beside the owner's bar and two narrower ones;
+        //   no_claim=every width and place of the bar (U704), and a real notch
+        report.test("W527", "on a narrower bar the Answer buttons and ⌄ that would lie under the notch stand on its other side, and ⌄ does not flicker") { expect in
+            defer { hand(false) }
+            for (width, notchAt) in [(1592.75, 766.5), (1200, 420), (1000, 300)] {
+                let bar = NSRect(x: saved.minX, y: saved.minY, width: width, height: 33)
+                let notch = NSRect(x: bar.minX + notchAt, y: bar.minY + 1, width: 185, height: 32)
+                hud.sentenceNotches = { [notch] }
+                hud.setBarFrameSilently(bar)
+                hud.layoutBarForHeight()
+                for (preparing, unread) in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 2)] {
+                    for withHand in [false, true] {
+                        // Act
+                        publishAnswers(preparing: preparing, unread: unread, owner: "narrow-\(width)-\(preparing)-\(unread)-\(withHand)")
+                        hand(withHand)
+                        let what = "a bar of \(width) pt, \(preparing) preparing, \(unread) unread, the Dialog button \(withHand)"
+                        // Sentences around the length that needs ⌄, and a long one
+                        let room = hud.sentenceLabel.frame.width
+                        for words in stride(from: room - 260, through: room + 40, by: 20).map({ sentence(of: max($0, 20)).text }) + [String(repeating: "長い文", count: 200)] {
+                            hud.sentenceLabel.stringValue = words
+                            var seen: [Bool] = []
+                            for _ in 0..<6 {
+                                hud.updateSentenceHole()
+                                hud.updateWholeLine()
+                                hud.box.layoutSubtreeIfNeeded()
+                                seen.append(hud.wholeLineButton.isHidden)
+                            }
+                            // Assert
+                            expect.equal(Set(seen.dropFirst()).count, 1, "⌄ stays or stays away: hidden \(seen), \(what), \(words.count) letters")
+                            if hud.wholeLineButton.isHidden { expect.equal(hud.sentenceLabel.sentenceWasCut, false, "a sentence without ⌄ is whole: \(what), \(words.count) letters") }
+                            let shown = hud.answerButtons.arrangedSubviews.filter { !$0.isHidden }
+                            for button in shown {
+                                let place = hud.screenRect(of: button)
+                                expect.isTrue(!ActingRule.underAnyNotch(rect: place, notches: [notch]), found: "\(place) beside the notch from \(notch.minX) to \(notch.maxX)",
+                                              expected: "clear of it by 10 pt: \((button as? NSButton)?.title ?? ""), \(what)")
+                            }
+                            // From the right one to the left one: 6 pt beside each other, or 10 pt left of the notch
+                            var next = hud.screenRect(of: hud.besideAnswers).minX
+                            for button in shown.reversed() {
+                                let place = hud.screenRect(of: button)
+                                expect.isTrue(abs(next - place.maxX - 6) < 0.01 || (abs(notch.minX - 10 - place.maxX) < 0.01 && next > notch.maxX),
+                                              found: "it ends at \(place.maxX), the next one begins at \(next)", expected: "6 pt before it, or 10 pt before the notch at \(notch.minX): \(what)")
+                                next = place.minX
+                            }
+                            if let first = shown.first {
+                                expect.near(Double(hud.screenRect(of: first).minX - hud.screenRect(of: hud.sentenceLabel).maxX), 12, within: 0.01, "from the sentence to the first of them: \(what)")
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -609,7 +609,14 @@ extension HUD {
         ]
         /// The words with their number, which one alone does not need.
         func words(_ text: String, _ count: Int) -> String { text + (count > 1 ? " \(count)" : "") }
-        let long = buttons.filter { $0.count > 0 }.map { AnswerButton.width(of: words($0.title, $0.count)) + answerButtons.spacing }
+        let shown = buttons.filter { $0.count > 0 }
+        let widths = shown.reversed().map { Double(AnswerButton.width(of: words($0.short, $0.count))) } + [Double(Self.wholeLineButtonWidth)]
+        if widths != answerWidths {
+            answerWidths = widths
+            // Beside a notch the slot at the bar's end gives way to them
+            if !sentenceNotches().isEmpty { layoutBarForHeight() }
+        }
+        let long = shown.map { AnswerButton.width(of: words($0.title, $0.count)) + answerButtons.spacing }
         var wide = true
         if !long.isEmpty {
             // The Dialog button may have come or gone in this refresh
@@ -627,6 +634,6 @@ extension HUD {
             }
             if button.isHidden != (count == 0) { button.isHidden = count == 0 }
         }
-        updateAnswersGap()
+        placeAnswerButtons()
     }
 }

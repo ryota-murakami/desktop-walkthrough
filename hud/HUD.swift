@@ -766,8 +766,13 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let answerPreparingButton = AnswerButton()
     let answerArrivedButton = AnswerButton()
     let answerButtons = NSStackView()
-    /// The room between {@link HUD.answerButtons} and the button on their right ({@link HUD.updateAnswersGap}).
+    /// The room between {@link HUD.answerButtons} and the button on their right ({@link HUD.placeAnswerButtons}).
     var answersGap: NSLayoutConstraint?
+    /// Widths of the Answer buttons that show, with their short words, and of ⌄, from the right one to the left one: what
+    /// {@link TrailingSlot.plan} keeps clear of the notch. ⌄ counts while it is hidden too, so that nothing moves as it comes and goes.
+    var answerWidths = [Double(HUD.wholeLineButtonWidth)]
+    /// The room the sentence gets when ⌄ goes, 0 while ⌄ is hidden.
+    var wholeLineRoom: CGFloat = 0
     let wholeLineButton = NSButton()
     let wholeLine = NSPanel(contentRect:.zero, styleMask:[.borderless,.nonactivatingPanel], backing:.buffered,defer:true)
     let wholeLineLabel = NSTextField(wrappingLabelWithString:"")
@@ -1506,14 +1511,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
                                  base: barColor(stopped: m == "stopped"))
             }
         }
-        // A display without a notch does not ask which windows cover the band
-        let notches = sentenceNotches()
-        if notches.isEmpty {
-            sentenceLabel.hole = nil
-        } else {
-            sentenceLabel.hole = NotchBandRule.hole(text: screenRect(of: sentenceLabel), cover: sentenceCover(), hardwareNotches: notches,
-                                            plainOutsideNotch: settings.isOn("bar.plainOutsideNotch"))
-        }
+        updateSentenceHole()
         updateWholeLine()
         settingsButton.isActive = settingsCard.isOpen
         // The Dialog can arrive while typing, several ticks before its line shows. Only the
