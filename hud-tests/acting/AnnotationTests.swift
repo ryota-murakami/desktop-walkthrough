@@ -335,12 +335,13 @@ extension ActingCheck {
             // Act
             self.annotate("many", names.map { "@\"\($0)\"\n\($0) の説明です" }.joined(separator: "\n"))
             pass(0.4)
-            let before = self.blocks.map(\.written)
+            // Read now: once its turn comes, each name is looked for again by itself
+            let before = self.blocks.map(\.written), asked = lock.withLock { searches.sorted { $0.count < $1.count } }
             for _ in names { search.signal() }
             reach(within: 4) { pass(0.02); return self.blocks.first?.written.isEmpty == false }
             let after = self.blocks.map(\.written)
             // Assert
-            expect.equal(lock.withLock { searches.sorted { $0.count < $1.count } }.prefix(2).map { $0 }, [["Row 1"], Array(names.dropFirst())], "the searches")
+            expect.equal(asked, [["Row 1"], Array(names.dropFirst())], "the searches")
             expect.equal(before.filter { !$0.isEmpty }, [], "the words while the others are looked for")
             expect.isTrue("Row 1 の説明です".hasPrefix(after.first ?? "none"), found: "\(after)", expected: "the first words once they are found")
             empty()
