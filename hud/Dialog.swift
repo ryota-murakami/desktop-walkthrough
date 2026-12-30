@@ -160,7 +160,7 @@ struct DialogAnswerOut: Codable {
         return data.withUnsafeBytes { setxattr(file, Self.attribute, $0.baseAddress, data.count, 0, XATTR_NOFOLLOW) } == 0
     }
 
-    /// Put the press on file, whole or not at all. Before anything else of a press changes ({@link HUD.answerDialog}).
+    /// Put the press on file, whole or not at all. Before its question goes ({@link HUD.answerDialog}).
     ///
     /// @returns False when it could not be written: the press did not go then.
     mutating func keep(_ answer: String) -> Bool {
@@ -1074,9 +1074,14 @@ extension HUD {
                                                                 route: .lateAnswer, replacedByAnotherDialog: false)
         // Before the answer is there: the agent's next command reads the switch
         // Also for a Dialog that dw has replaced meanwhile: its answer goes out as a message
-        if let walkthrough = dialog.asksForBannerIn, answer == "ok", !grantBanner(in: walkthrough) {
-            // A yes that switched nothing on is no yes: the Dialog stays, and the bar says that the press did not go
-            return noteNotSent(label)
+        if let walkthrough = dialog.asksForBannerIn {
+            if answer != "ok" {
+                // A yes whose HUD crashed before the press was on file: the user was asked again, and says no
+                endBannerGrant()
+            } else if !grantBanner(in: walkthrough) {
+                // A yes that switched nothing on is no yes: the Dialog stays, and the bar says that the press did not go
+                return noteNotSent(label)
+            }
         }
         /// Not written: the Dialog stays as it was, and the bar says the press did not go.
         func pressDidNotGo() {
@@ -1092,8 +1097,9 @@ extension HUD {
         if let held, held.id != dialogID { DialogHandover.putBack(held, to: dialogPath) }
         let route = DialogNotificationRule.answerRoute(dialogID: dialogID, idInAskJSON: held?.id, waiterAlive: dialogWaiterAlive(for: dialogID))
         if byVoice, route != .answer {
-            if let held, held.id == dialogID { DialogHandover.putBack(held, to: dialogPath) }
+            // The press first: a question with one beside it counts as answered
             unlink(out.pressedPath)
+            if let held, held.id == dialogID { DialogHandover.putBack(held, to: dialogPath) }
             return showVoiceNotice(VoiceRule.notPressed)
         }
         // The Dialog that opens in a replaced Dialog's place is under the pointer whether this press went or not
@@ -1147,6 +1153,12 @@ extension HUD {
     /// before its first refresh, whose {@link HUD.followDialogAnswer} sends them.
     func takeUpPresses() {
         dialog.answersOut = DialogAnswerOut.recovered()
+        // A press by voice is for a waiting dw or for nobody: without one its question stays open
+        dialog.answersOut.removeAll { out in
+            guard out.isPressed, out.byVoice == true, !dialogWaiterAlive(for: out.dialogID) else { return false }
+            unlink(out.pressedPath)
+            return true
+        }
         let answered = Set(dialog.answersOut.map(\.dialogID))
         /// A question goes before its press leaves the file, so one without a press was not answered: it goes back.
         func settle(_ question: HeldDialog) {

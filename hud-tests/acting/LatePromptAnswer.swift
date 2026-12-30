@@ -354,15 +354,18 @@ extension ActingCheck {
             let line = "[HUD] ❓ 進む？ → 「続ける」を押しました"
             /// Leave the press of a crash, with the question where the crash left it, and start again. Gives what the inbox got,
             /// the files of the press, and the question on ask.json.
-            func start(_ id: String, press: String?, question: String?, isSent: Bool = false, waits: Bool = false) -> [String] {
+            ///
+            /// @param asks - The id of the question, when it is not the one that was pressed.
+            func start(_ id: String, press: String?, question: String?, asks: String? = nil, isSent: Bool = false, waits: Bool = false,
+                       byVoice: Bool? = nil) -> [String] {
                 removeAnswerFiles()
                 for path in [dialogPath, dialogHeldPath, dialogWaiterPath] { unlink(path) }
                 if waits { waitAsThisProcess(for: id) }
-                var out = DialogAnswerOut(dialogID: id, label: "続ける", lateMessage: line, journalLine: "続ける")
+                var out = DialogAnswerOut(dialogID: id, label: "続ける", lateMessage: line, journalLine: "続ける", byVoice: byVoice)
                 if let press { _ = out.stage("ok", at: press == "pressed" ? out.pressedPath : out.claimedPath) }
                 let before = inboxTexts().count
                 if isSent { _ = appendedLineEnd(inboxPath, ["text": line, "card": true, "claimID": out.claimID]) }
-                if let question { try? #"{"id":"\#(id)","text":"進む？"}"#.write(toFile: question, atomically: true, encoding: .utf8) }
+                if let question { try? #"{"id":"\#(asks ?? id)","text":"進む？"}"#.write(toFile: question, atomically: true, encoding: .utf8) }
                 hud.takeUpPresses()
                 hud.followDialogAnswer()
                 let left = answerFiles() + [exists(dialogHeldPath) ? "held" : nil, DialogHandover.id(at: dialogPath)].compactMap { $0 }
@@ -377,6 +380,10 @@ extension ActingCheck {
             expect.equal(start("w522-e", press: "pending", question: dialogHeldPath), [line], "claimed for the inbox, which has nothing yet")
             expect.equal(start("w522-f", press: "pending", question: dialogHeldPath, isSent: true), [line], "claimed, and the inbox has it")
             expect.equal(start("w522-g", press: nil, question: dialogHeldPath), ["w522-g"], "a question held with no press goes back")
+            expect.equal(start("w522-h", press: "pressed", question: dialogHeldPath, asks: "w522-new"), [line, "w522-new"], "another question held beside the press goes back")
+            expect.equal(start("w522-i", press: "pressed", question: dialogPath, asks: "w522-new"), [line, "w522-new"], "another question open beside the press stays")
+            expect.equal(start("w522-j", press: "pressed", question: dialogHeldPath, byVoice: true), ["w522-j"], "a press by voice with no dw is none")
+            expect.equal(start("w522-k", press: "pressed", question: dialogHeldPath, waits: true, byVoice: true), ["ask-answer.w522-k"], "with a dw it is one")
             removeAnswerFiles()
             for path in [dialogPath, dialogWaiterPath] { unlink(path) }
         }
