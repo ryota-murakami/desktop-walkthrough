@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { readdirSync, realpathSync, rmSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, test } from 'vitest'
@@ -38,7 +38,7 @@ if (process.env.DW_TEST_WAITS) {
   mkdirSync(process.env.TMPDIR + 'dw-test-1/fat', { recursive: true })
   writeFileSync('${root}/mounted', '/dev/disk9 on ' + process.env.TMPDIR + 'dw-test-1/fat (msdos, local)\\n')
   const renderer = spawn('/bin/sleep', ['61'], { stdio: 'ignore' })
-  writeFileSync('${root}/renderer', String(renderer.pid))
+  writeFileSync('${root}/renderer', renderer.pid + '\\n')
   // Until it is ended, and no longer than the tests run: the signal 0 throws once their process is gone
   setInterval(() => process.kill(${process.pid}, 0), 1000)
 } else process.exitCode = Number(process.env.DW_TEST_STATUS ?? 0)
@@ -126,9 +126,8 @@ await programs().run({ name: 'the inner run', command: '${root}/scripts/handout-
     const endEarly = async (signal: NodeJS.Signals, command: string, args: string[]) => {
       for (const name of ['renderer', 'images', 'mounted']) rmSync(at(name), { force: true })
       const run = startProgram(command, args, { env: { ...env, DW_TEST_WAITS: '1' }, cwd: root })
-      const renderer = Number(
-        await eventually(() => existsSync(at('renderer')) && readFileSync(at('renderer'), 'utf8')),
-      )
+      // The whole line: a look can meet the file before the pid is in it
+      const renderer = Number(await eventually(() => linesIn(at('renderer'))[0]))
       // Ctrl-C goes to the whole process group, TERM to the program alone
       process.kill(signal === 'SIGINT' ? -run.pid : run.pid, signal)
       const { status } = await run.ended

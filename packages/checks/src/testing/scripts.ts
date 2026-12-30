@@ -81,6 +81,8 @@ export async function eventually<Found>(look: () => Found | undefined | false, s
 export const gone = (pid: number): Promise<true> => eventually(() => !isThere(pid))
 
 export function isThere(pid: number): boolean {
+  // The signal 0 to the pid 0 asks this process's own group, which is always there
+  if (!(pid > 0)) throw new Error(`no pid of a process: ${pid}`)
   try {
     process.kill(pid, 0)
     return true

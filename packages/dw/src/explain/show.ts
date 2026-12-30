@@ -399,12 +399,13 @@ export async function waitForReport(
   const files = [reportFile(dw, build), path.join(dw.paths.explain, 'rendered.json')]
   for (let look = 0; look <= 200; look++) {
     if (look > 0) await dw.sleep(50)
-    // Switched off meanwhile: it is not before the user, also when the panel has drawn it
+    const report = files
+      .map((file) => fieldsOf(readJson(file)))
+      .find((one) => one['page'] === number && one['buildId'] === build)
+    // Switched off meanwhile: it is not before the user, also when the panel has drawn it. The switch is read after the
+    // report: read before it, a press between the two would leave a page that counts as shown (issue 377)
     if (!surfaceOn(dw, 'explainer')) return undefined
-    for (const file of files) {
-      const report = fieldsOf(readJson(file))
-      if (report['page'] === number && report['buildId'] === build) return report
-    }
+    if (report) return report
   }
   return undefined
 }

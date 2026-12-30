@@ -261,9 +261,10 @@ TimedOut(c) ==
                    loaded, reported, num, shown, myBuild>>
 
 (* The user switched the Explainer off during the wait (issue 354): each look
-   reads the switch before the reports, and the call ends at once with
-   "page N is saved in the Record and is not on the screen", exit 78, also
-   when a report of its page is there. It writes nothing: the page stays in
+   reads the switch after the reports, so that a press between the two is seen
+   (issue 377), and the call ends at once with "page N is saved in the Record
+   and is not on the screen", exit 78, also when a report of its page is
+   there. It writes nothing: the page stays in
    the panel and in the record. The switch can go off at any moment of the
    wait. It claims nothing about a report, so it loses none (AckSound is
    about exit 3) *)
