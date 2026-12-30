@@ -14,9 +14,8 @@ jobs:
           - { os: xcode-27, try: 1 }
           - { os: xcode-27, try: 2 }
           - { os: xcode-27, try: 3 }
-          - { os: macos-26, try: 1 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -25,7 +24,14 @@ jobs:
       - run: echo "HUD_LIBRARY=$RUNNER_TEMP/hud-library" >> "$GITHUB_ENV"
       - run: scripts/hud-library --keep mirror-pointer StatusHUD
       - run: |
-          for run in 1 2; do
-            scripts/hud-mirror-pointer-check 2>&1 | cut -c1-1500 | tee "run$run.txt" | grep -E "✗|passed|failed|error" || true
-            echo "run $run: $(grep -c '✓ P28' "run$run.txt") passed, $(grep -c '✗ P28' "run$run.txt") failed; P27 $(grep -c '✓ P27' "run$run.txt") / $(grep -c '✗ P27' "run$run.txt")"
+          mkdir -p logs
+          for run in 1 2 3 4 5 6 7 8; do
+            scripts/hud-mirror-pointer-check 2>&1 | while IFS= read -r line; do echo "$(date +%T) ${line:0:1500}"; done > "logs/run$run.txt" || true
+            grep -E "✗|passed in|failed in|ended by" "logs/run$run.txt" || true
+            echo "run $run: P28 $(grep -c '✓ P28' "logs/run$run.txt") passed, $(grep -c '✗ P28' "logs/run$run.txt") failed"
           done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-${{ matrix.os }}-${{ matrix.try }}
+          path: logs

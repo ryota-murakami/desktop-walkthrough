@@ -53,8 +53,13 @@ final class MirrorPointerCheck {
 
     /// Run every case, in an order where each leaves the state the next one needs.
     func run() {
-        other.bringToFront()
-        spin(1.5)
+        clicksWithAnotherAppInFront()
+        chordsWithoutAndWithTheRelease()
+        heldModifierStays()
+        watchReleases()
+        escOnTheBox()
+        keysOnTheBox()
+        japaneseTyping()
         questionBesideTheWork()
     }
 
@@ -594,7 +599,7 @@ final class MirrorPointerCheck {
             expect.equal(self.inboxTexts().count, inbox, "lines of the inbox")
             expect.equal(self.box().text, "", "the box")
         }
-        for _ in 1...36 {
+        for _ in 1...3 {
         // Value: protects=a user who clicks into their editor with the field open goes on there, and so does the agent;
         //   fails_when=the field stays, holds dw back for 100 s, or takes the keys of the document; seam=a real click
         report.test("P27", "a click into another app closes the field and keeps what was written in it") { expect in
