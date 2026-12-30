@@ -660,7 +660,7 @@ final class MirrorPointerCheck {
     /// failed P28 did not tell a field that kept the keyboard from a click that never came (issue 389).
     private func whoHasTheKeyboard(at point: NSPoint) -> String {
         let field = hud.side.field.panel, under = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
-        let windows = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(under)) as? [[String: Any]] ?? []
+        let windows = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(clamping: under)) as? [[String: Any]] ?? []
         let owner = windows.first?[kCGWindowOwnerName as String] as? String ?? "nobody"
         let name = under == hud.mirror.windowNumber ? "the Mirror" : under == field.windowNumber ? "the field" : "window \(under) of \(owner)"
         let key = field.isKeyWindow ? "the field" : hud.mirror.isKeyWindow ? "the Mirror" : NSApp.keyWindow.map { "\(type(of: $0))" } ?? "none"
