@@ -629,11 +629,15 @@ final class MirrorPointerCheck {
             self.hud.side.field.setText("")
             self.hud.toggleQuestionField()
             reach { self.hud.side.field.hasKeyboard }
-            self.hands.click(at: self.pointInBox())
+            let target = self.pointInBox(), before = self.whoHasTheKeyboard(at: target)
+            self.hands.click(at: target)
+            let clicked = self.whoHasTheKeyboard(at: target)
             self.typeKeys([kVK_ANSI_W, kVK_ANSI_H, kVK_ANSI_Y])
             spin(0.5)
-            expect.equal(self.hud.side.field.isOpen, false, "the field open")
-            expect.equal(self.box().text, "why", "the box")
+            // It failed once on CI and the log did not say where the keyboard was (issue 389)
+            let seen = "before the click: \(before); after it: \(clicked); at the end: \(self.whoHasTheKeyboard(at: target)), the box [\(self.box().text)], the field [\(self.hud.side.field.text)]"
+            expect.isTrue(!self.hud.side.field.isOpen, found: "the field is open. \(seen)", expected: "closed by the click")
+            expect.equal(self.box().text, "why", "the box. \(seen)")
             self.leaveDraft("", caret: 0, focused: false)
         }
         hud.side.field.close(keepsText: false)
@@ -641,6 +645,14 @@ final class MirrorPointerCheck {
         hud.annotations.clear(also: true)
         hud.side.sent = nil
         spin(0.3)
+    }
+
+    /// Which window has the keyboard and which one lies under a point, for the line of a case that failed.
+    private func whoHasTheKeyboard(at point: NSPoint) -> String {
+        let field = hud.side.field.panel, under = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        let name = under == hud.mirror.windowNumber ? "the Mirror" : under == field.windowNumber ? "the field" : "window \(under)"
+        let key = field.isKeyWindow ? "the field" : hud.mirror.isKeyWindow ? "the Mirror" : NSApp.keyWindow.map { "\(type(of: $0))" } ?? "none"
+        return "key \(key), under the point \(name), in front \(other.front), the field \(hud.side.field.isOpen ? "open" : "closed")"
     }
 
     /// P29 and P30: `show UI term on hover` under a real pointer (issue 356).
