@@ -7,7 +7,7 @@
 // real keys on it: Return, Shift+Return, Option+Return, a backslash and Return, Esc and a letter (P16), the system's
 // Japanese input method (P19), a conversion done again over committed text (P17) and a phrase confirmed by typing
 // on (P18). There is no P15 here: that id is hud-preview-pointer-check's (issue 84).
-// Issue 374: the bar over the menu bar keeps the clicks on its words (P31, P32).
+// Issue 374: the bar over the menu bar keeps the clicks on its words (P31, P32). Issue 379: a bar let go near the top (P33).
 import AppKit
 import Carbon.HIToolbox
 @testable import StatusHUD
@@ -63,9 +63,10 @@ final class MirrorPointerCheck {
         questionBesideTheWork()
         draftOnTheBar()
         uiTermsUnderAPointer()
-        // The last two move the bar to the top of the screen
+        // The last three move the bar to the top of the screen
         dragThatRests()
         clicksOverTheMenuBar()
+        dragToTheTop()
     }
 
     // MARK: the box
@@ -1028,6 +1029,46 @@ final class MirrorPointerCheck {
             // Assert
             expect.equal(words.contains(place), true, "the icon at \(place) lies under the bar's words \(words)")
             expect.equal(icon.presses, 1, "presses of the icon after one more click, on the bar's words over it")
+        }
+    }
+}
+
+extension MirrorPointerCheck {
+    // MARK: P33
+
+    /// P33: a bar dragged near the top of the screen, or against it, stands at the top (issue 379).
+    func dragToTheTop() {
+        // Value: protects=issue 379, under a real pointer: the bar stands at the top after a drag to 6 pt under it, and after one
+        //   with the pointer against the top of the screen, and stays there;
+        //   fails_when=the window server drags the bar: macOS takes a drag to the menu bar for "Drag windows to menu bar to fill
+        //   screen" (on unless the user switches it off) and puts the bar into the middle of the screen after the release (514 pt
+        //   under the top, macOS 26.5.2); seam=a real drag by the grip; no_claim=the reach of 12 pt (U703)
+        report.test("P33", "a bar dragged by its grip to 6 pt under the top of the screen, or against it, stands at the top once it is let go") { expect in
+            // Arrange
+            let start = self.hud.panel.frame, top = NSScreen.screens.first?.frame.maxY ?? 0
+            defer {
+                self.hud.setBarFrameSilently(start)
+                self.hud.saveBarFrame()
+            }
+            /// Drag the grip from where the bar was at first up to a height, and say where the bar stands then and what is kept.
+            func dragGrip(to height: CGFloat) -> (gap: CGFloat, left: CGFloat, kept: String) {
+                self.hud.setBarFrameSilently(start)
+                spin(0.3)
+                let grip = self.hud.screenRect(of: self.hud.barGrip)
+                self.hands.drag(from: NSPoint(x: grip.midX, y: grip.midY), to: NSPoint(x: grip.midX, y: height), rest: 0.2)
+                let kept = (try? String(contentsOfFile: positionPath, encoding: .utf8)) ?? "none"
+                return (top - self.hud.panel.frame.maxY, self.hud.panel.frame.minX, kept)
+            }
+            let middle = self.hud.screenRect(of: self.hud.barGrip).midY
+            // Act
+            let near = dragGrip(to: middle + top - 6 - start.maxY)
+            let against = dragGrip(to: top - 1)
+            // Assert
+            expect.equal(near.gap, 0, "points under the top after a drag to 6 pt under it")
+            expect.equal(near.kept, "\(start.minX),\(top - start.height)", "hud-position then")
+            expect.equal(against.gap, 0, "points under the top after a drag with the pointer against the top")
+            expect.equal(against.kept, "\(start.minX),\(top - start.height)", "hud-position then")
+            expect.equal([near.left, against.left], [start.minX, start.minX], "the bar's left edge after both")
         }
     }
 }
