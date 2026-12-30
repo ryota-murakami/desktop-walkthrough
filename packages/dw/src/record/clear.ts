@@ -76,7 +76,7 @@ export async function clearRecord(dw: Dw): Promise<Cleared> {
   }
   const place = `pages/${path.basename(archive)}/`
   // The pages are archived and gone: the clear stands without its line
-  if (!journalTo(dw, record, `🧹 解説をすべて消去：${moved} 枚を ${place} に移した`)) {
+  if (!journalTo(dw, record, `🧹 Explainer のページをすべて消去：${moved} 枚を ${place} に移した`)) {
     dw.err(`dw: explain --clear: the journal could not be written; the pages are in ${place}\n`)
   }
   // The rows left do no harm: a page saved again takes its own row. Clearing again, with the pages gone, clears the panel

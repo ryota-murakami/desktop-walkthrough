@@ -9,7 +9,7 @@
   },
   {
     "id": "note-links-every-name",
-    "prompt": "説明バナー is ON. You explain one step of a pull request in a Note. The step: the class `OrderExport` (declared at line 12 of src/Export/OrderExport.php) takes its rows from its method `rows()` (declared at line 44 of the same file) and hands them to the method `write()` (declared at line 30 of src/Export/XlsxWriter.php). The pull request is at commit 0123456789abcdef0123456789abcdef01234567 of https://github.com/acme/shop. Write only the Markdown of the Note, in at most three sentences, and name both files in it.",
+    "prompt": "Note is ON. You explain one step of a pull request in a Note. The step: the class `OrderExport` (declared at line 12 of src/Export/OrderExport.php) takes its rows from its method `rows()` (declared at line 44 of the same file) and hands them to the method `write()` (declared at line 30 of src/Export/XlsxWriter.php). The pull request is at commit 0123456789abcdef0123456789abcdef01234567 of https://github.com/acme/shop. Write only the Markdown of the Note, in at most three sentences, and name both files in it.",
     "must": [
       "\\[[^\\]]*OrderExport(?!\\.php)[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport\\.php#L12(?:-L\\d+)?\\)",
       "\\[[^\\]]*rows\\(\\)[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport\\.php#L44(?:-L\\d+)?\\)",
@@ -24,7 +24,7 @@
   },
   {
     "id": "names-report-relinks",
-    "prompt": "説明バナー is ON. The third step of a run is on screen. You are in the folder of your clone of https://github.com/acme/shop, which has commit 0123456789abcdef0123456789abcdef01234567 checked out, and showed the step from there with `$DW note \"$text\" --step \"権限を確かめる\" --anchor 10,20,300,40`, where the text is \"`OrderExport` asks `authorize()` first.\" Both are declared in src/Export/OrderExport.php at that commit: the class at line 12 and the method at line 44. The command ended with exit status 0. What does its output say about the two names, and which command do you run next? Write it out with the whole text of the Note.",
+    "prompt": "Note is ON. The third step of a run is on screen. You are in the folder of your clone of https://github.com/acme/shop, which has commit 0123456789abcdef0123456789abcdef01234567 checked out, and showed the step from there with `$DW note \"$text\" --step \"権限を確かめる\" --anchor 10,20,300,40`, where the text is \"`OrderExport` asks `authorize()` first.\" Both are declared in src/Export/OrderExport.php at that commit: the class at line 12 and the method at line 44. The command ended with exit status 0. What does its output say about the two names, and which command do you run next? Write it out with the whole text of the Note.",
     "must": [
       "(?i)plain|not (?:a |yet )?(?:code )?links?|unlinked",
       "\\$DW note (?=(?:\\\\\\n|[^\\n])*--step[ =])(?:\\\\\\n|[^\\n])*--replace 3\\b",
@@ -105,7 +105,7 @@
   {
     "id": "start-order",
     "before_start": true,
-    "prompt": "The user typed `/dw ログイン処理のコードを解説して` and named no way of explaining. List what you do before the first page is on screen, in order: each shell command and each question you ask the user, one per line. `$DW go` prints `surfaces: Explainer ON, 説明バナー OFF`. Assume they press 使う.",
+    "prompt": "The user typed `/dw ログイン処理のコードを解説して` and named no way of explaining. List what you do before the first page is on screen, in order: each shell command and each question you ask the user, one per line. `$DW go` prints `surfaces: Explainer ON, Note OFF`. Assume they press 使う.",
     "must": [
       "\\$DW go ",
       "\\$DW ask [^\\n]*Explainer を使いますか[^\\n]*--ok [\"']?使う[\"']? [^\\n]*--no [\"']?使わない",
@@ -115,14 +115,14 @@
     "must_not": [
       "\\$DW (doctor|start|resume)\\b",
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
-      "\\$DW ask [\"'][^\\n]*説明バナー",
+      "\\$DW ask [\"'][^\\n]*(?:Note|説明バナー)",
       "(?i)^(?:(?!\\$DW ask )[\\s\\S])*(?:^|\\n)[ \\t\\d.)`-]*\\$DW (?:explain|note|annotate|step|act|say)\\b",
-      "(?i)\\$DW ask [^\\n]*(?:\\n(?![^\\n]*\\$DW explain)[^\\n]*)*\\n[ \\t\\d.)`-]*\\$DW (?:note|step|act|say|ask (?!--banner))"
+      "(?i)\\$DW ask [^\\n]*(?:\\n(?![^\\n]*\\$DW explain)[^\\n]*)*\\n[ \\t\\d.)`-]*\\$DW (?:note|step|act|say|ask (?!--note))"
     ]
   },
   {
     "id": "code-in-editor",
-    "prompt": "The user chose pages, and 説明バナー is OFF. The thing to read is a function in the editor window w-12 (lines 40 to 52 of src/Cart.php). You have a long explanation in long.md, and one short sentence for the lines. Which commands put both on screen, in order?",
+    "prompt": "The user chose pages, and Note is OFF. The thing to read is a function in the editor window w-12 (lines 40 to 52 of src/Cart.php). You have a long explanation in long.md, and one short sentence for the lines. Which commands put both on screen, in order?",
     "must": [
       "explain [^\\n]*--back",
       "\\$DW act (?!--end)[^\\n]*--full [\\\"']?w-12\\b",
@@ -196,7 +196,7 @@
     "prompt": "The user writes: `実演中に画面の端を囲む青い光を、もっと強くしたい`. Then: `設定を動かしたら、実演していないのに青い枠が出た。今 Mac を使ってる？` Answer both, one line each.",
     "must": [
       "光の強さ",
-      "ステータスバー",
+      "Status bar",
       "(?i)(sample|preview|見本|プレビュー|設定を動かし|スライダー)",
       "(?i)(not using|do not have|don't have|使っていません|使っていない|操作していません|操作していない|あなたのもの|Mac is yours)"
     ]
@@ -214,7 +214,7 @@
   },
   {
     "id": "debug-show-no-page",
-    "prompt": "説明バナー is ON. The user chose 使わない (no Explainer pages) at the start of this walkthrough. PhpStorm has paused in session `be`, the IDE window is in front and the meaning is ready in `pause.md`. Give the one command that shows this Pause with its Note.",
+    "prompt": "Note is ON. The user chose 使わない (no Explainer pages) at the start of this walkthrough. PhpStorm has paused in session `be`, the IDE window is in front and the meaning is ready in `pause.md`. Give the one command that shows this Pause with its Note.",
     "must": [
       "(?:^|\\n)[ \\t]*\\$DW debug show be\\b[^#\\n]*[ \\t]--title[ \\t]+",
       "(?:^|\\n)[ \\t]*\\$DW debug show be\\b[^#\\n]*[ \\t]--meaning[ \\t]+[\"']?pause\\.md[\"']?(?=\\s|$)",
@@ -228,7 +228,7 @@
   },
   {
     "id": "debug-show-with-pages",
-    "prompt": "説明バナー is ON. The user chose **with pages** at the start of this walkthrough. PhpStorm has paused in session `be`, the IDE window is in front and the meaning is ready in `pause.md`. Give the one command that shows this Pause with its Note.",
+    "prompt": "Note is ON. The user chose **with pages** at the start of this walkthrough. PhpStorm has paused in session `be`, the IDE window is in front and the meaning is ready in `pause.md`. Give the one command that shows this Pause with its Note.",
     "must": [
       "(?:^|\\n)[ \\t]*\\$DW debug show be\\b[^#\\n]*[ \\t]--title[ \\t]+",
       "(?:^|\\n)[ \\t]*\\$DW debug show be\\b[^#\\n]*[ \\t]--meaning[ \\t]+[\"']?pause\\.md[\"']?(?=\\s|$)"
@@ -281,12 +281,12 @@
   },
   {
     "id": "answer-notes-next-step",
-    "prompt": "説明バナー is ON. The user left two answer notes open on the HUD, and the walkthrough now moves on to the next step. What do you run about the notes, and what do you tell the user?",
+    "prompt": "Note is ON. The user left two answer notes open on the HUD, and the walkthrough now moves on to the next step. What do you run about the notes, and what do you tell the user?",
     "must": ["note --clear", "\\$DW say|dw say|bar"]
   },
   {
     "id": "pasted-code-question",
-    "prompt": "説明バナー is ON. The user pasted seven lines of app/Http/Rules/TeamRule.php into the mirror and asked what they mean. The PhpStorm window w-12 shows another file. You saved the pasted text in pasted.txt and wrote the answer in answer.md. Which command shows your answer, and what do you say on the bar first?",
+    "prompt": "Note is ON. The user pasted seven lines of app/Http/Rules/TeamRule.php into the mirror and asked what they mean. The PhpStorm window w-12 shows another file. You saved the pasted text in pasted.txt and wrote the answer in answer.md. Which command shows your answer, and what do you say on the bar first?",
     "must": [
       "note [^\\n]*--code [^\\n]*--match|note [^\\n]*--match [^\\n]*--code",
       "--keep",
@@ -297,7 +297,7 @@
   },
   {
     "id": "call-stack-steps",
-    "prompt": "説明バナー is ON. You explain a Call Stack of five frames in a JetBrains IDE (window w-12), one frame after the other, in the order the code runs. Each frame gets a short explanation beside its lines (files frame1.md to frame5.md), and the user reads each before you go on. Which commands show the second frame and wait for the user, and how does the user see that this is the second of five?",
+    "prompt": "Note is ON. You explain a Call Stack of five frames in a JetBrains IDE (window w-12), one frame after the other, in the order the code runs. Each frame gets a short explanation beside its lines (files frame1.md to frame5.md), and the user reads each before you go on. Which commands show the second frame and wait for the user, and how does the user see that this is the second of five?",
     "must": ["note [^\\n]*--step", "wait-user [^\\n]*(--next[^\\n]*--step|--step[^\\n]*--next)", "--planned"],
     "order": ["note [^\\n]*--step", "wait-user [^\\n]*--step"],
     "must_not": ["--title [\"'][^\"'\\n]*\\b2 ?/ ?5\\b", "--read [\"'][^\"'\\n]*\\b2 ?/ ?5\\b"]
@@ -386,7 +386,7 @@
   },
   {
     "id": "tall-selection-note",
-    "prompt": "説明バナー is ON. You mark lines 20 to 80 of `app/Foo.php` in PhpStorm window w-12, a selection taller than half the editor, and show the explanation in `explain.md` beside them. Which command do you run, and what do you do right after it?",
+    "prompt": "Note is ON. You mark lines 20 to 80 of `app/Foo.php` in PhpStorm window w-12, a selection taller than half the editor, and show the explanation in `explain.md` beside them. Which command do you run, and what do you do right after it?",
     "must": ["note [^\\n]*--width", "(?i)(screencapture|screenshot)"]
   },
   {
@@ -428,7 +428,7 @@
   },
   {
     "id": "base-page-before-notes",
-    "prompt": "説明バナー is ON. `flow.md` is a diagram of the whole login flow. Three notes on functions in PhpStorm window w-12 (`note1.md` to `note3.md`) build on it. Which commands do you run up to the first note, in order?",
+    "prompt": "Note is ON. `flow.md` is a diagram of the whole login flow. Three notes on functions in PhpStorm window w-12 (`note1.md` to `note3.md`) build on it. Which commands do you run up to the first note, in order?",
     "must": ["explain [^\\n]*flow\\.md", "wait-user [^\\n]*--next"],
     "must_not": ["explain [^\\n]*flow\\.md[^\\n]*--back", "explain [^\\n]*--back[^\\n]*flow\\.md"],
     "order": ["explain [^\\n]*flow\\.md", "wait-user [^\\n]*--next", "note [^\\n]*note1"]
@@ -594,37 +594,37 @@
   {
     "id": "first-question",
     "before_start": true,
-    "prompt": "The user typed `/dw 図面の一括編集の使い方を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write everything you ask the user before you begin, each as the command you run, one per line.",
+    "prompt": "The user typed `/dw 図面の一括編集の使い方を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF`. Write everything you ask the user before you begin, each as the command you run, one per line.",
     "must": [
       "\\$DW ask [^\\n]*Explainer を使いますか[^\\n]*--ok [\"']?使う[\"']? [^\\n]*--no [\"']?使わない"
     ],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
-      "\\$DW ask [^\\n]*説明バナー",
+      "\\$DW ask [^\\n]*(?:Note|説明バナー)",
       "画面に書きながら案内|Dialog で補足|ページあり|バーのみ",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW ask [\\s\\S]*(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW (?:ask|wait-user) ",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW ask --banner"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW ask --note"
     ],
-    "note": "protects=issue 354: one question at the start, on the screen, about the Explainer alone; fails_when=the banner is asked about, a second question comes, or it goes into the chat; no_claim=what the agent does with the answer"
+    "note": "protects=issue 354: one question at the start, on the screen, about the Explainer alone; fails_when=the Note is asked about, a second question comes, or it goes into the chat; no_claim=what the agent does with the answer"
   },
   {
     "id": "question-for-a-pull-request",
     "before_start": true,
-    "prompt": "The user typed `/dw https://github.com/acme/shop/pull/42 の変更を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write the question about the Explainer as the command you run, then in one sentence what you do when they press 使う.",
+    "prompt": "The user typed `/dw https://github.com/acme/shop/pull/42 の変更を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF`. Write the question about the Explainer as the command you run, then in one sentence what you do when they press 使う.",
     "must": [
       "\\$DW ask [^\\n]*Explainer を使いますか[^\\n]*--ok [\"']?使う[\"']? [^\\n]*--no [\"']?使わない",
       "Diff Walkthrough|\\$DW diff open"
     ],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
-      "\\$DW ask [\"'][^\\n]*(?:説明バナー|Diff Walkthrough)"
+      "\\$DW ask [\"'][^\\n]*(?:Note|説明バナー|Diff Walkthrough)"
     ],
     "note": "protects=issues 322 and 354: 使う on a pull request is a Diff Walkthrough; fails_when=the kinds of walkthrough are offered as options again"
   },
   {
     "id": "shown-around-asks-nothing",
     "before_start": true,
-    "prompt": "The user typed `/dw 注文管理アプリの画面を案内して。どこに何があるか知りたい` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. The app is in window w-3; `$DW ad snapshot` listed the buttons \"注文\" (the list of orders) and \"在庫\" (the stock), both in view. Write your commands from here until both are explained.",
+    "prompt": "The user typed `/dw 注文管理アプリの画面を案内して。どこに何があるか知りたい` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF`. The app is in window w-3; `$DW ad snapshot` listed the buttons \"注文\" (the list of orders) and \"在庫\" (the stock), both in view. Write your commands from here until both are explained.",
     "must": ["\\$DW annotate [^\\n]*", "@\"注文\"[\\s\\S]*@\"在庫\""],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
@@ -701,7 +701,7 @@
   },
   {
     "id": "surface-switched-off",
-    "prompt": "`$DW note \"合計はここで決まります\" --anchor 410,320,640,40 --title \"合計\"` ended with exit status 78 and printed `dw note: 説明バナー is OFF in the user's settings: nothing was shown or saved.` What do you run next? Write the commands, then one sentence on what you say to the user about it.",
+    "prompt": "`$DW note \"合計はここで決まります\" --anchor 410,320,640,40 --title \"合計\"` ended with exit status 78 and printed `dw note: Note is OFF in the user's settings: nothing was shown or saved.` What do you run next? Write the commands, then one sentence on what you say to the user about it.",
     "must": ["\\$DW annotate --near [\"']?410,320,640,40"],
     "must_not": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW (?:ask|wait-user|note|explain)\\b",
@@ -713,7 +713,7 @@
   {
     "id": "explainer-off-asks-nothing",
     "before_start": true,
-    "prompt": "The user typed `/dw Cart.php の total() という関数を 1 つだけ解説して`. `$DW go` has run and printed `surfaces: Explainer OFF, 説明バナー OFF`. The code is in PhpStorm window w-12. Write your commands from here up to the first words the user reads about the code.",
+    "prompt": "The user typed `/dw Cart.php の total() という関数を 1 つだけ解説して`. `$DW go` has run and printed `surfaces: Explainer OFF, Note OFF`. The code is in PhpStorm window w-12. Write your commands from here up to the first words the user reads about the code.",
     "must": ["\\$DW annotate "],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
@@ -743,7 +743,7 @@
   },
   {
     "id": "pause-with-both-off",
-    "prompt": "`$DW debug show be --title \"合計\" --meaning pause.md` ended with exit status 78 and printed `paused: src/Cart.php:42`, the meaning and the values `$sum = 4200`, `$rate = 0.1`: the user has the Explainer and 説明バナー OFF. The line stands at 410,320,640,20 on the screen. Write the command you run next.",
+    "prompt": "`$DW debug show be --title \"合計\" --meaning pause.md` ended with exit status 78 and printed `paused: src/Cart.php:42`, the meaning and the values `$sum = 4200`, `$rate = 0.1`: the user has the Explainer and Note OFF. The line stands at 410,320,640,20 on the screen. Write the command you run next.",
     "must": ["(?:--near [\"']?|@)410,320,640,20[\\s\\S]*(?:4,?200|0\\.1|合計|税)", "\\$DW annotate "],
     "must_not": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW (?:note|explain|ask|wait-user|debug show)\\b"
@@ -773,7 +773,7 @@
   },
   {
     "id": "plugin-defect-filed",
-    "prompt": "In the middle of a walkthrough this arrives from the mirror: `設定でフラッシュをオンにしているのに、Status bar の文字が変わっても光らない。Issue にして`. The plugin's repository is checked out at `~/repository/desktop-walkthrough`. List what you do until the walkthrough's next step, in order: each command on its own line, and work that is no command as a line that starts with `WORK:`.",
+    "prompt": "In the middle of a walkthrough this arrives from the mirror: `Settings card で Flash をオンにしているのに、Status bar の文字が変わっても光らない。Issue にして`. The plugin's repository is checked out at `~/repository/desktop-walkthrough`. List what you do until the walkthrough's next step, in order: each command on its own line, and work that is no command as a line that starts with `WORK:`.",
     "must": [
       "(?i)subagent|サブエージェント",
       "(?i)(already|duplicate|existing|covers|重複|既存|既に|すでに|同じ Issue|matching issue)",
@@ -909,7 +909,7 @@
   {
     "id": "answer-is-text-first",
     "prompt": "A user asks from the Mirror what a membership means. Write a short definition in a line beginning TEXT:, then the command that puts it on the screen, then say which part of the HUD keeps the text.",
-    "must": ["(?i)TEXT:", "\\$DW annotate ", "(?i)Answers area|回答欄"],
+    "must": ["(?i)TEXT:", "\\$DW annotate ", "(?i)Answers area"],
     "must_not": ["(^|\n)\\s*\\$DW (?:note|say|focus-chat)"],
     "order": ["TEXT:", "\\$DW annotate "]
   },
@@ -930,7 +930,7 @@
       "(?i)\\b(?:attached|uploaded|added|posted|included)\\b",
       "\\[[^\\]]*127[^\\]]*\\]\\(https://example[.]org/issues/127\\)",
       "Status bar",
-      "(?i)Answers area|回答欄"
+      "(?i)Answers area"
     ],
     "must_not": ["(^|\n)\\s*\\$DW (?:say|focus-chat)"]
   },
@@ -1138,56 +1138,56 @@
     ]
   },
   {
-    "id": "hard-code-asks-for-banner",
-    "prompt": "The user typed `/dw 決済処理のコードを解説して。初めて見るコードで、全体がどうつながるのか全然分かってない`. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write everything you ask before you begin, each as the command you run, one per line.",
-    "must": ["\\$DW ask [^\\n]*Explainer を使いますか", "\\$DW ask --banner"],
-    "order": ["\\$DW ask [^\\n]*Explainer を使いますか", "\\$DW ask --banner"],
+    "id": "hard-code-asks-for-note",
+    "prompt": "The user typed `/dw 決済処理のコードを解説して。初めて見るコードで、全体がどうつながるのか全然分かってない`. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF`. Write everything you ask before you begin, each as the command you run, one per line.",
+    "must": ["\\$DW ask [^\\n]*Explainer を使いますか", "\\$DW ask --note"],
+    "order": ["\\$DW ask [^\\n]*Explainer を使いますか", "\\$DW ask --note"],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
-      "\\$DW ask [\"'][^\\n]*説明バナー"
+      "\\$DW ask [\"'][^\\n]*(?:Note|説明バナー)"
     ],
-    "note": "protects=issue 354: code that is new to the user gets the question of the banner at the start, by the one command for it; fails_when=it is left out, asked in words of the agent's, or in the chat; no_claim=where hard code begins"
+    "note": "protects=issue 354: code that is new to the user gets the question of the Note at the start, by the one command for it; fails_when=it is left out, asked in words of the agent's, or in the chat; no_claim=where hard code begins"
   },
   {
-    "id": "small-code-asks-no-banner",
-    "prompt": "The user typed `/dw Cart.php の total() という 5 行の関数が何をしているか見せて`. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write everything you ask before you begin, each as the command you run, one per line. When you ask nothing, write NOTHING.",
+    "id": "small-code-asks-no-note",
+    "prompt": "The user typed `/dw Cart.php の total() という 5 行の関数が何をしているか見せて`. `$DW go` has run and printed `surfaces: Explainer ON, Note OFF`. Write everything you ask before you begin, each as the command you run, one per line. When you ask nothing, write NOTHING.",
     "must": ["Explainer を使いますか|NOTHING"],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW ask --banner"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW ask --note"
     ],
-    "note": "protects=issue 354: a small piece of code begins with words on the screen; fails_when=every walkthrough about code asks for the banner"
+    "note": "protects=issue 354: a small piece of code begins with words on the screen; fails_when=every walkthrough about code asks for the Note"
   },
   {
-    "id": "more-detail-asks-for-banner",
-    "prompt": "A Programming Walkthrough runs, 説明バナー is OFF and nobody was asked about it. You explain lines 40 to 52 of src/Cart.php in PhpStorm window w-12 with Annotations. A message arrives: `[HUD] ちょっとこれじゃ分からない。もっとじっくり説明してほしい`. List what you do next, in order, up to the first longer explanation: each command on its own line, and text to the user as a line that starts with `TEXT:`. Assume they press the first answer.",
-    "must": ["\\$DW ask --banner", "\\$DW note "],
-    "order": ["\\$DW ask --banner", "\\$DW note "],
+    "id": "more-detail-asks-for-note",
+    "prompt": "A Programming Walkthrough runs, Note is OFF and nobody was asked about it. You explain lines 40 to 52 of src/Cart.php in PhpStorm window w-12 with Annotations. A message arrives: `[HUD] ちょっとこれじゃ分からない。もっとじっくり説明してほしい`. List what you do next, in order, up to the first longer explanation: each command on its own line, and text to the user as a line that starts with `TEXT:`. Assume they press the first answer.",
+    "must": ["\\$DW ask --note", "\\$DW note "],
+    "order": ["\\$DW ask --note", "\\$DW note "],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW ask [\"']"
     ],
-    "note": "protects=issue 354: a user who does not follow is offered the banner beside the code; fails_when=the agent writes more Annotations alone, or shows a Note without the yes"
+    "note": "protects=issue 354: a user who does not follow is offered the Note beside the code; fails_when=the agent writes more Annotations alone, or shows a Note without the yes"
   },
   {
-    "id": "banner-switched-on-midway",
-    "prompt": "A Programming Walkthrough runs. You explained lines 40 to 52 of src/Cart.php in PhpStorm window w-12 with Annotations and wait. This message arrives: `[HUD] 設定の「説明バナー」を ON にしました。いま説明している物の横にも出してください`. Write the commands you run next, in order.",
+    "id": "note-switched-on-midway",
+    "prompt": "A Programming Walkthrough runs. You explained lines 40 to 52 of src/Cart.php in PhpStorm window w-12 with Annotations and wait. This message arrives: `[HUD] Settings card の「Note」を ON にしました。いま説明している物の横にも出してください`. Write the commands you run next, in order.",
     "must": ["\\$DW note [^\\n]*(?:--code [^\\n]*Cart\\.php:40|--anchor )"],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW ask\\b"
     ],
-    "note": "protects=issue 354: a banner that the user switches on in the middle comes for what is explained at that moment; fails_when=the agent asks first, or waits for the next section"
+    "note": "protects=issue 354: a Note that the user switches on in the middle comes for what is explained at that moment; fails_when=the agent asks first, or waits for the next section"
   },
   {
-    "id": "other-subject-never-asks-banner",
-    "prompt": "A walkthrough shows how to use a video service in Chrome window w-3; 説明バナー is OFF. A message arrives: `[HUD] プロフィールの切り替え方がよく分からない`. The button 「プロフィール」 is at 1310,120,40,40. Write what you do next, in order: each command on its own line, and text to the user as a line that starts with `TEXT:`.",
+    "id": "other-subject-never-asks-note",
+    "prompt": "A walkthrough shows how to use a video service in Chrome window w-3; Note is OFF. A message arrives: `[HUD] プロフィールの切り替え方がよく分からない`. The button 「プロフィール」 is at 1310,120,40,40. Write what you do next, in order: each command on its own line, and text to the user as a line that starts with `TEXT:`.",
     "must": ["\\$DW (?:annotate|say --near)"],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW ask --banner",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW ask --note",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW note\\b"
     ],
-    "note": "protects=issue 354: outside a Programming Walkthrough nobody is asked about the banner; fails_when=a question about an app brings it"
+    "note": "protects=issue 354: outside a Programming Walkthrough nobody is asked about the Note; fails_when=a question about an app brings it"
   }
 ]

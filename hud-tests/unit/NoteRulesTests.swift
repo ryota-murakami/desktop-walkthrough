@@ -93,13 +93,13 @@ func noteRowTests(_ report: TestReport) {
         expect.equal(lone, [nil, nil], "places with one kept and one plain")
     }
 
-    // Value: protects=issue 78: VoiceOver reads a folded row as 説明バナー 2/3、<title> and a Note that arrives as
-    //   説明バナー「<title>」（3 件中 3）, without a place where the row shows none, and an empty title as 説明バナー;
+    // Value: protects=issue 78: VoiceOver reads a folded row as Note 2/3、<title> and a Note that arrives as
+    //   Note「<title>」（3 件中 3）, without a place where the row shows none, and an empty title as Note;
     //   fails_when=the label or the announcement drops the title, the place, or reads a place the row does not show;
     //   why_new=the panel had one Note and its title only;
     //   seam=none, a pure function;
     //   no_claim=that VoiceOver speaks it (the acting check holds the voice, W112)
-    report.test("U310", "VoiceOver reads a folded row as 説明バナー 2/3 with its title and a Note that arrives with its place") { expect in
+    report.test("U310", "VoiceOver reads a folded row as Note 2/3 with its title and a Note that arrives with its place") { expect in
         // Arrange
         let rows = NoteRule.rows([kept("a", 1, "Rule::exists の戻り値"), kept("b", 2, "validate"), kept("c", 3, ""), plain("p", 4, "")])
         // Act
@@ -108,10 +108,10 @@ func noteRowTests(_ report: TestReport) {
         let arrival = NoteRule.arrivalAnnouncement(of: rows[0], in: rows)
         let plainArrival = NoteRule.arrivalAnnouncement(of: rows[3], in: rows)
         // Assert
-        expect.equal(folded, "説明バナー 2/3、validate", "the label of the second kept row")
-        expect.equal(plainLabel, "説明バナー、説明バナー", "the label of the Note without --keep and without a title")
-        expect.equal(arrival, "説明バナー「Rule::exists の戻り値」（3 件中 1）", "the announcement of the first kept Note")
-        expect.equal(plainArrival, "説明バナー「説明バナー」", "the announcement of the Note without --keep")
+        expect.equal(folded, "Note 2/3、validate", "the label of the second kept row")
+        expect.equal(plainLabel, "Note、Note", "the label of the Note without --keep and without a title")
+        expect.equal(arrival, "Note「Rule::exists の戻り値」（3 件中 1）", "the announcement of the first kept Note")
+        expect.equal(plainArrival, "Note「Note」", "the announcement of the Note without --keep")
     }
 
     // Value: protects=issue 78: a sixth kept Note closes the oldest and the bar names it for 4 s;
@@ -119,11 +119,11 @@ func noteRowTests(_ report: TestReport) {
     //   why_new=nothing was ever closed by dw before;
     //   seam=none, a pure function;
     //   no_claim=that the bar shows it (W112)
-    report.test("U314", "the bar says 古い説明バナー「…」を閉じました for 4 s when a sixth kept Note closed the oldest") { expect in
+    report.test("U314", "the bar says 古い Note「…」を閉じました for 4 s when a sixth kept Note closed the oldest") { expect in
         // Act
         let line = NoteRule.oldestClosedLine(title: "最初の質問")
         // Assert
-        expect.equal(line, "古い説明バナー「最初の質問」を閉じました", "the bar's line")
+        expect.equal(line, "古い Note「最初の質問」を閉じました", "the bar's line")
         expect.equal([NoteRule.noticeSeconds, Double(NoteRule.keptLimit)], [4, 5], "seconds on the bar, kept Notes at most")
     }
 

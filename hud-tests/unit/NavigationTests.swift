@@ -18,10 +18,10 @@ func navigationTests(_ report: TestReport) {
         }, [], "unmapped Activity")
         expect.equal(BarMode.allCases.map(\.rawValue).sorted(), ["running", "stopped", "typing"], "bar modes")
         expect.equal(DraftHold.allCases, [.none, .typing, .waiting, .left], "Draft holds")
-        expect.equal(LayoutNotice.restored(failures: ["hud-width"]).line, "前の配置に戻せませんでした（hud-width）。設定 → Layout からもう一度 解除 できます", "failed restore")
+        expect.equal(LayoutNotice.restored(failures: ["hud-width"]).line, "前の配置に戻せませんでした（hud-width）。Settings card → Layout からもう一度 解除 できます", "failed restore")
         expect.equal(NavigationRule.retrying("次へ"), "「次へ」を送れませんでした。自動で再送します", "a saved answer needs no press")
-        expect.equal(NavigationRule.waitingIdle(nil), "エージェントは待機中です。ミラーからメッセージを送れます", "shortcut off")
-        expect.equal(NavigationRule.draftLeft("⌘K"), "・ミラーに書きかけがあります（⌘K）", "custom shortcut")
+        expect.equal(NavigationRule.waitingIdle(nil), "エージェントは待機中です。Mirror からメッセージを送れます", "shortcut off")
+        expect.equal(NavigationRule.draftLeft("⌘K"), "・Mirror に Draft があります（⌘K）", "custom shortcut")
         expect.equal(NavigationRule.notSent("12345678901234"), "「123456789012…」を送れませんでした。もう一度押してください", "bounded label")
     }
     // Value: protects=Explainer Navigation; fails_when=a state loses its place or next move; no_claim=rendering
@@ -32,7 +32,7 @@ func navigationTests(_ report: TestReport) {
         // which is enabled on every page (issue 177)
         let rows = NavigationRule.states(.explainer)
         for id in ["renderErrorLast", "librariesMissingLast"] {
-            expect.equal(rows.first { $0.id == id }?.next.text, "xmark (解説を閉じる)", "the next move of \(id)")
+            expect.equal(rows.first { $0.id == id }?.next.text, "xmark (Explainer を閉じる)", "the next move of \(id)")
         }
     }
     // Value: protects=Note Navigation; fails_when=a state loses its place or next move; no_claim=rendering

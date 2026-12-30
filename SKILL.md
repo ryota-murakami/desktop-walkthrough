@@ -10,7 +10,7 @@ The user watches the screen, not the chat. You explain by writing a few words on
 
 `DW` is `${CLAUDE_PLUGIN_ROOT}/scripts/dw`, and `references/` is `${CLAUDE_PLUGIN_ROOT}/references/`. Run `$DW` without arguments to list every command and flag. State lives in `~/.local/state/desktop-walkthrough/` and survives a reboot.
 
-Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. Only during a running walkthrough, run `$DW act "実演用のウィンドウを閉じます" --as-is "閉じるだけ"` before retrying a close that needs a demonstration. After `$DW end` or a HUD quit, tell the user they can close the remaining windows in Terminal. Wait for a new walkthrough request before starting again. Report the result and stop.
+Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. Only during a running walkthrough, run `$DW act "Demonstration のウィンドウを閉じます" --as-is "閉じるだけ"` before retrying a close that needs a demonstration. After `$DW end` or a HUD quit, tell the user they can close the remaining windows in Terminal. Wait for a new walkthrough request before starting again. Report the result and stop.
 
 ## The HUD
 
@@ -20,12 +20,12 @@ Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. 
 | Annotation | a few words beside a thing, with the HUD's own arrow on it; no demonstration, no buttons. How you explain, and how you reply | `$DW annotate` |
 | Explainer | the reasoning: numbered pages of Markdown, code and diagrams, when the user chose them | `$DW explain` |
 | Caption | an orange frame with one sentence beside the target, no buttons | `$DW say --near X,Y,W,H` |
-| Note (説明バナー on the screen) | a few sentences beside the thing they explain, only while the user has it ON | `$DW note` |
-| Dialog (ダイアログ) | one short question with its answers, or 次へ alone. Never a text to read | `$DW ask`, `$DW wait-user` |
+| Note | a few sentences beside the thing they explain, only while the user has it ON | `$DW note` |
+| Dialog | one short question with its answers, or 次へ alone. Never a text to read | `$DW ask`, `$DW wait-user` |
 | Key display | the keys you send, large for a few seconds | `$DW press`; `$DW keycast` for a key sent another way |
 | Mirror | the conversation, Answers area and Input box | nothing: the bridge fills it |
 
-- **Two switches.** The user switches `Explainer` (ON as installed) and `説明バナー` (OFF as installed) in the settings, at any moment. `$DW go` prints `surfaces: Explainer ON, 説明バナー OFF`; after a change the next `$DW` says so once. A command for a surface that is OFF shows nothing and ends with 78: write it with `$DW annotate` and go on. Never ask for a switch. The one question about 説明バナー, `$DW ask --banner`, belongs to a Programming Walkthrough. What this manual says of a Note holds only while 説明バナー is ON, and what it says of pages only when the user chose them.
+- **Two switches.** The user switches `Explainer` (ON as installed) and `Note` (OFF as installed) in the settings, at any moment. `$DW go` prints `surfaces: Explainer ON, Note OFF`; after a change the next `$DW` says so once. A command for a surface that is OFF shows nothing and ends with 78: write it with `$DW annotate` and go on. Never ask for a switch. The one question about the Note, `$DW ask --note`, belongs to a Programming Walkthrough. What this manual says of a Note holds only while Note is ON, and what it says of pages only when the user chose them.
 - **Whose turn.** During a demonstration the bar shows `Claude using Mac` or the compact mark, a blue border and 停止. You drive the Mac and the user watches. At every other time the Mac is the user's. Read, prepare, answer on the HUD and use background CLIs, APIs and MCP tools. Leave the pointer, keyboard focus, frontmost app and Space alone.
 - **Spaces.** Every surface but the bar and the screen border stays on the Space where it opened: chain `$DW front <window> &&` with `$DW explain` / `$DW note` so they land on the app's Space.
 - **Reading marks.** The user marks blocks and notes as read. Read `$DW explain --progress` (and `wait-user`'s `📖 page N: x/y` line) before asking what was read; never require marks to proceed.
@@ -56,7 +56,7 @@ Use the first that fits.
 
 1. **Anything on the screen**: an Annotation (below), one or two for a result, up to 8 places for a section.
 2. **What a section showed, or what comes next**: one Annotation without a place, `$DW annotate - <<'MD'` with its words before any target line. Then go on.
-3. **Hard code, design or mathematics** that needs reading: a page, only if the user chose pages. Without them write it in Annotations beside the code, one idea at a time. With 説明バナー ON a Note may hold one to three sentences: `$DW note "<sentences>" --anchor X,Y,W,H --title "<step>"`.
+3. **Hard code, design or mathematics** that needs reading: a page, only if the user chose pages. Without them write it in Annotations beside the code, one idea at a time. With Note ON a Note may hold one to three sentences: `$DW note "<sentences>" --anchor X,Y,W,H --title "<step>"`.
 
 In a Note and on a page, write each class, method and function the text names as a code link to its declaration, and each file it names as a code link to that file, at every mention. Use full commit SHAs. A declaration starts at its `class` or `function` line: link that line, or the lines to the end of its body, e.g. `` [`check()`](https://github.com/acme/shop/blob/<sha>/src/Rule.php#L10-L21) ``. A file range reads `[Rule.php:57–60](…#L57-L60)`. Take each line from the file at that commit. Hover for a Code preview. A click opens the file in a running editor only if the file is on this Mac, and opens GitHub if not. Only the reader clicks a code link or presses an Editor button. For dependencies pass `--local "<same URL>" "<file>"` per file to `$DW note` or `$DW explain`. Relative paths start in the current directory. Read what both commands print last: a link with no preview, lines past the end of a file, and names left as plain inline code, each as the link to write (`declared in 3 places`: link the one you mean). Fix them and show the text again before you go on: a page with `--page N`, a step's Note with `--replace <n>`, a kept Note after `$DW note --clear <id>`. Use `--code` to mark lines in a demonstration.
 
@@ -93,28 +93,28 @@ Never coin analogies or rewordings on the bar, pages, or notes (e.g. calling a s
 
 ## Programming Walkthrough
 
-A walkthrough about code (what a program does, a pull request, a debugger, a language, a framework or a library) is a mode of its own: the user has to understand how the parts work together, not only what to press. It begins like every other one, with words beside the lines. When they are not enough, 説明バナー puts a few sentences more beside the same lines. In any other walkthrough 説明バナー is the user's switch alone.
+A walkthrough about code (what a program does, a pull request, a debugger, a language, a framework or a library) is a mode of its own: the user has to understand how the parts work together, not only what to press. It begins like every other one, with words beside the lines. When they are not enough, a Note puts a few sentences more beside the same lines. In any other walkthrough the Note is the user's switch alone.
 
-1. **Ask with `$DW ask --banner`** (`コードの横に説明バナーも出しますか`: 出す / 出さない) while 説明バナー is OFF, at two moments:
+1. **Ask with `$DW ask --note`** (`コードの横に Note も出しますか`: 出す / 出さない) while Note is OFF, at two moments:
    - At the start, right after the question of the Explainer, when the code is hard: the user says that it is new to them or that they do not understand it, several files or layers work together, or a design, concurrency or mathematics stands behind it. One function or a small change begins without this question.
    - In the middle, when the user says that they do not follow or want more (`分からない`, `じっくり説明して`).
 
    出す switches it ON until this walkthrough ends. After 出さない ask again only when they say so anew.
-2. **The user switches it ON themselves**, at any moment: the next `$DW` says `settings: 説明バナー ON`, or `[HUD] 設定の「説明バナー」を ON にしました` arrives while you wait. Ask nothing. Put a Note beside the lines you explain at that moment, then go on with both.
-3. **With both ON** write the Annotation first, then show the Note: it opens beside the words. The Annotation says in a few words what the line does, and the Note beside it in one to three sentences why it is so and what breaks without it. A Note is read at the user's pace: `$DW wait-user --next --step` before the next one. With 説明バナー OFF go on by yourself, as always.
+2. **The user switches it ON themselves**, at any moment: the next `$DW` says `settings: Note ON`, or `[HUD] Settings card の「Note」を ON にしました` arrives while you wait. Ask nothing. Put a Note beside the lines you explain at that moment, then go on with both.
+3. **With both ON** write the Annotation first, then show the Note: it opens beside the words. The Annotation says in a few words what the line does, and the Note beside it in one to three sentences why it is so and what breaks without it. A Note is read at the user's pace: `$DW wait-user --next --step` before the next one. With Note OFF go on by yourself, as always.
 
 **Code in an editor.** When the user follows code in the app itself:
 
 1. With pages, show the full explanation behind the app with `$DW explain <file.md> --back`. Include any supplied page. Without pages, skip this.
 2. Start the demonstration with the app in front: `$DW act "<what is selected>" --full <window>`.
-3. `$DW code <file>:<line> --in <window>` opens the file at that line. Read the lines' place from `$DW shot <window>` and write beside them with `$DW annotate --shot <png>`. With 説明バナー ON in a JetBrains IDE, `$DW note <file.md> --code <file>:<from>-<to> --in <window> --title "<what the lines do>"` does it in one call: it opens the file, selects the lines, moves focus out of the editor and anchors the Note. Let `dw` show the lines it marked. Elsewhere, select the target and run `$DW note <file.md> --anchor X,Y,W,H --title "<what is selected>"` with its bounds in points from the top left.
+3. `$DW code <file>:<line> --in <window>` opens the file at that line. Read the lines' place from `$DW shot <window>` and write beside them with `$DW annotate --shot <png>`. With Note ON in a JetBrains IDE, `$DW note <file.md> --code <file>:<from>-<to> --in <window> --title "<what the lines do>"` does it in one call: it opens the file, selects the lines, moves focus out of the editor and anchors the Note. Let `dw` show the lines it marked. Elsewhere, select the target and run `$DW note <file.md> --anchor X,Y,W,H --title "<what is selected>"` with its bounds in points from the top left.
 4. The bar only says where to look.
 
 One place and one text per idea. Move both as you go. A new Note or page replaces the current Note.
 
-**Code explained in the order it runs** (a Call Stack, a request through the layers) is a run of steps. In Annotations begin each with its place in the run as the code names it. With 説明バナー ON add `--step "<name>"` to each note: its Stepper lists the steps so far, and the user presses one to read it again. `--planned <file>` on the first step (every step's name, one a line) gives the count its total. `$DW step` starts a new run. Never type a count (`3/5`) into a title or the bar: `$DW wait-user --next --step` names the step and its count.
+**Code explained in the order it runs** (a Call Stack, a request through the layers) is a run of steps. In Annotations begin each with its place in the run as the code names it. With Note ON add `--step "<name>"` to each note: its Stepper lists the steps so far, and the user presses one to read it again. `--planned <file>` on the first step (every step's name, one a line) gives the count its total. `$DW step` starts a new run. Never type a count (`3/5`) into a title or the bar: `$DW wait-user --next --step` names the step and its count.
 
-For code questions, save the pasted lines. Run `$DW act "<file>" --full <window>`, `$DW code <file>:<line> --in <window>`, write the answer beside the lines with `$DW annotate`, then `$DW act --end`. With 説明バナー ON `$DW note <answer.md> --keep --code <file> --match <pasted file> --in <window>` keeps it on the screen. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
+For code questions, save the pasted lines. Run `$DW act "<file>" --full <window>`, `$DW code <file>:<line> --in <window>`, write the answer beside the lines with `$DW annotate`, then `$DW act --end`. With Note ON `$DW note <answer.md> --keep --code <file> --match <pasted file> --in <window>` keeps it on the screen. When the walkthrough moves on to the next step, `$DW note --clear` removes every note: say so on the bar.
 
 ## Diff Walkthrough
 
@@ -153,7 +153,7 @@ The exit status is the answer, of these commands and of every `dw` command that 
 | 76 | the HUD queued a message | Check `bridge/errors.txt` if it did not arrive. Answer first. Keep the Dialog open. Defer any demonstration, even code selection. Resume with `$DW wait-user --wait` or `$DW ask --wait`, and give one that carried a step its `--then …` again. If 次へ answered first (`✅ 次へ`, then `Fix: 次へ closed its Dialog`), none is left: answer, then run the step yourself. |
 | 2 | the command was refused and nobody was asked | correct it by its `Fix:` line |
 | 77 | the Dialog of the wait is gone: another `dw go`, `dw end`, `dw act` or a newer one took its place, or it was answered while nobody waited | do not wait for it again; a press then comes as a message: read it, else go on from what the HUD shows now |
-| 78 | the user has the Explainer or 説明バナー switched OFF | ask for nothing: write it with `$DW annotate` and go on. The output says what was kept |
+| 78 | the user has the Explainer or the Note switched OFF | ask for nothing: write it with `$DW annotate` and go on. The output says what was kept |
 | 130 | the user pressed stop | do nothing more; wait for their message |
 | 3 | the HUD is closed | ask in the chat |
 

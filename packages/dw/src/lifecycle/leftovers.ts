@@ -20,8 +20,8 @@ export const OF_A_WALKTHROUGH = [
   'go-notice',
   'go-checks',
   'go-rules',
-  // The user's yes to the banner, for this walkthrough alone (dw ask --banner)
-  'banner-granted',
+  // The user's yes to Notes, for this walkthrough alone (dw ask --note)
+  'note-granted',
   // What it said of the two switches (issue 354)
   'surfaces-told',
   '.surfaces-told.*',

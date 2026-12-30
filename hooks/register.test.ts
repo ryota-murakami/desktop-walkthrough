@@ -2105,7 +2105,7 @@ test("a card's press queued while Stop is set does not reach the session and doe
   h.writeFile(`${h.bridge}/stop`, 'off')
   h.appendFile(
     `${h.bridge}/inbox.jsonl`,
-    '{"card":true,"text":"[HUD] フィードバック「読んでいます」（確認「🙋 解説 2 を読んでください」は開いたままです）"}\n',
+    '{"card":true,"text":"[HUD] フィードバック「読んでいます」（Dialog「🙋 ページ 2 を読んでください」は開いたままです）"}\n',
   )
   await h.clock.advance(100)
 
@@ -2117,7 +2117,7 @@ test("a card's press queued while Stop is set does not reach the session and doe
     { text: '[HUD] ❓ このファイルを消しますか → 「続ける」を押しました', card: true, startOffset: 0, offset: new TextEncoder().encode(pressed).length },
   ])
   expect(h.submitted).toEqual([
-    '[HUD] フィードバック「読んでいます」（確認「🙋 解説 2 を読んでください」は開いたままです）',
+    '[HUD] フィードバック「読んでいます」（Dialog「🙋 ページ 2 を読んでください」は開いたままです）',
   ])
   // The press that was delivered is not listed
   expect((JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: unknown[] }).failed?.length).toBe(1)
@@ -2176,7 +2176,7 @@ test('a batch of a card press and a typed Prompt while Stop is set delivers the 
   h.writeFile(`${h.bridge}/stop`, 'on')
   await h.clock.advance(600)
   const batch =
-    '{"card":true,"text":"[HUD] 🙋 解説 2 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"}\n' +
+    '{"card":true,"text":"[HUD] 🙋 ページ 2 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）"}\n' +
     '{"text":"続けてください"}\n'
 
   // Act
@@ -3578,7 +3578,7 @@ test('a delayed stop with a stale turnId is dropped once bridge/stop is off and 
   // Assert
   expect(abortedAfterStale).toEqual([])
   expect(ackAfterStale).toBeUndefined()
-  expect(feedAfterStale.includes('停止ボタンが押されました')).toBe(false)
+  expect(feedAfterStale.includes('Stop button が押されました')).toBe(false)
   expect(h.aborted).toEqual(['turn-2'])
   const ackAfterFresh = JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}') as { kind?: string }
   expect(ackAfterFresh.kind).toBe('control')
@@ -3602,7 +3602,7 @@ test('a delayed stop with a stale turnId is dropped when idle once bridge/stop i
   // Assert
   expect(h.aborted).toEqual([])
   expect(h.readFile(`${h.bridge}/ack`)).toBeUndefined()
-  expect((h.readFile(`${h.bridge}/feed.jsonl`) ?? '').includes('停止ボタンが押されました')).toBe(false)
+  expect((h.readFile(`${h.bridge}/feed.jsonl`) ?? '').includes('Stop button が押されました')).toBe(false)
 })
 
 // Value: protects=a stop record carrying an older turnId still aborts the running turn while bridge/stop is on;

@@ -1,5 +1,5 @@
 // Effects layer of the HUD: a see-through, click-through window over the screen that draws what
-// celebrates a moment and is gone (the banner across a cleared page, an achievement under the bar,
+// celebrates a moment and is gone (the Clear banner across a cleared page, an achievement under the bar,
 // sparks, the ring around a pressed button). The drawing itself is a web page, `explainer/effects.html`.
 import AppKit
 import WebKit
@@ -9,7 +9,7 @@ let effectsPagePath = "\(explainDir)/effects.html"
 
 /// The effects layer.
 ///
-/// Why it exists: a celebration belongs to no single surface (the banner lies over the explainer or
+/// Why it exists: a celebration belongs to no single surface (the Clear banner lies over the explainer or
 /// a note, an achievement opens under the bar) and must outlive the page it is about, which the
 /// agent replaces seconds after 次へ. So it is drawn in a window of its own, shown only while
 /// something plays. Created and owned by {@link HUD}; Reading.swift and Dialog.swift call

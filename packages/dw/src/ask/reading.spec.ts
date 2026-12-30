@@ -70,9 +70,9 @@ test('dw wait-user --next asks for 次へ alone, with 読んでいます beside 
       name.startsWith('a page')
         ? [
             name,
-            ['解説 1 を読み終えたら', '次へ', '', ['読んでいます'], true],
+            ['Explainer のページ 1 を読み終えたら', '次へ', '', ['読んでいます'], true],
             false,
-            expect.stringMatching(/解説 1 を読み終えたら（次へ／読んでいます）$/),
+            expect.stringMatching(/Explainer のページ 1 を読み終えたら（次へ／読んでいます）$/),
           ]
         : [
             name,
@@ -222,9 +222,9 @@ test('dw wait-user --next --step names the step of the Note on screen and its co
   const rewritten = await dialogFor(scratch, '--next', '--step')
   // Assert
   expect([planned, unplanned, rewritten].map(({ text }) => text)).toEqual([
-    'ステップ 3/5「RuleC」',
-    'ステップ 2「Second」',
-    'ステップ 1「First（直した）」',
+    'Stepper 3/5「RuleC」',
+    'Stepper 2「Second」',
+    'Stepper 1「First（直した）」',
   ])
   expect(asks(planned).slice(1)).toEqual(['次へ', '', ['読んでいます'], true])
 })
@@ -266,7 +266,7 @@ test('dw wait-user --next --step opens no Dialog while an aside shows, after the
   const withoutNext = await isRefused(scratch, '--step goes with --next', '--step', '手順')
   // Assert
   expect([besideAnAside, afterClose, inNewSection, withoutNext]).toEqual([true, true, true, true])
-  expect(shownAgain.text).toBe('ステップ 2「Second」')
+  expect(shownAgain.text).toBe('Stepper 2「Second」')
 })
 
 // Value: protects=a Next dialog that an earlier version left has a second answer, and its press asks nothing of the user
@@ -545,7 +545,7 @@ test('dw wait-user --next --step cuts a long name of a step, and is refused whil
   scratch.write('ask.json', '')
   const { status, stderr } = await scratch.start(['wait-user', '--next', '--step'], LEAVES_DIALOG).done
   // Assert
-  expect(text).toBe(`ステップ 1「${'長'.repeat(52)}…」`)
-  expect([status, stderr]).toEqual([78, expect.stringContaining('説明バナー is OFF')])
+  expect(text).toBe(`Stepper 1「${'長'.repeat(52)}…」`)
+  expect([status, stderr]).toEqual([78, expect.stringContaining('Note is OFF')])
   expect(scratch.read('ask.json')).toBe('')
 })

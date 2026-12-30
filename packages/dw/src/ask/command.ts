@@ -11,7 +11,7 @@ import { surfaceOn } from '../session/surfaces.ts'
 import type { OpenDialog } from './answer.ts'
 import { dialogArguments, type DialogKind } from './arguments.ts'
 import { openDialog, refuseStepOfAnother, takeUpDialog, type WaitedDialog } from './dialog.ts'
-import { checkBanner, checkNext, checkPlace, checkText, describeDialog } from './newDialog.ts'
+import { checkNoteQuestion, checkNext, checkPlace, checkText, describeDialog } from './newDialog.ts'
 import { type ArmedStep, givesWay } from './runStep.ts'
 import { preparedStep, type PreparedStep } from './step.ts'
 import { answeredAlready, waitForAnswer } from './wait.ts'
@@ -29,7 +29,7 @@ function limitOf(dw: Dw, kind: DialogKind): number {
  *
  * After a timeout (75) or a message (76) the Dialog stays on the HUD, and `dw ask --wait` waits for it again.
  *
- * `dw ask --banner` is the one question about 説明バナー, for a walkthrough about code: 出す switches it on until the
+ * `dw ask --note` is the one question about the Note, for a walkthrough about code: 出す switches it on until the
  * walkthrough ends. The press is the user's, so the agent cannot switch it on by itself (issue 354).
  */
 export const ask = (dw: Dw, args: string[]): Promise<number> => askUser(dw, 'ask', args)
@@ -58,16 +58,16 @@ async function askUser(dw: Dw, kind: DialogKind, args: string[]): Promise<number
     refuseStepOfAnother(dw)
   }
   checkNext(kind, asked)
-  if (asked.banner) {
-    checkBanner(kind, asked)
-    if (surfaceOn(dw, 'banner')) {
+  if (asked.note) {
+    checkNoteQuestion(kind, asked)
+    if (surfaceOn(dw, 'note')) {
       dw.out(
-        '説明バナー is ON already: nobody was asked. Put a Note beside the lines you explain (dw note … --code)\n',
+        'Note is ON already: nobody was asked. Put a Note beside the lines you explain (dw note … --code)\n',
       )
       return 0
     }
   }
-  if (!asked.again && !asked.next && !asked.banner) checkText(kind, asked.text)
+  if (!asked.again && !asked.next && !asked.note) checkText(kind, asked.text)
   const described = asked.again ? undefined : describeDialog(dw, kind, asked)
   if (step && stopOn(dw)) return givesWay(dw, 130)
   if (described?.text === '') die(`usage: dw ${kind} "<text>" | dw ${kind} --wait`)
@@ -142,7 +142,7 @@ async function dialogOnHud(dw: Dw, kind: DialogKind): Promise<OpenDialog> {
     ok: labelOf(ok, '続ける'),
     no: labelOf(no, 'キャンセル'),
     next: read === true,
-    ...(grants === 'note.on' && { grantsBanner: true }),
+    ...(grants === 'note.on' && { grantsNote: true }),
   }
 }
 

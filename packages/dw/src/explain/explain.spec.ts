@@ -281,9 +281,11 @@ test('dw explain --over stacks a page over its page, with the selection it expla
   expect(JSON.parse(scratch.read('explain/index.json')!)).toMatchObject({ current: 3 })
   expect(textOf(record, 'pages/sections.tsv')).toBe(`1\t準備\n2\t準備\n3\t準備\t\t2\t${asked}\n`)
   expect(textOf(record, 'journal.md')).toMatch(
-    /📖 解説 3「部分適用とは」（解説 2 に重ねた） → pages\/03-部分適用とは\.md\n$/,
+    /📖 Explainer のページ 3「部分適用とは」（ページ 2 に重ねた） → pages\/03-部分適用とは\.md\n$/,
   )
-  expect(textOf(record, 'handbook.md')).toContain(`（解説 2 で選んだ「${asked}」の説明）\n\n# 部分適用とは\n`)
+  expect(textOf(record, 'handbook.md')).toContain(
+    `（ページ 2 で選んだ「${asked}」の説明）\n\n# 部分適用とは\n`,
+  )
 })
 
 // Value: protects=a Stacked page stays stacked when it is corrected, built again, or stacked under another one; a page of its

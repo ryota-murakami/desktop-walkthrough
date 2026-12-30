@@ -391,18 +391,18 @@ func inputBoxHintTests(_ report: TestReport) {
                      "the next change: after a send at 10 s, during the wait from 20 s, after a clear at 22 s, with nothing due")
         expect.equal(InputHint.allCases.map { $0.text }, [
             "変換中 · ⏎ で確定", "もう一度 Esc で消去", "\\ の直後 · ⏎ で改行 · 送信はボタン", "消去しました · ⌘Z で元に戻す",
-            "送信できませんでした · ⏎ でもう一度", "下書きを保存できませんでした",
-            "画像が大きすぎます（20 MB まで）", "画像を保存できませんでした", "下書きを復元しました", "送信しました",
+            "送信できませんでした · ⏎ でもう一度", "Draft を保存できませんでした",
+            "画像が大きすぎます（20 MB まで）", "画像を保存できませんでした", "Draft を復元しました", "送信しました",
             "⇧⏎ 改行 · Esc 2 回で消去", "⇧⏎ 改行 · Esc で中断", "⇧⏎ 改行 · Esc で戻る",
         ], "the words of the hints, in the order they win")
-        expect.equal([InputHint.holdsText.longText, InputHint.emptyWhileIdle.longText], ["⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "⇧⏎ 改行 · Esc で戻る"],
+        expect.equal([InputHint.holdsText.longText, InputHint.emptyWhileIdle.longText], ["⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去", "⇧⏎ 改行 · Esc で戻る"],
                      "the words with room for all: over a text also how to ask beside the work")
         expect.equal(afterUndo, .holdsText, "the hint 1 s after a clear that Command-Z undid")
         expect.equal(sentThenTyped, .holdsText, "the hint over a text typed 0.5 s after a Prompt was sent")
         expect.equal(nothingDueAfterTyping, nil, "the next change by itself once that text is there")
         expect.equal(InputHint.allCases.map { $0.announcement },
-                     [nil, nil, nil, "消去しました", nil, "下書きを保存できませんでした", "画像が大きすぎます（20 MB まで）",
-                      "画像を保存できませんでした", "下書きを復元しました", nil, nil, nil, nil],
+                     [nil, nil, nil, "消去しました", nil, "Draft を保存できませんでした", "画像が大きすぎます（20 MB まで）",
+                      "画像を保存できませんでした", "Draft を復元しました", nil, nil, nil, nil],
                      "what VoiceOver hears for each hint (the bar says a Prompt that was not sent)")
         expect.equal([InputHint.holdsText.shortText, InputHint.emptyWhileBusy.shortText, InputHint.emptyWhileIdle.shortText,
                       InputHint.returnBreaksLine.shortText, InputHint.composing.shortText],

@@ -180,7 +180,7 @@
     toasts = toasts.then(() => showToast(options)).then(end, end);
     return toasts;
   }
-  async function showToast({ cx, top, kicker = '実績を解除しました', title = '', desc = '', points = '' } = {}) {
+  async function showToast({ cx, top, kicker = 'Achievement を解除しました', title = '', desc = '', points = '' } = {}) {
     const el = node('toast');
     el.style.left = `${cx}px`;
     el.style.top = `${top}px`;

@@ -132,7 +132,7 @@ extension ActingCheck {
             removeAnswerFiles()
             spin(NSEvent.doubleClickInterval + 0.1)
             if !FileManager.default.fileExists(atPath: inboxPath) { FileManager.default.createFile(atPath: inboxPath, contents: nil) }
-            let reading = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"w92-1\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 5 を読んでください\"}"
+            let reading = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"w92-1\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"ページ 5 を読んでください\"}"
             let opened = openDialog(reading, id: "w92-1")
             let beforeAll = inboxLines().count
             try? FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: inboxPath)
@@ -170,7 +170,7 @@ extension ActingCheck {
             expect.equal(draftAfterSend, "この関数は何を返しますか", "the Input box after a Prompt with the inbox not writable")
             expect.equal(heard.filter { $0.hasSuffix("もう一度押してください") }.count, 3, "lines VoiceOver would hear that say a press was not sent")
             expect.equal(appendedWhileReadOnly, 0, "inbox lines added while it was not writable")
-            expect.equal(appendedAfter, ["[HUD] 🙋 解説 5 を読んでください → 「次へ」を押しました"], "inbox lines after 次へ once the inbox is writable again")
+            expect.equal(appendedAfter, ["[HUD] 🙋 ページ 5 を読んでください → 「次へ」を押しました"], "inbox lines after 次へ once the inbox is writable again")
             expect.equal(closedAfter, true, "the Dialog closed after 次へ once the inbox is writable again")
         }
 
@@ -383,7 +383,7 @@ extension ActingCheck {
                 try? JSONSerialization.data(withJSONObject: ["failed": givenUp]).write(to: URL(fileURLWithPath: bridgeInboxFailedPath))
                 hud.updatePending()
             }
-            let reading = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"w178-1\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 7 を読んでください\"}"
+            let reading = "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"w178-1\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"ページ 7 を読んでください\"}"
             let opened = openDialog(reading, id: "w178-1")
             // Act: the feedback button
             hud.dialog.extras.arrangedSubviews.compactMap { $0 as? CapsuleButton }.first?.performClick(nil)
@@ -425,14 +425,14 @@ extension ActingCheck {
             try? FileManager.default.removeItem(atPath: bridgeInboxFailedPath)
             // Assert
             /// The bar's line for an input that did not arrive.
-            func notArrived(_ label: String) -> String { "「\(label)」を送れませんでした。ミラーから伝えてください" }
+            func notArrived(_ label: String) -> String { "「\(label)」を送れませんでした。Mirror から伝えてください" }
             expect.equal([opened, openedSecond, takenBack], [true, true, true], "the two Dialogs came up, and the answer was taken back into the inbox")
             expect.equal(feedbackRemembered, "読んでいます | \(feedbackLine) | \(feedbackEnd)", "what is remembered of the feedback button's press: its words, its line and the line's end")
             expect.equal(lateRemembered, "次へ | \(lateLine) | \(lateEnd)", "what is remembered of the late answer")
             expect.equal(takeBackRemembered, "続ける | \(takeBackLine) | \(takeBackEnd)", "what is remembered of the answer taken back")
             expect.equal([feedbackLine, lateLine, takeBackLine],
-                         ["[HUD] フィードバック「読んでいます」（確認「🙋 解説 7 を読んでください」は開いたままです）",
-                          "[HUD] 🙋 解説 7 を読んでください → 「次へ」を押しました", "[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"],
+                         ["[HUD] フィードバック「読んでいます」（Dialog「🙋 ページ 7 を読んでください」は開いたままです）",
+                          "[HUD] 🙋 ページ 7 を読んでください → 「次へ」を押しました", "[HUD] ❓ このファイルを消しますか → 「続ける」を押しました"],
                          "the three lines the controls wrote into the inbox")
             expect.equal(afterFeedbackFailed, [notArrived("読んでいます"), "続ける"],
                          "the bar's line and the input it follows after the button's line was given up: the answer pressed since keeps its progress")
@@ -458,7 +458,7 @@ extension ActingCheck {
             removeAnswerFiles()
             spin(NSEvent.doubleClickInterval + 0.1)
             let reading = { (id: String) in
-                "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"\(id)\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 6 を読んでください\"}"
+                "{\"buttons\":[\"読んでいます\"],\"icon\":\"🙋\",\"id\":\"\(id)\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"ページ 6 を読んでください\"}"
             }
             let opened = openDialog(reading("w95-1"), id: "w95-1")
             let before = inboxRecords().count
@@ -487,7 +487,7 @@ extension ActingCheck {
             expect.equal("\(unshownWhileStopped.0) \(unshownWhileStopped.1)", "true false", "ask.json there, and a Dialog on screen, for a Dialog written while stopped")
             expect.equal(shownAfter, true, "that Dialog came up once Stop was lifted")
             expect.equal(records.map { ($0["text"] as? String) ?? "" },
-                         ["[HUD] 🙋 解説 6 を読んでください → 「次へ」を押しました", "この行は何をしますか"],
+                         ["[HUD] 🙋 ページ 6 を読んでください → 「次へ」を押しました", "この行は何をしますか"],
                          "inbox lines after Stop was lifted")
             expect.equal(records.map { ($0["card"] as? Bool).map(String.init) ?? "(none)" }, ["true", "(none)"],
                          "the Dialog mark of the answer's record and of the Prompt's")
@@ -495,7 +495,7 @@ extension ActingCheck {
 
         let nextDialog = { (id: String, page: Int, buttons: [String]) in
             let labels = buttons.map { "\"\($0)\"" }.joined(separator: ",")
-            return "{\"buttons\":[\(labels)],\"icon\":\"🙋\",\"id\":\"\(id)\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 \(page) を読んでください\"}"
+            return "{\"buttons\":[\(labels)],\"icon\":\"🙋\",\"id\":\"\(id)\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"ページ \(page) を読んでください\"}"
         }
 
         // Value: protects=a press on 読んでいます tells the agent and answers nothing: the Dialog stays open, one line goes to the inbox
@@ -546,7 +546,7 @@ extension ActingCheck {
             expect.isTrue(nextStillWaits || nextWaited >= 4, found: "the next Dialog's button could be pressed again after \(nextWaited) s",
                           expected: "not before its own 4 s, though the timer of the press before it ran out")
             expect.equal(labelsBefore, ["読んでいます"], "the Next dialog's feedback buttons before the press")
-            expect.equal(texts, ["[HUD] フィードバック「読んでいます」（確認「🙋 解説 7 を読んでください」は開いたままです）"], "inbox lines after the press")
+            expect.equal(texts, ["[HUD] フィードバック「読んでいます」（Dialog「🙋 ページ 7 を読んでください」は開いたままです）"], "inbox lines after the press")
             expect.equal(afterPress, "✓ 読んでいます false", "the button's title, and whether it can be pressed, right after the press")
             expect.equal(dialogAfterPress, "w96-1 true true", "the Dialog's id, the Dialog on screen and ask.json there, after the press")
             expect.isTrue(enabledAgain && took >= 3.9, found: "enabled \(enabledAgain) after \(took) s", expected: "enabled again after 4 s")
@@ -576,7 +576,7 @@ extension ActingCheck {
             let next = hud.dialog.extras.arrangedSubviews.last as? CapsuleButton
             // Assert
             expect.equal(opened, true, "the first Next dialog came up")
-            expect.equal(texts, ["[HUD] フィードバック「読んでいます」（確認「🙋 解説 10 を読んでください」は開いたままです）"], "the press's message")
+            expect.equal(texts, ["[HUD] フィードバック「読んでいます」（Dialog「🙋 ページ 10 を読んでください」は開いたままです）"], "the press's message")
             expect.equal(nextShown, true, "the next Dialog on screen")
             expect.equal("\(next?.label ?? "(none)") \(next?.isEnabled == true)", "読んでいます true", "the next Dialog's button, and whether it can be pressed")
         }

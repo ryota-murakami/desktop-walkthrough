@@ -8,6 +8,7 @@ import { isFile, isLink, isThere, readPlain, readText, remove, replaceFile, work
 import { parseSections, recordedTitle, stackedOver, type Sections } from '../record/sections.ts'
 import { recordPages, type RecordPage } from '../record/store.ts'
 import { problemLines } from './filter.ts'
+import { numberedTitle } from './numberedTitle.ts'
 import { buildPage, type PageBuild } from './page.ts'
 import { EMPTY_INDEX, indexFile, listPage, pageSource } from './panel.ts'
 import { ensureLibraries } from './vendor.ts'
@@ -101,7 +102,7 @@ function restorePage(
 function showStandIn(dw: Dw, page: PageBuild): void {
   const { number, title, section } = page
   const standIn = path.join(dw.paths.explain, 'pages', `.stand-in.${process.pid}`)
-  const text = `# 解説 ${number}
+  const text = `# ${numberedTitle(number)}
 
 このページは、目印（\`<!-- hud-only -->\` など）の対応が崩れているため表示できません。直したページを \`dw explain <file> --page ${number}\` で表示し直します。
 `

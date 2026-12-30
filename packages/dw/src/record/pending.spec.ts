@@ -66,7 +66,7 @@ const withoutTimes = (text: string, scratch: Scratch): string =>
   text.replaceAll(new RegExp(`${scratch.at('explain/cleared')}/pages-[-0-9]*/`, 'g'), 'KEPT/')
 
 const lineOfPageThree = (record: string): number =>
-  (textOf(record, 'journal.md').match(/解説 3「三枚目」/g) ?? []).length
+  (textOf(record, 'journal.md').match(/Explainer のページ 3「三枚目」/g) ?? []).length
 
 // Value: protects=a Record's pages after a dw explain was ended between the panel and the Record: the page of its mark is
 //   saved with its journal line, and every other page of the Record stays, also one that someone changed by hand
@@ -395,7 +395,7 @@ test('a dw explain that was ended between the panel and the record has its page 
   // Assert
   expect([marked, status, isMarked(scratch)]).toEqual([true, 0, false])
   expect(namesIn(pages)).toEqual(['01-途中で終わった.md', '02-次のページ.md', 'sections.tsv'])
-  expect(scratch.journal().match(/解説 1「途中で終わった」/g)).toHaveLength(1)
+  expect(scratch.journal().match(/Explainer のページ 1「途中で終わった」/g)).toHaveLength(1)
 })
 
 function isRunning(pid: number): boolean {
@@ -422,7 +422,7 @@ test('a pending page the record holds: its own save is finished without a second
   copyFileSync(same.at('explain/pages/003.md'), path.join(own, 'pages/03-三枚目.md'))
   same.writeAt(
     path.join(own, 'journal.md'),
-    '# 記録：demo\n- 10:00:00 📖 解説 3「三枚目」 → pages/03-三枚目.md\n',
+    '# 記録：demo\n- 10:00:00 📖 Explainer のページ 3「三枚目」 → pages/03-三枚目.md\n',
   )
   // Arrange: the Record has an earlier text of page 2
   const earlier = makePageScratch()
@@ -447,9 +447,9 @@ test('a pending page the record holds: its own save is finished without a second
   expect(textOf(own, 'pages/sections.tsv')).toBe('1\t\n2\t\n3\t\n')
   expect(textOf(own, 'handbook.md')).toContain('# 三枚目\n')
   expect(textOf(corrected, 'pages/02-二枚目.md')).toBe('# 二枚目\n\nパネルの本文\n')
-  expect(earlier.journal().match(/解説 2「二枚目」/g)).toHaveLength(1)
+  expect(earlier.journal().match(/Explainer のページ 2「二枚目」/g)).toHaveLength(1)
   expect(namesIn(path.join(renamed, 'pages'))).toEqual(['01-一枚目.md', '02-新しい題.md', 'sections.tsv'])
-  expect(again.journal().match(/解説 2「新しい題」/g)).toHaveLength(1)
+  expect(again.journal().match(/Explainer のページ 2「新しい題」/g)).toHaveLength(1)
 })
 
 // Value: protects=the word that a pending page could not be saved: one attempt, then the command that records the page, as

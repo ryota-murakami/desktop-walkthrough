@@ -11,7 +11,7 @@ final class SettingsCard: NSObject {
     static let width: CGFloat = 392
     /// From the card's edges to its rows. The scroll bar (17 pt) lies in the right one, clear of every control.
     private static let sideMargin: CGFloat = 20
-    /// Over the first heading and under the last row, scrolled with them: the first heading stands as far from 設定 as the
+    /// Over the first heading and under the last row, scrolled with them: the first heading stands as far from the title as the
     /// others from the group above.
     private static let listInset: CGFloat = 14
     private weak var hud: HUD?
@@ -38,10 +38,10 @@ final class SettingsCard: NSObject {
         root.layer?.cornerRadius = surfaceCornerRadius
         applyLook()
 
-        let title = NSTextField(labelWithString: "設定")
+        let title = NSTextField(labelWithString: "Settings card")
         title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         title.textColor = .labelColor
-        let close = IconButton(symbol: "xmark", label: "設定を閉じる", pointSize: 12, target: self, action: #selector(closePressed))
+        let close = IconButton(symbol: "xmark", label: "Settings card を閉じる", pointSize: 12, target: self, action: #selector(closePressed))
         list = SettingsList(store: settings)
         let scroll = makeScrollable(list, inset: Self.listInset, sideMargin: Self.sideMargin)
         for v in [title, close, scroll] as [NSView] {

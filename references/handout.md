@@ -33,8 +33,8 @@ A page can hold text for one audience only, between two lines that hold nothing 
 - The HUD omits `handout-only` blocks and the Handout omits `hud-only` ones; markers inside fenced code or inline code spans (`` `<!-- hud-only -->` ``) render as code.
 - A mismatched marker or alternate spelling (`<!--hud-only-->`, uppercase, trailing text) stops `$DW explain` with its line number and changes nothing.
 - A marker hidden from the line filter (indented inside a list item, or after a code fence ended inside a list) stops export with `HANDOUT_MARKER`.
-- HUD-specific phrasing (「解説パネル」「読んだ ▼」) outside `hud-only` or inside `handout-only` emits a warning with its line number (does not stop export): move it into `hud-only` or reword, then re-export.
-- A page whose only heading is `hud-only` is titled 「解説 N」 in the Handout.
+- HUD-specific phrasing (「Explainer」「読んだ ▼」) outside `hud-only` or inside `handout-only` emits a warning with its line number (does not stop export): move it into `hud-only` or reword, then re-export.
+- A page whose only heading is `hud-only` is titled 「ページ N」 in the Handout.
 
 ## What a Handout carries
 

@@ -92,14 +92,14 @@ extension ActingCheck {
             // Assert
             expect.equal(installed, false, "the setting as installed")
             expect.equal(whileOff.0, nil, "the label while it is off")
-            expect.equal(whileOff.1, "解説パネルを表示／隠す", "the tooltip while it is off")
+            expect.equal(whileOff.1, "Explainer を表示／隠す", "the tooltip while it is off")
             expect.equal(found?.words, "Status bar › Explainer button", "the first line")
-            expect.equal(found?.help, "解説パネルを表示／隠す", "the second line")
+            expect.equal(found?.help, "Explainer を表示／隠す", "the second line")
             expect.equal(whileOn, nil, "the tooltip while it is on")
             expect.equal(visible && hud.usableFrame(of: screen).contains(frame), true, "the whole label is on the screen")
             expect.equal(label.panel.ignoresMouseEvents, true, "clicks go through the label")
             expect.equal(away, true, "it goes with the pointer")
-            expect.equal(button.toolTip, "解説パネルを表示／隠す", "the tooltip after")
+            expect.equal(button.toolTip, "Explainer を表示／隠す", "the tooltip after")
         }
 
         // Value: protects=issue 356: a control of the HUD without a name in GLOSSARY.md fails here, so that a new button gets
@@ -243,7 +243,7 @@ extension ActingCheck {
                 for (name, selector) in [("the text", ".rd-block pre"), ("the mark", ".rd-mark"), ("the button", "#rd-go"), ("the rail", "#rd-rail")] {
                     names[name] = self.middle(of: selector, in: web).flatMap { self.rest(at: $0)?.words }
                 }
-                names["the header"] = views(IconButton.self, in: self.hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "解説の一覧" }.flatMap { self.rest(at: self.middle(of: $0))?.words }
+                names["the header"] = views(IconButton.self, in: self.hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "ページの一覧" }.flatMap { self.rest(at: self.middle(of: $0))?.words }
                 // A press on a button of the page, held: the HUD's next step comes before the page has answered
                 if let mark = self.middle(of: ".rd-mark", in: web), self.rest(at: mark) != nil {
                     self.label.isHeld = { true }
@@ -255,7 +255,7 @@ extension ActingCheck {
                     spin(0.9)
                     afterPress = self.label.shown?.words
                 } else { afterPress = "no label before the press" }
-                _ = views(IconButton.self, in: self.hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "解説の一覧" }.map { self.rest(at: self.middle(of: $0), clicks: 1) }
+                _ = views(IconButton.self, in: self.hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "ページの一覧" }.map { self.rest(at: self.middle(of: $0), clicks: 1) }
                 // The panel goes under a pointer that stands still
                 settings.set("explain.visible", 0)
                 reach(within: 2) { self.label.shown?.words.hasPrefix("Explainer") != true }
@@ -387,11 +387,11 @@ extension ActingCheck {
                     return said
                 }
                 var strip = self.hud.effects.rect(page, on: screen)
-                strip["title"] = "解説 1"
-                strip["stats"] = ["✓ 読んだまとまり 3/3"]
+                strip["title"] = "ページ 1"
+                strip["stats"] = ["✓ 読んだ Block 3/3"]
                 banner = play("banner", strip, at: middle(page))
                 let top = self.hud.effects.point(NSPoint(x: page.midX, y: page.maxY), on: screen)
-                achievement = play("toast", ["cx": top.x, "top": top.y, "title": "はじめの一歩", "desc": "最初のまとまりを読んだ", "points": 5],
+                achievement = play("toast", ["cx": top.x, "top": top.y, "title": "はじめの一歩", "desc": "最初の Block を読んだ", "points": 5],
                                    at: NSPoint(x: page.midX, y: page.maxY - 26))
             }
             hud.refresh()

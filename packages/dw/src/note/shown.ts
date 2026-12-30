@@ -19,7 +19,7 @@ import { everyNote, plainNote } from './files.ts'
 export function shownLast(dw: Dw): string | undefined {
   const plain = plainNote(dw).json
   // What was on the screen when the user switched its surface off explains nothing now
-  const notes = surfaceOn(dw, 'banner') ? everyNote(dw) : []
+  const notes = surfaceOn(dw, 'note') ? everyNote(dw) : []
   const note = notes
     .filter(({ file, id }) => id !== '' && isOnScreen(file, id))
     .toSorted((one, other) => one.seq - other.seq)

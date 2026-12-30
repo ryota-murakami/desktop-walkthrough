@@ -55,7 +55,7 @@ func explainRuleTests(_ report: TestReport) {
         expect.equal(text, """
         [HUD] Explain「② Cart、③ Rule」（ページ 4「Cart の合計」の図）
         選んだ所だけを説明する 1 ページを書き、dw explain - --over 4.1 で上に重ねて出してください。
-        確認「ページ 4 を読んでください」は開いたままです。
+        Dialog「ページ 4 を読んでください」は開いたままです。
 
         選んだ部分：
         - ② Cart
@@ -160,7 +160,7 @@ func explainRuleTests(_ report: TestReport) {
         expect.equal(stopped.look(moment(1, stopped: true)), true, "Stop")
     }
 
-    // Value: protects=前の解説 and 次の解説 go through the pages as the walkthrough showed them; fails_when=a stacked page
+    // Value: protects=前のページ and 次のページ go through the pages as the walkthrough showed them; fails_when=a stacked page
     //   stands between two pages; no_claim=paging while a stacked page is on screen (W323)
     report.test("U548", "paging passes over stacked pages") { expect in
         expect.equal(ExplainStackRule.neighbour(of: 5, by: 1, in: stackedPages), 8, "after page 5")

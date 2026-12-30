@@ -2402,7 +2402,7 @@ function startBlocks(content) {
       mark.type = 'button';
       mark.className = 'rd-mark rd-ui';
       mark.setAttribute('aria-pressed', 'false');
-      mark.setAttribute('aria-label', `${i + 1} つ目のまとまりに読んだ印をつける`);
+      mark.setAttribute('aria-label', `${i + 1} つ目の Block に Reading mark をつける`);
       mark.innerHTML = '<svg viewBox="0 0 18 18"><path d="M5 9.4l2.7 2.7L13 6.6"/></svg>';
       mark.addEventListener('click', event => { event.stopPropagation(); toggle(i); });
       wrap.append(mark, source);

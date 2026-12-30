@@ -743,7 +743,7 @@ extension ActingRule {
     }
 }
 
-/// Which words the Status bar's Answer buttons carry: 質問の回答を準備中 and 回答が届きました, or 準備中 and 回答.
+/// Which words the Status bar's Answer buttons carry: 質問の Answer を準備中 and Answer が届きました, or 準備中 and Answer.
 ///
 /// Why it exists: the buttons grow to the left from the Dialog button or the Explainer's button, and on a bar beside the display
 /// notch the long words of both reached under it (issue 353). Asked by {@link HUD.updateAnswerButtons} at every refresh.

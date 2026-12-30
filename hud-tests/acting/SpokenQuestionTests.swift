@@ -197,7 +197,7 @@ extension ActingCheck {
             ahead = 5.1
             hud.updateSideQuestion()
             expect.equal([hud.listening.words.panel.isVisible, hud.side.sent == nil], [false, true], "its words go, and it takes no answer's place")
-            expect.equal(hud.listening.notice?.text, "声の質問に答えを取れませんでした", "the bar says it")
+            expect.equal(hud.listening.notice?.text, "Spoken question の答えを取れませんでした", "the bar says it")
             expect.equal(hud.side.field.text, "これは何。", "and its words are in the Question field")
             expect.equal(said.last ?? "none", "cancel", "the last word to a Bridge that may come back")
         }
@@ -216,7 +216,7 @@ extension ActingCheck {
             bridgeAnswers("handed", of: id)
             expect.equal([inboxSize == inbox, isStopOn(), hud.side.sent == nil], [true, true, true], "nothing in the inbox, Stop is on, the question is over")
             expect.equal(hud.listening.words.panel.isVisible, false, "the words are gone")
-            expect.equal(hud.listening.notice?.text, "停止中です。再開はミラーの入力欄から", "what the bar says")
+            expect.equal(hud.listening.notice?.text, "停止中です。再開は Mirror の Input box から", "what the bar says")
         }
 
         /// A Next dialog with a `dw` that waits for it, or with none.

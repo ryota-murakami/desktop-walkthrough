@@ -170,7 +170,7 @@ extension PreviewCheck {
     private func gripToPinGap(in panel: CodePreviewPanel) -> CGFloat {
         // The grip right of the lines is the one that ends furthest right
         let grip = views(Grip.self, in: panel.panel.contentView).max { frame(of: $0, in: panel).maxX < frame(of: $1, in: panel).maxX }
-        let pin = views(IconButton.self, in: panel.panel.contentView).first { $0.toolTip == "コードをピン留め" }
+        let pin = views(IconButton.self, in: panel.panel.contentView).first { $0.toolTip == "Code preview をピン留め" }
         return frame(of: pin, in: panel).minX - frame(of: grip, in: panel).maxX
     }
 
@@ -243,7 +243,7 @@ extension PreviewCheck {
                 startOver()
                 return
             }
-            press("コードをピン留め", in: panel)
+            press("Code preview をピン留め", in: panel)
             let opened = panel.panel.frame
             // Act
             panel.place(NSRect(x: opened.minX, y: opened.minY, width: 360, height: opened.height))
@@ -254,7 +254,7 @@ extension PreviewCheck {
             let grip = frame(of: views(Grip.self, in: panel.panel.contentView).max { $0.frame.maxX < $1.frame.maxX }, in: panel)
             let copy = frame(of: panel.copyButton, in: panel)
             let pin = frame(of: views(IconButton.self, in: panel.panel.contentView).first { $0.toolTip == "ピン留めを外す" }, in: panel)
-            let close = frame(of: views(IconButton.self, in: panel.panel.contentView).first { $0.toolTip == "コードを閉じる" }, in: panel)
+            let close = frame(of: views(IconButton.self, in: panel.panel.contentView).first { $0.toolTip == "Code preview を閉じる" }, in: panel)
             picture(panel, "w29-narrowest")
             startOver()
             // Assert
@@ -279,9 +279,9 @@ extension PreviewCheck {
             // Arrange: the two previews, each pinned
             startOver()
             let board = hover(Fixture.board)
-            if let board { press("コードをピン留め", in: board) }
+            if let board { press("Code preview をピン留め", in: board) }
             let card = hover(Fixture.card)
-            if let card { press("コードをピン留め", in: card) }
+            if let card { press("Code preview をピン留め", in: card) }
             let bothPinned = board?.isPinned == true && card?.isPinned == true
             previews.pasteboard.clearContents()
             // Act: the copy button of Board.tsx, then that of Card.tsx

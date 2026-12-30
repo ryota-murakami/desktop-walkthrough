@@ -324,7 +324,9 @@ test("a page's journal line is written with the page, and a journal that cannot 
   scratch.write('record_dir', locked)
   const refused = await savePageAgain(scratch, 3, '# 三枚目\n')
   // Assert
-  expect(scratch.journal().match(/📖 解説 1「直した一枚目」 → pages\/01-直した一枚目.md$/gm)).toHaveLength(1)
+  expect(
+    scratch.journal().match(/📖 Explainer のページ 1「直した一枚目」 → pages\/01-直した一枚目.md$/gm),
+  ).toHaveLength(1)
   expect(refused.status).toBe(1)
   expect(refused.stdout).toContain('explainer: page 3 is shown, but the record could not keep it (see above)')
   expect(existsSync(path.join(locked, 'pages/03-三枚目.md'))).toBe(true)
@@ -908,16 +910,16 @@ test('a page whose only heading is hud-only is titled by its number in a Handout
   // Act
   const title = recordedTitle(page, parseSections('1\t\n'), 'handout')
   // Assert
-  expect(title).toBe('解説 1')
+  expect(title).toBe('ページ 1')
 })
 
-test("a page with no heading is titled 解説 1 in the Handout, not by its file name's 解説-1", () => {
+test("a page with no heading is titled ページ 1 in the Handout, not by its file name's 解説-1", () => {
   // Arrange
   const page = { number: 1, file: '/demo/pages/01-解説-1.md', text: '本文だけ\n' }
   // Act
   const title = recordedTitle(page, parseSections('1\t\n'), 'handout')
   // Assert
-  expect(title).toBe('解説 1')
+  expect(title).toBe('ページ 1')
 })
 
 test('a rewritten page whose earlier file cannot be removed leaves the record as it was, and says so', async () => {

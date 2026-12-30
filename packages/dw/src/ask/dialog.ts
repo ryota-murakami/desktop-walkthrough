@@ -29,7 +29,7 @@ const LOCK_S = 5
 
 /** The Dialog as the HUD reads it from ask.json. */
 function askJson(id: string, dialog: NewDialog): string {
-  const { text, ok, no, icon, buttons, anchor = null, next, forPage, grantsBanner } = dialog
+  const { text, ok, no, icon, buttons, anchor = null, next, forPage, grantsNote } = dialog
   // The bar shows this while the Dialog is open, and returns to status.txt when it is gone (issue 124)
   const line =
     dialog.kind === 'ask'
@@ -47,7 +47,7 @@ function askJson(id: string, dialog: NewDialog): string {
     // The HUD's name for it, which one of an earlier version reads too
     ...(next && { read: true }),
     ...(forPage && { page: true }),
-    ...(grantsBanner && { grants: 'note.on' }),
+    ...(grantsNote && { grants: 'note.on' }),
   }
   return `${JSON.stringify(shown, null, 2)}\n`
 }
@@ -108,8 +108,8 @@ export async function openDialog(
     forget()
   }
   logDialog(dw, dialog)
-  const { kind, ok, no, next, grantsBanner } = dialog
-  return { dialog: { id, kind, ok, no, next, ...(grantsBanner && { grantsBanner }) }, waiter }
+  const { kind, ok, no, next, grantsNote } = dialog
+  return { dialog: { id, kind, ok, no, next, ...(grantsNote && { grantsNote }) }, waiter }
 }
 
 /** Puts the written Dialog PART, its waiter and what goes with them in place. Gives the waiter's line. Under the lock. */

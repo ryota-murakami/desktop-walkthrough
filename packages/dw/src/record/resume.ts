@@ -28,7 +28,7 @@ export function journalResumed(dw: Dw, record: string, count: number, next: numb
   const file = path.join(record, 'journal.md')
   const now = dw.now()
   writes(file, dw.err, () => appendFileSync(file, `\n## 再開 ${dayOf(now)} ${hourMinute(now)}\n\n`))
-  journalTo(dw, record, `⏯ 再開：解説 ${count} 枚をパネルに戻した（次のページは ${next}）`)
+  journalTo(dw, record, `⏯ 再開：Explainer のページ ${count} 枚を戻した（次のページは ${next}）`)
 }
 
 /**

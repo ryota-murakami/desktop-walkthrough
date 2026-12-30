@@ -119,7 +119,7 @@ final class QuestionField: NSObject, InputTextOwner, NSTextViewDelegate {
         textView.font = .systemFont(ofSize: 15)
         textView.typingAttributes = [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.textColor]
         textView.textContainerInset = NSSize(width: 0, height: 0)
-        textView.setAccessibilityLabel("すぐ質問")
+        textView.setAccessibilityLabel("Question field")
         scroll.documentView = textView
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true

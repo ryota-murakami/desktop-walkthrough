@@ -11,7 +11,7 @@ const switches = (scratch: Scratch, chosen: Record<string, number>): string =>
   scratch.write('settings.json', JSON.stringify(chosen))
 
 const BANNER_OFF =
-  "dw note: 説明バナー is OFF in the user's settings: nothing was shown or saved. Fix: write it beside the thing with dw annotate, and go on. Do not ask the user to switch it on, unless code needs more words than that: then dw ask --banner.\n"
+  "dw note: Note is OFF in the user's settings: nothing was shown or saved. Fix: write it beside the thing with dw annotate, and go on. Do not ask the user to switch it on, unless code needs more words than that: then dw ask --note.\n"
 
 /** Every way to ask for a Note, by its name. */
 const NOTES: [string, string[]][] = [
@@ -42,7 +42,7 @@ test.each(NOTES)(
       undefined,
       undefined,
     ])
-    expect(scratch.journal('notes')).not.toContain('説明バナー')
+    expect(scratch.journal('notes')).not.toContain('Note「')
   },
 )
 
@@ -74,9 +74,7 @@ test('a banner switched off while it comes up ends dw note at once and says that
   // Assert
   expect([status, stderr]).toEqual([
     78,
-    expect.stringContaining(
-      "説明バナー is OFF in the user's settings: the text is kept and is not on the screen.",
-    ),
+    expect.stringContaining("Note is OFF in the user's settings: the text is kept and is not on the screen."),
   ])
   expect(Date.now() - pressedAt).toBeLessThan(2500)
 })
@@ -161,9 +159,9 @@ test('a prepared banner, page or Pause whose surface is off is refused before an
   }
   // Assert
   expect(outcomes.map(({ status, stderr }) => [status, stderr.split(' OFF')[0]])).toEqual([
-    [78, 'dw wait-user --then note: 説明バナー is'],
+    [78, 'dw wait-user --then note: Note is'],
     [78, 'dw wait-user --then explain: Explainer is'],
-    [78, 'dw wait-user --then pause: Explainer and 説明バナー are'],
+    [78, 'dw wait-user --then pause: Explainer and Note are'],
   ])
   expect(scratch.read('ask.json')).toBeUndefined()
 })
@@ -185,14 +183,34 @@ test('dw go names the switches, and the next command says once what the user swi
   const back = await scratch.dw('say', '合計を見ました')
   await endHud(scratch)
   // Assert
-  expect(stdout).toContain('surfaces: Explainer ON, 説明バナー OFF\n')
+  expect(stdout).toContain('surfaces: Explainer ON, Note OFF\n')
   expect(before.stderr).toBe('')
   const told = atOnce.map(({ stderr }) => stderr).join('')
   expect(told.match(/^settings: .*$/gm)).toEqual([
-    'settings: Explainer OFF, 説明バナー ON (the user switched them): put a Note beside what you explain now, and go on with both',
+    'settings: Explainer OFF, Note ON (the user switched them): put a Note beside what you explain now, and go on with both',
   ])
   expect(later.stderr).toBe('')
   expect(back.stderr).toBe('settings: Explainer ON (the user switched it)\n')
+})
+
+// Value: protects=issue 382: a walkthrough that goes on over an update of the plugin hears of no press that nobody made
+//   fails_when=the other name that an earlier version wrote for the Note, or a surface that had no switch yet, reads as switched
+//   seam=the file of the version before, written by hand
+test('a switch that an earlier version named another way is not said to have been pressed', async () => {
+  // Arrange
+  const scratch = makeScratch()
+  readyToStart(scratch)
+  switches(scratch, {})
+  await go(scratch, 'update')
+  const [whose] = (scratch.read('surfaces-told') ?? '').split('\n')
+  scratch.write('surfaces-told', `${whose}\nExplainer OFF, 説明バナー OFF\n`)
+  // Act
+  const { stderr } = await scratch.dw('say', '合計の行を見ています')
+  const told = scratch.read('surfaces-told')
+  await endHud(scratch)
+  // Assert
+  expect(stderr).toBe('settings: Explainer ON (the user switched it)\n')
+  expect(told).toBe(`${whose}\nExplainer ON, Note OFF\n`)
 })
 
 // Value: protects=issue 354: a page or a Note that the HUD reported in the moment the user switched it off counts as not shown

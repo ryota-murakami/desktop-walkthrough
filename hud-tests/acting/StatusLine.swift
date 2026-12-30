@@ -94,10 +94,10 @@ extension ActingCheck {
             expect.equal(hud.lastActivity, .waiting, "activity with the question")
             expect.equal(hud.sentenceLabel.stringValue, "確認待ち：見えますか", "Status bar on the opening refresh")
             expect.equal([hud.dialog.okButton.label, hud.dialog.noButton.label], ["見た", "まだ"], "buttons on the opening refresh")
-            expect.equal(Array(spoken[start...]), ["確認：見えますか"], "on the opening refresh")
+            expect.equal(Array(spoken[start...]), ["Dialog：見えますか"], "on the opening refresh")
             clock.now += 0.6
             hud.flushPendingGiveBack()
-            expect.equal(Array(spoken[start...]), ["確認：見えますか"], "after the handoff delay")
+            expect.equal(Array(spoken[start...]), ["Dialog：見えますか"], "after the handoff delay")
 
             // An open Dialog blocks a demonstration. No handoff is due until one actually runs.
             Session.busy(true)
@@ -130,7 +130,7 @@ extension ActingCheck {
             hud.refresh()
             expect.equal(hud.lastMode, "running", "mode after the Input box gives back the keyboard")
             expect.equal(hud.sentenceLabel.stringValue, "確認待ち：次へ進みますか", "Dialog line after typing")
-            expect.equal(Array(spoken[afterTyping...]), ["確認：次へ進みますか"], "one question after typing")
+            expect.equal(Array(spoken[afterTyping...]), ["Dialog：次へ進みますか"], "one question after typing")
             try? FileManager.default.removeItem(atPath: dialogPath)
             hud.refresh()
 
@@ -140,12 +140,12 @@ extension ActingCheck {
             let duringTyping = spoken.count
             publishDialog(id: "while-typing", text: "保存しますか", ok: "保存", no: "戻る", line: "確認待ち：保存しますか")
             hud.refresh()
-            expect.equal(Array(spoken[duringTyping...]), ["確認：保存しますか"], "question while typing")
+            expect.equal(Array(spoken[duringTyping...]), ["Dialog：保存しますか"], "question while typing")
             hud.refresh()
             try? FileManager.default.removeItem(atPath: typingPath)
             hud.refresh()
             expect.equal(hud.sentenceLabel.stringValue, "確認待ち：保存しますか", "the Dialog's line becomes visible")
-            expect.equal(Array(spoken[duringTyping...]), ["確認：保存しますか"], "typing ends without repeating the Dialog")
+            expect.equal(Array(spoken[duringTyping...]), ["Dialog：保存しますか"], "typing ends without repeating the Dialog")
             try? FileManager.default.removeItem(atPath: dialogPath)
             hud.refresh()
         }
@@ -172,7 +172,7 @@ extension ActingCheck {
             hud.flushPendingGiveBack()
 
             // Assert
-            expect.equal(Array(spoken[start...]), ["確認：進みますか"], "after the later question")
+            expect.equal(Array(spoken[start...]), ["Dialog：進みますか"], "after the later question")
             try? FileManager.default.removeItem(atPath: dialogPath)
             Session.busy(true)
             Session.act()
@@ -228,7 +228,7 @@ extension ActingCheck {
                 publishDialog(id: "w190-first", text: "見えますか", ok: "見た", no: "まだ", line: "確認待ち：見えますか")
                 hud.refresh()
                 expect.equal(hud.lastActivity, .waiting, "\(name) waits for the first answer")
-                expect.equal(Array(spoken[first...]), ["確認：見えますか"], "\(name) first question on the handoff")
+                expect.equal(Array(spoken[first...]), ["Dialog：見えますか"], "\(name) first question on the handoff")
                 expect.equal([hud.dialog.isParked, hud.dialog.okButton.isEnabled], [true, false], "\(name) starts as a strip")
                 let start = spoken.count
 
@@ -246,7 +246,7 @@ extension ActingCheck {
                 expect.equal(hud.dialog.isPinnedOpen && screen.contains(hud.dialog.panel.frame), true, "\(name) stays open")
                 clock.now += 0.6
                 hud.flushPendingGiveBack()
-                expect.equal(Array(spoken[start...]), ["確認：進みますか"], "\(name) announcements")
+                expect.equal(Array(spoken[start...]), ["Dialog：進みますか"], "\(name) announcements")
                 try? FileManager.default.removeItem(atPath: dialogPath)
                 hud.refresh()
             }
@@ -451,7 +451,7 @@ extension ActingCheck {
             try? page.write(toFile: "\(noteKeptDir)/w180.html", atomically: true, encoding: .utf8)
             let note = "{\"id\":\"w180\",\"title\":\"六つ目\",\"width\":460,\"seq\":6,\"closed\":\"最初の質問\"}"
             try? note.write(toFile: "\(noteKeptDir)/w180.json", atomically: true, encoding: .utf8)
-            let notice = "古い説明バナー「最初の質問」を閉じました"
+            let notice = "古い Note「最初の質問」を閉じました"
             let noticed = reach { self.hud.sentenceLabel.stringValue == notice }
             // Act: a Dialog opens
             let nextLine = "❓ 確認待ち：メモのあと（HUDの 続ける／キャンセル で答えてください）"

@@ -41,7 +41,7 @@ export async function note(dw: Dw, args: string[], context: NoteContext = {}): P
   if (ask.clear !== undefined) return clearNotes(dw, ask.clear)
   if (ask.source === '') die(USAGE)
   stopGate(dw)
-  refuseWhenOff(dw, 'dw note', 'banner')
+  refuseWhenOff(dw, 'dw note', 'note')
   // A file now stays a file: removed while this dw waits for the Notes' lock (another dw note holds it, or 次へ started this
   // prepared Note just after its check), it shows no Note instead of its path (issue 172)
   const wasFile = ask.source !== '-' && isFile(ask.source)

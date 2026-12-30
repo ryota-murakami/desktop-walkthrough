@@ -87,7 +87,7 @@ test('dw debug cookie sets the cookie in the Debug browser and journals its name
     ['Storage.setCookies', { name: 'XDEBUG_SESSION', value: 'value-9f3', url: SHOP }],
   ])
   expect(debugging.scratch.journal('debug-check')).toContain(
-    '🍪 デバッグブラウザに cookie「XDEBUG_SESSION」を設定\n',
+    '🍪 Debug browser に cookie「XDEBUG_SESSION」を設定\n',
   )
   expect(isWritten('value-9f3', debugging)).toBe(false)
 })

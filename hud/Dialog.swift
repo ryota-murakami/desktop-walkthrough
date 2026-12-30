@@ -1,13 +1,13 @@
 // The Dialog of the HUD: a short question with its answers, or 次へ alone (`dw ask`, `dw wait-user`), with optional feedback
 // buttons that tell the agent something without answering.
 //
-// It explains nothing: `dw` keeps its text short, and text to read is the banner's (Note.swift) or the Explainer's, which the
+// It explains nothing: `dw` keeps its text short, and text to read is the Note's (Note.swift) or the Explainer's, which the
 // user can switch off (issue 354). A Dialog has no switch: without an answer the agent could not go on.
 //
 // `Dialog` holds the panel, its views and the state of the question that is open. The extension of `HUD` below places it
 // beside the other surfaces and carries a press to the agent. It appears by the bar, never on the Explainer, and can be
 // dragged anywhere; the place is remembered. It stays above every window, except that a click in the Explainer sends it
-// behind. It shows on the desktop of the banner or page it belongs to; the Dialog button on the bar, lit while the Dialog is
+// behind. It shows on the desktop of the Note or page it belongs to; the Dialog button on the bar, lit while the Dialog is
 // before the user, calls it elsewhere and puts it away.
 import AppKit
 
@@ -264,9 +264,9 @@ final class Dialog {
     /// The Dialog whose page the HUD has brought in front, or found there: once a Dialog ({@link HUD.bringPageForDialog}). The
     /// page is lit from then on.
     var pageCameFor = ""
-    /// The walkthrough whose question is whether the banner may show (`"grants": "note.on"` in ask.json, `dw ask --banner`);
+    /// The walkthrough whose question is whether a Note may show (`"grants": "note.on"` in ask.json, `dw ask --note`);
     /// nil for every other question. Read when the Dialog opens: a yes counts for that walkthrough and no later one.
-    var asksForBannerIn: String?
+    var asksForNoteIn: String?
     /// The place of what the question is about (`dw ask --anchor`), nil when it names none.
     var anchor: NSRect?
     /// The Status bar's line for the open question, with its id. `refresh` reads it and does not read `ask.json` again.
@@ -371,7 +371,7 @@ final class Dialog {
         // dw writes "read" only for 次へ alone: any other question reads false, whatever came before it
         isNext = DialogNotificationRule.isNext(read: asked["read"])
         isForPage = isNext && asked["page"] as? Bool == true
-        asksForBannerIn = asked["grants"] as? String == "note.on" ? (try? String(contentsOfFile: walkthroughPath, encoding: .utf8)) ?? "" : nil
+        asksForNoteIn = asked["grants"] as? String == "note.on" ? (try? String(contentsOfFile: walkthroughPath, encoding: .utf8)) ?? "" : nil
         anchor = cocoaRect(asked["anchor"])
         // Also with the option off: it can be turned on while the Dialog is open
         okButton.hasRoomForKeyHint = isNext
@@ -396,7 +396,7 @@ final class Dialog {
         id = ""
         isNext = false
         isForPage = false
-        asksForBannerIn = nil
+        asksForNoteIn = nil
         anchor = nil
         isParked = false
         isPinnedOpen = false
@@ -505,7 +505,7 @@ final class Dialog {
             button.label = "✓ " + label
             button.widthAnchor.constraint(equalToConstant: button.intrinsicContentSize.width).isActive = true
             button.heightAnchor.constraint(equalToConstant: CapsuleButton.height).isActive = true
-            button.helpText = "押すとエージェントに伝わります（確認は開いたままです）"
+            button.helpText = "押すとエージェントに伝わります（Dialog は開いたままです）"
             button.label = label
             extras.addArrangedSubview(button)
         }
@@ -637,7 +637,7 @@ extension HUD {
             pendingGiveBack = nil
             if !hudHidden {
                 dialog.barLine?.announced = true
-                announce("確認：" + ((asked["text"] as? String) ?? ""))
+                announce("Dialog：" + ((asked["text"] as? String) ?? ""))
                 announced = true
             }
         }
@@ -1074,18 +1074,18 @@ extension HUD {
                                                                 route: .lateAnswer, replacedByAnotherDialog: false)
         // Before the answer is there: the agent's next command reads the switch
         // Also for a Dialog that dw has replaced meanwhile: its answer goes out as a message
-        if let walkthrough = dialog.asksForBannerIn {
+        if let walkthrough = dialog.asksForNoteIn {
             if answer != "ok" {
                 // A yes whose HUD crashed before the press was on file: the user was asked again, and says no
-                endBannerGrant()
-            } else if !grantBanner(in: walkthrough) {
+                endNoteGrant()
+            } else if !grantNote(in: walkthrough) {
                 // A yes that switched nothing on is no yes: the Dialog stays, and the bar says that the press did not go
                 return noteNotSent(label)
             }
         }
         /// Not written: the Dialog stays as it was, and the bar says the press did not go.
         func pressDidNotGo() {
-            if dialog.asksForBannerIn != nil { endBannerGrant() }
+            if dialog.asksForNoteIn != nil { endNoteGrant() }
             noteNotSent(label)
         }
         var out = DialogAnswerOut(dialogID: dialogID, label: label, lateMessage: lateMessage, journalLine: lateLine, byVoice: byVoice ? true : nil)

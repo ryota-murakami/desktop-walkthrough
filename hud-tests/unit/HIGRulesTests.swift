@@ -203,14 +203,14 @@ func lateAnswerMessageTests(_ report: TestReport) {
     //   no_claim=that answerDialog passes the Dialog's read flag and the pressed answer (W86 in hud-acting-check)
     report.test("U268", "a late 中断 on a Next dialog tells the agent to ask nothing and wait for the user's signal") { expect in
         // Arrange
-        let question = "🙋 解説 2 を読んでください"
+        let question = "🙋 ページ 2 を読んでください"
         // Act
         let paused = DialogNotificationRule.lateAnswerMessage(question: question, label: "中断", secondAnswer: true, isNext: true)
         let renamed = DialogNotificationRule.lateAnswerMessage(question: question, label: "あとで", secondAnswer: true, isNext: true)
         // Assert
-        expect.equal(paused, "[HUD] 🙋 解説 2 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）",
+        expect.equal(paused, "[HUD] 🙋 ページ 2 を読んでください → 「中断」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）",
                      "message for 中断 on a Next dialog")
-        expect.equal(renamed, "[HUD] 🙋 解説 2 を読んでください → 「あとで」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）",
+        expect.equal(renamed, "[HUD] 🙋 ページ 2 を読んでください → 「あとで」を押しました（読むのを中断：何も聞かずに、続きの合図を待つ）",
                      "message for a Next dialog's second answer renamed with --no")
     }
 
@@ -219,11 +219,11 @@ func lateAnswerMessageTests(_ report: TestReport) {
     //   no_claim=that answerDialog tells the first answer from the second (W86 in hud-acting-check)
     report.test("U269", "a late 次へ on a Next dialog reaches the agent as the plain message, without the pause hint") { expect in
         // Arrange
-        let question = "🙋 解説 2 を読んでください"
+        let question = "🙋 ページ 2 を読んでください"
         // Act
         let next = DialogNotificationRule.lateAnswerMessage(question: question, label: "次へ", secondAnswer: false, isNext: true)
         // Assert
-        expect.equal(next, "[HUD] 🙋 解説 2 を読んでください → 「次へ」を押しました", "message for 次へ on a Next dialog")
+        expect.equal(next, "[HUD] 🙋 ページ 2 を読んでください → 「次へ」を押しました", "message for 次へ on a Next dialog")
     }
 
     // Value: protects=issue 63: the second answer of any Dialog that is not a Next dialog (dw wait-user without --read,
@@ -262,8 +262,8 @@ func nextDialogTests(_ report: TestReport) {
     //   no_claim=that updateDialog calls it on every parse and forgets the flag with the Dialog (W86 and W88 in hud-acting-check)
     report.test("U271", "a Dialog whose ask.json says \"read\": true is a Next dialog, and one that says \"read\": false is not") { expect in
         // Arrange
-        let reading = askJSON(#"{"id":"r-1","read":true,"text":"解説 2 を読んでください"}"#)
-        let notReading = askJSON(#"{"id":"r-2","read":false,"text":"解説 2 を読んでください"}"#)
+        let reading = askJSON(#"{"id":"r-1","read":true,"text":"ページ 2 を読んでください"}"#)
+        let notReading = askJSON(#"{"id":"r-2","read":false,"text":"ページ 2 を読んでください"}"#)
         // Act
         let readingIsNext = DialogNotificationRule.isNext(read: reading["read"])
         let notReadingIsNext = DialogNotificationRule.isNext(read: notReading["read"])
@@ -279,8 +279,8 @@ func nextDialogTests(_ report: TestReport) {
     //   no_claim=that a writer emits a number (dw ask writes true or no key)
     report.test("U272", "a Dialog whose ask.json says \"read\": 1 or 1.0 is not a Next dialog, as dw wait-user --wait reads it") { expect in
         // Arrange
-        let one = askJSON(#"{"id":"r-3","read":1,"text":"解説 2 を読んでください"}"#)
-        let onePointZero = askJSON(#"{"id":"r-4","read":1.0,"text":"解説 2 を読んでください"}"#)
+        let one = askJSON(#"{"id":"r-3","read":1,"text":"ページ 2 を読んでください"}"#)
+        let onePointZero = askJSON(#"{"id":"r-4","read":1.0,"text":"ページ 2 を読んでください"}"#)
         // Act
         let oneIsNext = DialogNotificationRule.isNext(read: one["read"])
         let onePointZeroIsNext = DialogNotificationRule.isNext(read: onePointZero["read"])
@@ -296,8 +296,8 @@ func nextDialogTests(_ report: TestReport) {
     //   detail=a Dialog whose `ask.json` says `"read": "true"` or `null`, or has no `"read"`, is not a Next dialog
     report.test("U273", "a Dialog whose ask.json says \"read\": \"true\" or null, or has no \"read\", is not a Next dialog") { expect in
         // Arrange
-        let text = askJSON(#"{"id":"r-5","read":"true","text":"解説 2 を読んでください"}"#)
-        let null = askJSON(#"{"id":"r-6","read":null,"text":"解説 2 を読んでください"}"#)
+        let text = askJSON(#"{"id":"r-5","read":"true","text":"ページ 2 を読んでください"}"#)
+        let null = askJSON(#"{"id":"r-6","read":null,"text":"ページ 2 を読んでください"}"#)
         let missing = askJSON(#"{"id":"r-7","text":"設定を開いてください"}"#)
         // Act
         let textIsNext = DialogNotificationRule.isNext(read: text["read"])
@@ -376,9 +376,9 @@ func answerRouteTests(_ report: TestReport) {
                                                                   route: .lateAnswerToReplacedDialog, replacedByAnotherDialog: false)
         // Assert
         expect.equal(late, "  → 「続ける」（待ち受けが無かったので、メッセージで届けた）", "journal line of a late answer to the open Dialog")
-        expect.equal(replaced, "  → 「続ける」（「❓ このファイルを消しますか」への答え。確認が差し替わっていたので、メッセージで届けた）",
+        expect.equal(replaced, "  → 「続ける」（「❓ このファイルを消しますか」への答え。Dialog が差し替わっていたので、メッセージで届けた）",
                      "journal line of a press on a Dialog dw replaced")
-        expect.equal(withdrawn, "  → 「できない・中断」（「🙋 設定を開いてください」への答え。確認が取り下げられていたので、メッセージで届けた）",
+        expect.equal(withdrawn, "  → 「できない・中断」（「🙋 設定を開いてください」への答え。Dialog が取り下げられていたので、メッセージで届けた）",
                      "journal line of a press on a Dialog dw withdrew")
     }
 
@@ -981,7 +981,7 @@ func feedbackMessageTests(_ report: TestReport) {
         // Act
         let reading = DialogNotificationRule.feedbackMessage(question: "🙋 ページ 4 を読んでください", label: "読んでいます")
         // Assert
-        expect.equal(reading, "[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）", "message of 読んでいます on a Next dialog")
+        expect.equal(reading, "[HUD] フィードバック「読んでいます」（Dialog「🙋 ページ 4 を読んでください」は開いたままです）", "message of 読んでいます on a Next dialog")
     }
 }
 
@@ -1175,7 +1175,7 @@ func statusLineRuleTests(_ report: TestReport) {
     report.test("U462", "an unread or preparing Answer cannot hide a failed delivery on the Status bar") { expect in
         // Arrange
         let failure = (symbol: "exclamationmark.triangle.fill", sentence: "送れませんでした")
-        for progress in ["回答が届きました", "質問の回答を準備中"] {
+        for progress in ["Answer が届きました", "質問の Answer を準備中"] {
             // Act
             let line = StatusLineRule.line(mode: "running", notDelivered: failure,
                 pending: ("text.bubble.fill", progress), layoutNotice: nil, noteNotice: nil,
@@ -1190,7 +1190,7 @@ func statusLineRuleTests(_ report: TestReport) {
     //   seam=the two kinds of Layout notice; no_claim=the file write
     report.test("U463", "a failed Layout restore takes priority over Answer progress while an ordinary notice waits") { expect in
         // Arrange
-        let progress = (symbol: "text.bubble.fill", sentence: "回答が届きました")
+        let progress = (symbol: "text.bubble.fill", sentence: "Answer が届きました")
         // Act
         let warning = StatusLineRule.line(mode: "running", notDelivered: nil, pending: progress,
             layoutNotice: "前の配置に戻せませんでした", layoutSymbol: "exclamationmark.triangle.fill",
@@ -1200,7 +1200,7 @@ func statusLineRuleTests(_ report: TestReport) {
             now: Date(), flowText: nil, typingSentence: "")
         // Assert
         expect.equal(warning, StatusLineChoice(symbol: "exclamationmark.triangle.fill", sentence: "前の配置に戻せませんでした", mark: nil), "failure")
-        expect.equal(ordinary.sentence, "回答が届きました", "ordinary notice")
+        expect.equal(ordinary.sentence, "Answer が届きました", "ordinary notice")
     }
 
     // Value: protects=issue 132, a sentence staying as if it were current, and issue 124's Dialog: the bar shows the
@@ -1214,7 +1214,7 @@ func statusLineRuleTests(_ report: TestReport) {
     report.test("U373", "a sentence from status.txt carries （N 分前） from 120 s, and a Dialog, a notice, Stop and a not-delivered line carry none") { expect in
         // Arrange
         let written = Date(timeIntervalSince1970: 1_000)
-        let stop = "停止しました。ミラーの入力欄からメッセージを送ると再開します"
+        let stop = "停止しました。Mirror の Input box からメッセージを送ると再開します"
         let notDelivered = (symbol: "exclamationmark.triangle.fill", sentence: "「送信」を送れませんでした。Claude Code には届いていません")
         // Act
         let at119 = StatusLineRule.age(written: written, now: written.addingTimeInterval(119))

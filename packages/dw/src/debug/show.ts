@@ -41,7 +41,7 @@ export interface ShowAsk {
   note: boolean
   /** The Pause is a step of the section's run: a Stepper on its Note, the list of steps on its page */
   step: boolean
-  /** The page stays in front: the user has switched off the banner that would have stood beside the code */
+  /** The page stays in front: the user has switched off the Note that would have stood beside the code */
   pageInFront?: boolean
 }
 
@@ -124,13 +124,13 @@ export async function showPause(dw: Dw, asked: ShowAsk, expected?: ExpectedPlace
     yieldToUser(dw)
     // The user's switches go before what the agent asked for (issue 354). Read now: they may have moved meanwhile
     const page = asked.page && surfaceOn(dw, 'explainer')
-    const note = asked.note && surfaceOn(dw, 'banner')
+    const note = asked.note && surfaceOn(dw, 'note')
     if (!page && !note && (asked.page || asked.note)) return await tellPause(dw, whole, place, folder)
     const ask = { ...whole, page, note, pageInFront: page && whole.note && !note }
     const shown = await surfaces(dw, ask, pause, folder)
     // Switched off while it was shown: the Pause still reaches the user, by the agent's words
     if (shown.status === SURFACE_OFF) return await tellPause(dw, whole, place, folder)
-    journal(dw, `⏸ 停止 ${pause.n}「${ask.title}」 ${place}（${ask.session}）`)
+    journal(dw, `⏸ Pause ${pause.n}「${ask.title}」 ${place}（${ask.session}）`)
     dw.out(`debug show: pause ${pause.n} ${place}\n${holdLine(dw, ask.session, pause)}`)
     return shown
   } finally {
@@ -148,7 +148,7 @@ async function tellPause(dw: Dw, asked: ShowAsk, place: string, folder: string):
   dw.out(`paused: ${place}\n${readText(path.join(folder, 'note.md')) ?? ''}\n`)
   const wanted: Surface[] = [
     ...(asked.page ? (['explainer'] as const) : []),
-    ...(asked.note ? (['banner'] as const) : []),
+    ...(asked.note ? (['note'] as const) : []),
   ]
   const off = wanted.filter((surface) => !surfaceOn(dw, surface))
   dw.err(`${offLine('dw debug show', off, 'the Pause is printed above and is not on the screen')}\n`)
@@ -241,7 +241,7 @@ async function surfaces(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): Pro
     // The Note could not add the step, and the Record must not count one that the run never got
     if (await writeMarkdown(dw, ask, folder, { picture })) await correctPage(dw, ask.title, folder, page)
   }
-  // The banner went meanwhile: the page behind the Explainer button is all the user has
+  // The Note went meanwhile: the page behind the Explainer button is all the user has
   if (shown.status === SURFACE_OFF && page && (await raisePause(dw, page.number))) {
     return { status: sofar, isPageAlone: true }
   }

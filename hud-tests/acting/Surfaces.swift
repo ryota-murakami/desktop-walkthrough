@@ -109,7 +109,7 @@ extension ActingCheck {
         //   seam=the panel's own hitTest at points in its window, as AppKit asks it for a click;
         //   no_claim=a click by the real pointer, and the Note and the code preview (no corner handle there)
         report.test("W127", "a click on the close button of the Explainer and of the Mirror closes, also where the corner resize handle meets it, and the corner beside it resizes") { expect in
-            let explainerClose = views(IconButton.self, in: hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "解説を閉じる" }
+            let explainerClose = views(IconButton.self, in: hud.explainer.panel.contentView).first { $0.accessibilityLabel() == "Explainer を閉じる" }
             for (name, panel, close) in [("the Explainer", hud.explainer.panel as NSWindow, explainerClose), ("the Mirror", hud.mirror as NSWindow, hud.mirrorCloseButton)] {
                 // Arrange: the panel laid out, its close button and its top-right corner handle, in the window's coordinates
                 guard let root = panel.contentView, let close,

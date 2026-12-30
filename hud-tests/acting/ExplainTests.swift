@@ -131,7 +131,7 @@ extension ActingCheck {
             let text = (line.first?["text"] as? String ?? "").components(separatedBy: "\n")
             expect.equal([line.count == 1, line.first?["card"] as? Bool == true], [true, true], "one line, marked as a press")
             expect.equal(Array(text.prefix(3)), ["[HUD] Explain「部分適用」（ページ 1「Cart の合計」）", "選んだ所だけを説明する 1 ページを書き、dw explain - --over 1.1 で上に重ねて出してください。",
-                                                 "確認「🙋 ページ 1 を読んでください」は開いたままです。"], "the message")
+                                                 "Dialog「🙋 ページ 1 を読んでください」は開いたままです。"], "the message")
             expect.equal(try? String(contentsOfFile: "\(explainSelectionsDir)/1.1.json", encoding: .utf8), #"{"asked":"部分適用","page":1}"#, "what dw reads")
             expect.equal([said(page), wait], ["送信中…", "「部分適用」を送信中…"], "at once")
             expect.equal(button(page)?.isHidden, true, "no second press")
@@ -159,7 +159,7 @@ extension ActingCheck {
             expect.equal(reach(within: pageLimit) { exists("\(explainRenderedDir)/explain-3.json") }, true, "page 3 reported to dw explain")
             expect.equal(try? String(contentsOfFile: explainOnScreenPath, encoding: .utf8), "3 1", "what dw reads of the pages on screen")
             expect.equal([back()?.title, wait], ["‹ 1. Cart の合計 に戻る", ""], "the way back, and no more waiting")
-            expect.equal([header("次の解説")?.isEnabled, header("前の解説")?.isEnabled], [true, false], "paging goes from page 1")
+            expect.equal([header("次のページ")?.isEnabled, header("前のページ")?.isEnabled], [true, false], "paging goes from page 1")
             expect.isTrue(hud.explainer.selection.panel === panel && sheets.count == 2, found: "\(sheets.count) sheets", expected: "two")
             back()?.performClick(nil)
             expect.equal(hud.explainer.shown, 1, "closed")
@@ -171,7 +171,7 @@ extension ActingCheck {
         }
 
         // Value: protects=a stacked page can have one over itself, each closes alone, and the panel's cross closes what is in
-        //   front; fails_when=two go at once, the cross hides the panel with a page still over another, or 次の解説 opens a
+        //   front; fails_when=two go at once, the cross hides the panel with a page still over another, or 次のページ opens a
         //   stacked page; no_claim=none beyond protects
         report.test("W323", "pages stack over one another, and the cross closes the top one first") { expect in
             // Arrange
@@ -191,11 +191,11 @@ extension ActingCheck {
             cross?.performClick(nil)
             expect.equal([first.0, hud.explainer.shown], [3, 1], "one at a time")
             expect.equal(first.1, "‹ 1. Cart の合計 に戻る", "after the first")
-            expect.equal([panel.isVisible, cross?.accessibilityLabel() == "解説を閉じる"], [true, true], "the panel is still there")
+            expect.equal([panel.isVisible, cross?.accessibilityLabel() == "Explainer を閉じる"], [true, true], "the panel is still there")
             hud.explainer.show(4)
-            header("次の解説")?.performClick(nil)
+            header("次のページ")?.performClick(nil)
             expect.equal([hud.explainer.shown, hud.explainer.basePage], [2, 2], "next from page 1, past the stacked ones")
-            expect.equal(header("次の解説")?.isEnabled, false, "no page of its own behind page 2")
+            expect.equal(header("次のページ")?.isEnabled, false, "no page of its own behind page 2")
         }
 
         // Value: protects=a page the walkthrough goes on with is never hidden under a stacked one; fails_when=it opens under it

@@ -105,7 +105,7 @@ export const COMMANDS = {
       // Switched off it is refused here, before the word that it needs a demonstration (issue 354). Read once: a switch that
       // moves meanwhile must not let it act without one
       stopGate(dw)
-      refuseWhenOff(dw, 'dw note', 'banner')
+      refuseWhenOff(dw, 'dw note', 'note')
       return 'acts'
     },
   },

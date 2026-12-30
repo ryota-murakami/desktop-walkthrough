@@ -206,7 +206,7 @@ extension HUD {
         guard let data = FileManager.default.contents(atPath: statePath),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             // Show disconnection once, including a first launch without a Bridge.
-            if wasBusy != nil || mirrorStateLabel.stringValue.isEmpty { mirrorStateLabel.stringValue = "（Mod未接続）" }
+            if wasBusy != nil || mirrorStateLabel.stringValue.isEmpty { mirrorStateLabel.stringValue = "（Bridge 未接続）" }
             modBusy = nil
             modTurnId = nil
             modTurnStartedAt = nil
@@ -326,7 +326,7 @@ extension HUD {
         mirrorPage.attach()
         mirrorPage.webView.isHidden = true
 
-        mirrorGrip.helpText = "ドラッグでミラーを移動"
+        mirrorGrip.helpText = "ドラッグで Mirror を移動"
         mirrorGrip.onDragEnd = { [weak self] in self?.handleMirrorDragged() }
         // Invisible 6pt borders on every side and 14pt corners: drag any of them to resize
         for h in mirrorResizeHandles { h.onResize = { [weak self] r in self?.resizeMirror(to: r) } }
@@ -390,7 +390,7 @@ extension HUD {
     /// Its top edge is 33 points under the screen's top, or lower where the menu bar is taller or the
     /// Status bar lies under it in Default Layout ({@link HUD.usableFrame}); and it keeps clear of a
     /// bar left over its top ({@link LayoutRule.cleared}). Called at launch without a saved frame and
-    /// by ミラー → 位置とサイズ → リセット.
+    /// by Mirror → 位置とサイズ → リセット.
     /// @param restoringBar - The bar after leaving Default Layout, before the animation begins.
     func defaultMirrorFrame(on screen: NSScreen, restoringBar: NSRect? = nil) -> NSRect {
         let f = screen.frame

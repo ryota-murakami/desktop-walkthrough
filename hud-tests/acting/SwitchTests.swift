@@ -91,7 +91,7 @@ extension ActingCheck {
 
         // Value: protects=issue 354: the user finds both switches at the top of their section, and no second one for the
         //   Explainer that would undo the first;
-        //   fails_when=a row is missing or 解説を表示 is back
+        //   fails_when=a row is missing or Explainer を表示 is back
         report.test("W508", "the Settings card has the Explainer's and the banner's switch first under 説明, and no other one for the panel") { expect in
             // Arrange
             hud.toggleSettings()
@@ -103,15 +103,15 @@ extension ActingCheck {
             let rows = list?.arrangedSubviews.compactMap { $0 as? SettingRow }.map(\.setting) ?? []
             let section = rows.filter { $0.section == "explain" }
             // Assert
-            expect.isTrue(headings.contains("説明") && headings.contains("ダイアログ"), found: "\(headings)", expected: "説明 and ダイアログ")
-            expect.equal(section.prefix(2).map(\.title), ["Explainer", "説明バナー"], "the first two rows")
+            expect.isTrue(headings.contains("説明") && headings.contains("Dialog"), found: "\(headings)", expected: "説明 and Dialog")
+            expect.equal(section.prefix(2).map(\.title), ["Explainer", "Note"], "the first two rows")
             expect.equal(section.prefix(2).map(\.defaultValue), [1, 0], "as installed")
-            expect.equal(rows.contains { $0.id == "explain.visible" }, false, "a row 解説を表示")
+            expect.equal(rows.contains { $0.id == "explain.visible" }, false, "a row Explainer を表示")
         }
 
-        /// Put the question of `dw ask --banner` on the HUD.
+        /// Put the question of `dw ask --note` on the HUD.
         func openBannerQuestion(_ id: String) {
-            try? #"{"id":"\#(id)","text":"コードの横に説明バナーも出しますか","ok":"出す","no":"出さない","icon":"❓","buttons":[],"grants":"note.on"}"#
+            try? #"{"id":"\#(id)","text":"コードの横に Note も出しますか","ok":"出す","no":"出さない","icon":"❓","buttons":[],"grants":"note.on"}"#
                 .write(toFile: dialogPath, atomically: true, encoding: .utf8)
             hud.refresh()
             spin(NSEvent.doubleClickInterval + 0.1)
@@ -125,18 +125,18 @@ extension ActingCheck {
             try? "\(name)\n".write(toFile: walkthroughPath, atomically: true, encoding: .utf8)
         }
 
-        // Value: protects=issue 354: 出す to `dw ask --banner` switches the banner on for this walkthrough alone, and the user's own
+        // Value: protects=issue 354: 出す to `dw ask --note` switches the banner on for this walkthrough alone, and the user's own
         //   press on the switch stays
         //   fails_when=the yes outlives the walkthrough (also when its file could not be removed), comes after the answer (the
         //   agent's next command reads it off), or takes back a switch the user moved since
-        //   seam=ask.json as dw writes it, banner-granted and watch.gen changed as a start and an end do; no_claim=dw's side
+        //   seam=ask.json as dw writes it, note-granted and watch.gen changed as a start and an end do; no_claim=dw's side
         report.test("W511", "出す switches the banner on until the walkthrough ends, and a press on the switch itself lasts") { expect in
             // Arrange
             settings.set("note.on", 0)
             beginWalkthrough("w511-a")
             defer {
                 settings.set("note.on", 1)
-                for path in [bannerGrantPath, walkthroughPath] { try? FileManager.default.removeItem(atPath: path) }
+                for path in [noteGrantPath, walkthroughPath] { try? FileManager.default.removeItem(atPath: path) }
             }
             // Act: a yes, and the end of its walkthrough
             pressYes("w511-1")
@@ -144,7 +144,7 @@ extension ActingCheck {
             let granted = [settings.isOn("note.on"), onDisk.isOn("note.on"), onDisk.isOn("note.granted")]
             hud.refresh()
             let during = settings.isOn("note.on")
-            try? FileManager.default.removeItem(atPath: bannerGrantPath)
+            try? FileManager.default.removeItem(atPath: noteGrantPath)
             hud.refresh()
             let ended = [settings.isOn("note.on"), SettingsStore(stateDir: stateDir).isOn("note.on")]
             // Act: a yes, then another walkthrough beside the file that stayed
@@ -156,7 +156,7 @@ extension ActingCheck {
             pressYes("w511-3")
             settings.set("note.on", 0)
             settings.set("note.on", 1)
-            try? FileManager.default.removeItem(atPath: bannerGrantPath)
+            try? FileManager.default.removeItem(atPath: noteGrantPath)
             hud.refresh()
             // Assert
             expect.equal(granted, [true, true, true], "after 出す: the switch, the file dw reads, why it is on")
@@ -174,14 +174,14 @@ extension ActingCheck {
             let clock = hud.actingClock
             var now: TimeInterval = 5_000
             hud.actingClock = { now }
-            func lines() -> Int { ((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").components(separatedBy: "説明バナー").count - 1 }
+            func lines() -> Int { ((try? String(contentsOfFile: inboxPath, encoding: .utf8)) ?? "").components(separatedBy: "「Note」").count - 1 }
             func wait(_ seconds: TimeInterval) { hud.refresh(); now += seconds; hud.refresh() }
             settings.set("note.on", 0)
             beginWalkthrough("w512")
             defer {
                 hud.actingClock = clock
                 settings.set("note.on", 1)
-                hud.bannerGrant.pressedOn = nil
+                hud.noteGrant.pressedOn = nil
                 for path in [surfacesToldPath, walkthroughPath] { try? FileManager.default.removeItem(atPath: path) }
                 Session.busy(false)
             }
@@ -191,7 +191,7 @@ extension ActingCheck {
             settings.set("note.on", 1)
             wait(3)
             let whileBusy = lines() - before
-            try? "w512 session\nExplainer ON, 説明バナー ON\n".write(toFile: surfacesToldPath, atomically: true, encoding: .utf8)
+            try? "w512 session\nExplainer ON, Note ON\n".write(toFile: surfacesToldPath, atomically: true, encoding: .utf8)
             Session.busy(false)
             wait(5)
             let saidByDw = lines() - before
@@ -209,14 +209,14 @@ extension ActingCheck {
 
         // Value: protects=issue 354: the agent hears 出す only when the banner is on
         //   fails_when=the yes goes out although the switch could not be moved, so that the agent's next dw note is refused
-        //   seam=a folder in the place of banner-granted; no_claim=a full disk
+        //   seam=a folder in the place of note-granted; no_claim=a full disk
         report.test("W513", "出す that could not switch the banner on is not sent, and the Dialog stays") { expect in
             // Arrange
             settings.set("note.on", 0)
             beginWalkthrough("w513")
-            try? FileManager.default.createDirectory(atPath: "\(bannerGrantPath)/taken", withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(atPath: "\(noteGrantPath)/taken", withIntermediateDirectories: true)
             defer {
-                for path in [bannerGrantPath, walkthroughPath, dialogPath] { try? FileManager.default.removeItem(atPath: path) }
+                for path in [noteGrantPath, walkthroughPath, dialogPath] { try? FileManager.default.removeItem(atPath: path) }
                 hud.refresh()
                 settings.set("note.on", 1)
             }
@@ -238,11 +238,11 @@ extension ActingCheck {
             defer {
                 // The press on the replaced question holds presses back for a moment, Enter too: not in the next phase
                 hud.dialog.replacedPressedAt = nil
-                for path in [bannerGrantPath, walkthroughPath, dialogPath] { try? FileManager.default.removeItem(atPath: path) }
+                for path in [noteGrantPath, walkthroughPath, dialogPath] { try? FileManager.default.removeItem(atPath: path) }
                 hud.refresh()
                 settings.set("note.on", 1)
             }
-            func grantedIn() -> String { (try? String(contentsOfFile: bannerGrantPath, encoding: .utf8)) ?? "" }
+            func grantedIn() -> String { (try? String(contentsOfFile: noteGrantPath, encoding: .utf8)) ?? "" }
             // Act: another Dialog takes the file's place before the next refresh
             openBannerQuestion("w514-1")
             try? #"{"id":"w514-2","text":"続けますか","ok":"続ける","no":"キャンセル","icon":"❓","buttons":[]}"#
@@ -252,7 +252,7 @@ extension ActingCheck {
             let first = grantedIn()
             // Act: the next walkthrough asks while the yes of the earlier one is still there
             beginWalkthrough("w514-b")
-            let isAnswer = hud.grantBanner(in: "w514-b\n")
+            let isAnswer = hud.grantNote(in: "w514-b\n")
             // Assert
             expect.equal([replaced, isAnswer], [true, true], "the switch after the press on the replaced question, the second yes")
             expect.equal([first, grantedIn()], ["w514-a\n", "w514-b\n"], "the walkthrough each yes counts for")
@@ -261,13 +261,13 @@ extension ActingCheck {
         // Value: protects=issue 366: 出さない leaves the banner off, also when a crash cut an earlier 出す to the same question off after
         //   the switch had moved; the user's own ON stays
         //   fails_when=the switch of a yes that the agent never heard stays on after a no, or a no moves what the user set
-        //   seam=grantBanner called as the press that was cut off calls it; no_claim=the crash itself
+        //   seam=grantNote called as the press that was cut off calls it; no_claim=the crash itself
         report.test("W523", "出さない takes back a yes that a crash cut off, and leaves the switch the user moved") { expect in
             // Arrange
             settings.set("note.on", 0)
             beginWalkthrough("w523")
             defer {
-                for path in [bannerGrantPath, walkthroughPath, dialogPath] { try? FileManager.default.removeItem(atPath: path) }
+                for path in [noteGrantPath, walkthroughPath, dialogPath] { try? FileManager.default.removeItem(atPath: path) }
                 removeAnswerFiles()
                 hud.refresh()
                 settings.set("note.on", 1)
@@ -277,7 +277,7 @@ extension ActingCheck {
                 hud.dialogNoTapped()
             }
             // Act: a yes that was cut off, then a no
-            let wasGranted = hud.grantBanner(in: "w523\n") && settings.isOn("note.on")
+            let wasGranted = hud.grantNote(in: "w523\n") && settings.isOn("note.on")
             pressNo("w523-1")
             let afterNo = settings.isOn("note.on")
             // Act: the user's own hand, then a no

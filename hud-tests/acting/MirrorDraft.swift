@@ -22,7 +22,7 @@ extension ActingCheck {
     private var typingLine: String { "入力中：Enter で送信。画面操作は待機中です" }
     /// The line while a draft waits.
     /// The check runs with no shortcut that summons the Mirror (settings.json: mirror.summonKey 0), so the line names none.
-    private var draftNotice: String { "ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます" }
+    private var draftNotice: String { "Mirror の Input box に Draft があります。画面操作は 30 秒待ちます" }
 
     /// What the HUD shows of a draft now: the `typing` file, the status line, and the Mirror button's dot.
     private func draftSeen() -> String {

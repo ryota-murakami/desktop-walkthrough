@@ -30,7 +30,7 @@ test('the last answers beside the work stand folded in the Mirror, the newest fi
   group.open = true
   // Assert
   expect(before).toBeNull()
-  expect(screen.queryByText('すぐ質問 2 件')).not.toBeNull()
+  expect(screen.queryByText('Side answer 2 件')).not.toBeNull()
   const rows = [...group.querySelectorAll('.side-answer')].map((row) => row.textContent)
   expect(rows[0]).toMatch(/^❔ この印は？.*答えを取れませんでした$/)
   expect(rows[1]).toMatch(/^❔ なぜ400？.*形の間違いです$/)

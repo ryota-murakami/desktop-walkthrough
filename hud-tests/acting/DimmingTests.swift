@@ -401,7 +401,7 @@ extension ActingCheck {
             settings.set("explain.dimming", 1)
             hud.applySetting("explain.dimming")
             expect.equal(dimming.goal, 1, "wanted right after the switch went on, with no refresh between")
-            expect.equal([sliderWhileOff, slider("explain.dimmingDepth")?.isEnabled], [false, true], "the slider of 暗さ: with the switch off, on again")
+            expect.equal([sliderWhileOff, slider("explain.dimmingDepth")?.isEnabled], [false, true], "the slider of Dimming の強さ: with the switch off, on again")
             settings.set("explain.dimmingDepth", 0.8)
             hud.applySetting("explain.dimmingDepth")
             expect.near(Double(dimming.shape.fillColor?.alpha ?? 0), 0.8, within: 0.001, "the layer's darkness")

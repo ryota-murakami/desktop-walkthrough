@@ -67,7 +67,7 @@ test('dw annotate hands a script to the HUD and ends when the last words were re
   expect([status, output]).toEqual([0, ''])
   expect(requests).toEqual([{ v: 1, id: expect.any(String), text: TWO, window: 42 }])
   expect(filesOf(scratch.at('bridge/annotate-shown'))).toEqual([])
-  expect(scratch.journal()).toContain('✎ 2 個の注釈：保存はここです')
+  expect(scratch.journal()).toContain('✎ 2 個の Annotation：保存はここです')
 })
 
 // Value: protects=a short answer to "where is it?" is one command; fails_when=the rectangle or a word is lost

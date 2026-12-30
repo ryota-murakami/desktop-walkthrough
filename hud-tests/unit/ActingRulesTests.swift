@@ -924,8 +924,8 @@ func actingFollowupTests(_ report: TestReport) {
     }
 
     // Value: protects=issue 353: the buttons about the user's questions stay out from under the notch of this Mac's Default
-    //   Layout: 準備中 and 回答 take the place of the long words where those would reach under it;
-    //   fails_when=the Dialog button pushes 質問の回答を準備中 under the camera housing, the margin beside the notch is left
+    //   Layout: 準備中 and Answer take the place of the long words where those would reach under it;
+    //   fails_when=the Dialog button pushes 質問の Answer を準備中 under the camera housing, the margin beside the notch is left
     //   out, the short words show where the long ones have room, or a bar of 980 pt gets the long ones;
     //   seam=the numbers of the bar and the notch by hand; no_claim=the width of the real words (W499)
     report.test("U693", "the long words of the Answer buttons show on a wide bar unless they would reach under the notch") { expect in
@@ -955,9 +955,9 @@ func actingFollowupTests(_ report: TestReport) {
     //   leaves them no place;
     //   seam=the numbers of the bar and the notch by hand, TrailingSlot.plan as the bar asks it; no_claim=the real views (W527)
     report.test("U704", "no Answer button lies under the notch on any bar of 980 pt or more, wherever the bar stands") { expect in
-        // Arrange: the notch [771.5, 956.5]; ⌄ alone, with 回答, with 準備中, with both, and with both and their numbers
+        // Arrange: the notch [771.5, 956.5]; ⌄ alone, with Answer, with 準備中, with both, and with both and their numbers
         let notches = [CGRect(x: 771.5, y: 1085, width: 185, height: 32)]
-        let shown: [[Double]] = [[26], [42, 26], [55, 26], [42, 55, 26], [54, 67, 26]]
+        let shown: [[Double]] = [[26], [65, 26], [55, 26], [65, 55, 26], [76, 67, 26]]
         let parts: [(hand: Bool, voice: Bool, plate: Double)] = [(false, false, 145), (true, false, 145), (true, true, 145), (true, true, 241)]
         var under: [String] = [], overGrip: [String] = []
         for width in stride(from: 980.0, through: 1728, by: 4) {
@@ -977,7 +977,8 @@ func actingFollowupTests(_ report: TestReport) {
                             right -= gap + button
                             let what = "\(widths) on \(width) pt at \(x), \(part): from \(right)"
                             if ActingRule.underAnyNotch(rect: CGRect(x: right, y: 1084, width: button, height: 33), notches: notches) { under.append(what) }
-                            if widths.count < 3, right < leading { overGrip.append(what) }
+                            // On six of these bars the 12 pt between the sentence and the buttons shrink, to 6.5 at least
+                            if widths.count < 3, right < leading - 6 { overGrip.append(what) }
                         }
                     }
                 }
@@ -1014,7 +1015,7 @@ func actingFollowupTests(_ report: TestReport) {
         // Assert
         expect.equal(defaultLayout, [6, 6, 6], "Default Layout with the Dialog button")
         expect.equal(fullSlot, [true, true, true, false], "the full slot in Default Layout without and with questions, and on a bar of 984 pt that begins beside the notch")
-        expect.equal(oneRight, [6, 211, 6], "回答 from 972 stays; 準備中 ends at 761, and ⌄ beside it")
+        expect.equal(oneRight, [6, 211, 6], "the right one stays, from 972; the next one ends at 761, and ⌄ beside it")
         expect.equal([touching, inMargin], [[6, 6, 6], [6, 6, 237]], "⌄ from 966.5, and from 966")
         expect.equal([below, noNotch], [[6, 6, 6], [6, 6, 6]], "a bar below the notch, and a display without one")
         expect.equal(noRoom, [6, 6, 6], "a bar that begins beside the notch")

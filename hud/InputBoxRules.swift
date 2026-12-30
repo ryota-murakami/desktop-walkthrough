@@ -137,14 +137,14 @@ enum InputHint: Equatable, CaseIterable {
     var text: String {
         switch self {
         case .notSent: return "送信できませんでした · ⏎ でもう一度"
-        case .draftNotSaved: return "下書きを保存できませんでした"
+        case .draftNotSaved: return "Draft を保存できませんでした"
         case .imageTooLarge: return "画像が大きすぎます（20 MB まで）"
         case .imageNotSaved: return "画像を保存できませんでした"
         case .composing: return "変換中 · ⏎ で確定"
         case .escAgain: return "もう一度 Esc で消去"
         case .returnBreaksLine: return "\\ の直後 · ⏎ で改行 · 送信はボタン"
         case .cleared: return "消去しました · ⌘Z で元に戻す"
-        case .draftRestored: return "下書きを復元しました"
+        case .draftRestored: return "Draft を復元しました"
         case .sent: return "送信しました"
         case .holdsText: return "⇧⏎ 改行 · Esc 2 回で消去"
         case .emptyWhileBusy: return "⇧⏎ 改行 · Esc で中断"
@@ -152,8 +152,9 @@ enum InputHint: Equatable, CaseIterable {
         }
     }
 
-    /// The words for a box with room for more than {@link text}: every way to send what it holds.
-    var longText: String { self == .holdsText ? "⌘⏎ すぐ質問 · \(text)" : text }
+    /// The words for a box with room for more than {@link text}: every way to send what it holds. Short enough for a Mirror of
+    /// 380 pt at the zoom 1.2: with `Esc 2 回で消去` a Mirror of 397 pt, this Mac's, is 1 pt too narrow for them.
+    var longText: String { self == .holdsText ? "⌘⏎ Side question · ⇧⏎ 改行 · Esc×2 消去" : text }
 
     /// The words for a box too narrow for {@link text}: the three everyday hints keep the part after ` · `, and
     /// the hint of a Return that breaks the line loses how to send.
@@ -172,9 +173,9 @@ enum InputHint: Equatable, CaseIterable {
     var announcement: String? {
         switch self {
         case .imageTooLarge, .imageNotSaved: return text
-        case .draftNotSaved: return "下書きを保存できませんでした"
+        case .draftNotSaved: return "Draft を保存できませんでした"
         case .cleared: return "消去しました"
-        case .draftRestored: return "下書きを復元しました"
+        case .draftRestored: return "Draft を復元しました"
         default: return nil
         }
     }

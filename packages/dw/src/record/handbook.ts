@@ -38,7 +38,7 @@ function handbookText(dw: Dw, record: string): Buffer {
   const sections = readSections(record)
   const parts = [
     Buffer.from(
-      `# ${path.basename(record)}\n\n解説パネルに表示したページを、読む順にまとめたものです（desktop-walkthrough の記録）。\n`,
+      `# ${path.basename(record)}\n\nExplainer に表示したページを、読む順にまとめたものです（desktop-walkthrough の記録）。\n`,
     ),
   ]
   for (const { number, file } of recordPages(dw, record)) {
@@ -48,7 +48,7 @@ function handbookText(dw: Dw, record: string): Buffer {
     if (over) {
       const what =
         over.asked === '' ? `${over.page} に重ねた説明` : `${over.page} で選んだ「${over.asked}」の説明`
-      parts.push(Buffer.from(`（解説 ${what}）\n\n`))
+      parts.push(Buffer.from(`（ページ ${what}）\n\n`))
     }
     // One that cannot be read ends the rebuild: the handbook before still has that page
     parts.push(readFileSync(file))

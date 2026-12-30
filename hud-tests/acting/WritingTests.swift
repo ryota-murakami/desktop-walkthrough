@@ -227,11 +227,11 @@ extension ActingCheck {
                 return [words.string, "clear letters: \(hasClearLetters)", "can press: \(self.hud.dialog.okButton.isEnabled)"]
             }
             // Act
-            let next = open("w-next", "解説 3 を読み終えたら", isNext: true)
+            let next = open("w-next", "Explainer のページ 3 を読み終えたら", isNext: true)
             let question = open("w-ask", "削除しますか？", isNext: false)
             // Assert
             expect.equal(settings.isOn(WritingRule.setting), true, "文を1文字ずつ表示")
-            expect.equal(next, ["解説 3 を読み終えたら", "clear letters: false", "can press: true"], "次へ")
+            expect.equal(next, ["Explainer のページ 3 を読み終えたら", "clear letters: false", "can press: true"], "次へ")
             expect.equal(question, ["削除しますか？", "clear letters: false", "can press: true"], "the question")
         }
     }

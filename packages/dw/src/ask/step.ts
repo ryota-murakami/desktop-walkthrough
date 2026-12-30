@@ -60,7 +60,7 @@ export async function preparedStep(
   if (command !== 'wait-user' || !isStepKind(kind)) throw new Exit(2, notAStep(words.join(' ')))
   // Before the user is asked to press for something that would not show
   match(kind)
-    .with('note', () => refuseWhenOff(dw, 'dw wait-user --then note', 'banner'))
+    .with('note', () => refuseWhenOff(dw, 'dw wait-user --then note', 'note'))
     .with('explain', () => refuseWhenOff(dw, 'dw wait-user --then explain', 'explainer'))
     .with('pause', () => refuseWhenBothOff(dw, 'dw wait-user --then pause', args.includes('--no-page')))
     .exhaustive()

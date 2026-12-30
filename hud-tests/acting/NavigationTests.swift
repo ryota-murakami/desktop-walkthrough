@@ -93,7 +93,7 @@ extension ActingCheck {
             checkLine("注文履歴を確認しました")
             spin(0.02)
             publish(idle, "\(Int(Date().timeIntervalSince1970 * 1000))")
-            checkLine("エージェントは待機中です。ミラーからメッセージを送れます")
+            checkLine("エージェントは待機中です。Mirror からメッセージを送れます")
             waitAsThisProcess(for: "new")
             checkLine("注文履歴を確認しました")
             unlink(dialogWaiterPath)
@@ -105,9 +105,9 @@ extension ActingCheck {
             expect.equal(hud.wholeLineButton.accessibilityLabel(), "全文を表示", "Whole line")
             publish(statusPath, "注文履歴")
             hud.showLayoutNotice(.applied)
-            checkLine("Default Layout を適用しました（設定 → Layout）")
+            checkLine("Default Layout を適用しました（Settings card → Layout）")
             hud.showLayoutNotice(.turnedOff)
-            checkLine("Default Layout を解除しました（設定 → Layout）")
+            checkLine("Default Layout を解除しました（Settings card → Layout）")
             hud.layoutNotice = nil
             let key = KeyWindowStandIn()
             let saved = hud.mirrorIsKey
@@ -119,10 +119,10 @@ extension ActingCheck {
             checkLine("入力中：Enter で送信。画面操作は待機中です")
             boxKeyboard(false, window: key)
             reach { self.hud.draftHold == .waiting }
-            checkLine("ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます")
+            checkLine("Mirror の Input box に Draft があります。画面操作は 30 秒待ちます")
             clock.now += 31
             reach { self.hud.draftHold == .left }
-            checkLine("注文履歴・ミラーに書きかけがあります")
+            checkLine("注文履歴・Mirror に Draft があります")
             boxText("")
             hud.mirrorIsKey = saved
             settings.set("mirror.visible", 0)
@@ -161,7 +161,7 @@ extension ActingCheck {
             expect.equal(hud.stopButton.isEnabled, true, "Stop stays available")
             Session.ack("stop")
             hud.updatePending()
-            checkLine("停止しました。ミラーの入力欄からメッセージを送ると再開します")
+            checkLine("停止しました。Mirror の Input box からメッセージを送ると再開します")
             expect.equal(hud.stopButton.accessibilityLabel(), "停止を解除", "resume")
             expect.equal(hud.stopButton.layer?.borderWidth ?? -1, 1, "only acknowledged Stop shows the outline")
             Session.busy(false)
@@ -194,7 +194,7 @@ extension ActingCheck {
             expect.equal(reach(within: pageLimit) { self.labels(panel).contains("1/3") }, true, "page number")
             expect.equal(labels(panel).contains("注文履歴"), true, "page title")
             expect.equal(reach(within: pageLimit) { self.page(panel, "document.body.innerText").contains("表示の部品が足りないため、文のまま表示しています") }, true, "raw Markdown explained")
-            let next = views(panel.contentView).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "次の解説" }
+            let next = views(panel.contentView).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "次のページ" }
             expect.equal(next?.isEnabled, true, "next page")
             next?.performClick(nil)
             expect.equal(reach(within: pageLimit) { self.page(panel, "document.body.innerText").contains("この図は描けませんでした。下は元の文です") }, true, "diagram source explained")
@@ -226,7 +226,7 @@ extension ActingCheck {
             if let row = NavigationRule.states(.explainer).first(where: { $0.id == "librariesMissingLast" }),
                case let .control(_, name) = row.next { named = name }
             let control = views(panel.contentView).compactMap { $0 as? NSButton }.first { named != nil && $0.accessibilityLabel() == named }
-            expect.equal(named, "解説を閉じる", "the move the table names for the only page")
+            expect.equal(named, "Explainer を閉じる", "the move the table names for the only page")
             expect.equal(control?.isEnabled, true, "that control, on the panel and enabled")
             settings.set("explain.visible", 0)
             hud.refresh()
@@ -259,11 +259,11 @@ extension ActingCheck {
             expect.equal(reach(within: pageLimit) { self.hud.notePanel.openID == "order" && panel.isVisible }, true, "current Note")
             let folded = hud.notePanel.headers["list"]
             expect.equal(folded?.accessibilityLabel()?.contains("注文一覧"), true, "title")
-            expect.equal(folded?.accessibilityHelp(), "説明バナーを開く", "folded row")
-            expect.equal(folded?.toolTip, "説明バナーを開く", "tooltip")
-            expect.equal(folded?.titleLabel.toolTip, "注文一覧\n説明バナーを開く", "the folded title's tooltip keeps the whole title")
+            expect.equal(folded?.accessibilityHelp(), "Note を開く", "folded row")
+            expect.equal(folded?.toolTip, "Note を開く", "tooltip")
+            expect.equal(folded?.titleLabel.toolTip, "注文一覧\nNote を開く", "the folded title's tooltip keeps the whole title")
             let body = "document.body.innerText"
-            expect.equal(reach(within: pageLimit) { self.page(panel, body).contains("ステップ 10/10") }, true, "current step")
+            expect.equal(reach(within: pageLimit) { self.page(panel, body).contains("Stepper 10/10") }, true, "current step")
             expect.equal(page(panel, body).contains("エディタの選択はステップ 1 のまま"), true, "editor selection")
             expect.equal(page(panel, body).contains("未確認"), true, "unchecked lines")
             expect.equal(page(panel, body).contains("を表示"), true, "folded Stepper")
@@ -301,7 +301,7 @@ extension ActingCheck {
             unlink(dialogWaiterPath)
             hud.refresh()
             expect.equal(hud.dialog.okButton.isEnabled, true, "gone waiter")
-            expect.equal(hud.dialogButton.accessibilityLabel(), "確認の枠を表示／隠す", "bring the Dialog back")
+            expect.equal(hud.dialogButton.accessibilityLabel(), "Dialog を表示／隠す", "bring the Dialog back")
             let step = "🙋 あなたの番：注文を選んでください（終わったらHUDの「完了」）"
             publishDialog(id: "step", text: "注文を選んでください", ok: "完了", no: "戻る", line: step)
             hud.refresh()
@@ -388,25 +388,25 @@ extension ActingCheck {
                 hud.refresh()
             }
             reply()
-            status("preparing", "回答を準備中")
+            status("preparing", "Answer を準備中")
             reply("turn")
             status("empty", "文章での返事はありません")
-            expect.equal(answerPage("\(selector)?.innerText.includes('入力欄に戻す')"), "true", "recover the question")
+            expect.equal(answerPage("\(selector)?.innerText.includes('Input box に戻す')"), "true", "recover the question")
             items.append(["kind": "reply", "at": time + 1, "text": "注文履歴です"])
             reply()
-            status("writing", "回答を書いています…")
+            status("writing", "Answer を書いています…")
             reply("stop")
             status("stopped", "停止しました（返事は途中までです）")
             reply("turn")
-            status("there", "回答が届きました")
+            status("there", "Answer が届きました")
             expect.equal(answerPage("document.querySelector('.answer-unread')?.innerText"), "● 未読 1", "unread")
             _ = hud.submitPrompt("次の注文は？")
             let end = (try? Data(contentsOf: path))?.count ?? 0
             publish(bridgeInboxFailedPath, "{\"failed\":[{\"offset\":\(end)}]}")
             hud.refresh()
             status("failed", "もう一度送る")
-            expect.equal(answerPage("document.querySelector('.answer-controls span')?.innerText"), "回答 2/2", "pager")
-            _ = page(window, "document.querySelector('[aria-label=この回答を閉じる]').click()")
+            expect.equal(answerPage("document.querySelector('.answer-controls span')?.innerText"), "Answer 2/2", "pager")
+            _ = page(window, "document.querySelector('[aria-label=\"この Answer を閉じる\"]').click()")
             expect.equal(answerPage("document.body.innerText.includes('元に戻す')"), "true", "undo close")
             _ = hud.submitPrompt("接続していますか？")
             Session.busy(false)
@@ -414,7 +414,7 @@ extension ActingCheck {
             expect.equal(hud.mirrorStateLabel.stringValue, "○ 待機中（メッセージ待ち）", "waiting")
             Session.noBridge()
             hud.refresh()
-            expect.equal(hud.mirrorStateLabel.stringValue, "（Mod未接続）", "no connection")
+            expect.equal(hud.mirrorStateLabel.stringValue, "（Bridge 未接続）", "no connection")
             hud.answers.refresh(hud, now: Date(timeIntervalSinceNow: 121))
             status("lost", "接続が切れました。チャットを確認してください")
             settings.set("mirror.visible", 0)
@@ -459,7 +459,7 @@ extension ActingCheck {
             publish(codePagePath, (try? String(contentsOfFile: "explainer/code.html", encoding: .utf8)) ?? "")
             preview.present(code, at: frame, forward: true)
             expect.equal(reach(within: pageLimit) { preview.isDrawn }, true, "code painted")
-            expect.equal(views(window.contentView).contains { $0.accessibilityLabel() == "コードをピン留め" }, true, "pin")
+            expect.equal(views(window.contentView).contains { $0.accessibilityLabel() == "Code preview をピン留め" }, true, "pin")
             preview.setPinned(true)
             expect.equal(views(window.contentView).contains { $0.accessibilityLabel() == "ピン留めを外す" }, true, "unpin")
             spin(4.1)
@@ -501,7 +501,7 @@ extension ActingCheck {
             hud.menuBarItem.menuNeedsUpdate(menu)
             expect.equal(menu.items.first?.title, "状態：待機中", "heading")
             expect.equal(menu.items.contains { $0.title == "エージェントを停止" }, true, "stop")
-            expect.equal(menu.items.contains { $0.title == "会話（ミラー）を開く" }, true, "open Mirror")
+            expect.equal(menu.items.contains { $0.title == "Mirror を開く" }, true, "open Mirror")
             Session.stop(true)
             hud.refresh()
             hud.menuBarItem.menuNeedsUpdate(menu)
@@ -564,7 +564,7 @@ extension ActingCheck {
         // Value: protects=the user can see which version of the HUD is on the screen, from the settings
         //   fails_when=the row opens nothing, the window lies behind the app in front or takes the keyboard from it, or it shows
         //   no version or build; seam=the version set as dw hands it over; no_claim=the icon (the check runs outside the app)
-        report.test("W492", "HUD について in the settings opens the About window with the version and the build, over the app in front") { expect in
+        report.test("W492", "About window in the settings opens the About window with the version and the build, over the app in front") { expect in
             // Arrange
             setenv("DW_HUD_VERSION", "1.2.3 0123456789ab", 1)
             let front = NSWorkspace.shared.frontmostApplication?.processIdentifier

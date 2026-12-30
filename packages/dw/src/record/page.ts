@@ -230,7 +230,7 @@ export function installPage(
   }
   for (let at = 0; at < moved; at++) works(() => remove(aside(at)))
   if (page.quiet) return 'saved'
-  const line = `📖 解説 ${number}「${title}」${over === undefined ? '' : `（解説 ${over} に重ねた）`} → pages/${path.basename(file)}`
+  const line = `📖 Explainer のページ ${number}「${title}」${over === undefined ? '' : `（ページ ${over} に重ねた）`} → pages/${path.basename(file)}`
   return journalTo(dw, record, line) ? 'saved' : 'journalFailed'
 }
 

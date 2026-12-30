@@ -86,6 +86,7 @@ const DOCUMENT_STEPS = [
   'SKILL.md: symlinked, no button for questions',
   'docs/development: every pointer names a file and a heading that are there',
   'one name for each surface: no name that GLOSSARY.md took away',
+  'one name from the code to the screen: what the HUD calls a surface is its name in GLOSSARY.md',
   'only this Mac: dw go is the one start command the rule files name',
   'references/incidents.md: every row names the check that holds it',
   'references/pitfalls.md: every row names the check that holds it',

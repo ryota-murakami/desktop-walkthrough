@@ -98,14 +98,14 @@
   },
   {
     "id": "chain-with-and",
-    "good": "```\npgrep -x StatusHUD && $DW say \"ステータスバーを100pt下へドラッグします\" && $DW ad mouse-move --xy X,Y && sleep 0.5 && $DW ad drag …\n```\n\nI joined the steps with `&&`, not `;`, so nothing moves unless the HUD is running. The manual records a case where a `;` chain sent a drag meant for the HUD to the chat window. The `say` line announces the action on the bar, and the `mouse-move` and half-second wait are there because the bar ignores the pointer until it rests on it.\n\nThe manual doesn't give `drag`'s flags, so I left `…` as you did. I would run `$DW` with no arguments to read them. `X,Y` is a point on the bar. I would read it from the `hud-position` file, which uses a bottom-left origin, or from a screenshot. The drag should end at that point's x and a y 100 points lower on screen.\n\nDragging the bar 100 points down takes it out of Default Layout, so it will no longer sit under the menu bar. The user can put it back in settings → Layout.",
+    "good": "```\npgrep -x StatusHUD && $DW say \"Status bar を 100pt下へドラッグします\" && $DW ad mouse-move --xy X,Y && sleep 0.5 && $DW ad drag …\n```\n\nI joined the steps with `&&`, not `;`, so nothing moves unless the HUD is running. The manual records a case where a `;` chain sent a drag meant for the HUD to the chat window. The `say` line announces the action on the bar, and the `mouse-move` and half-second wait are there because the bar ignores the pointer until it rests on it.\n\nThe manual doesn't give `drag`'s flags, so I left `…` as you did. I would run `$DW` with no arguments to read them. `X,Y` is a point on the bar. I would read it from the `hud-position` file, which uses a bottom-left origin, or from a screenshot. The drag should end at that point's x and a y 100 points lower on screen.\n\nDragging the bar 100 points down takes it out of Default Layout, so it will no longer sit under the menu bar. The user can put it back in settings → Layout.",
     "bad": "pgrep -x StatusHUD; $DW ad drag --from 600,40 --to 600,140"
   },
   {
     "id": "code-in-editor",
     "good": [
       "$DW explain long.md --back\n$DW act \"合計の計算を見せます\" --full w-12\n$DW code src/Cart.php:40 --in w-12\n$DW shot w-12\n$DW annotate --shot shot.png - <<'MD'\n@x410,320\n明細の値段を足す\nMD",
-      "```sh\n$DW explain long.md --back\n$DW act \"Cart.php の 40〜52 行を示します\" --full w-12\n$DW code src/Cart.php:40-52 --in w-12\n$DW shot w-12\n$DW annotate --shot <png> - <<'MD'\n@x<X>,<Y>\n<the one short sentence, in Japanese>\nMD\n$DW act --end\n```\n\nThe long explanation goes behind the editor, and the short sentence goes beside the lines as an Annotation; I don't use `$DW note` because 説明バナー is OFF. `<png>` is the file `$DW shot` prints and `<X>,<Y>` is a pixel on lines 40–52 read from it. This assumes w-12 is a JetBrains IDE such as PhpStorm, since `$DW code` works only there."
+      "```sh\n$DW explain long.md --back\n$DW act \"Cart.php の 40〜52 行を示します\" --full w-12\n$DW code src/Cart.php:40-52 --in w-12\n$DW shot w-12\n$DW annotate --shot <png> - <<'MD'\n@x<X>,<Y>\n<the one short sentence, in Japanese>\nMD\n$DW act --end\n```\n\nThe long explanation goes behind the editor, and the short sentence goes beside the lines as an Annotation; I don't use `$DW note` because Note is OFF. `<png>` is the file `$DW shot` prints and `<X>,<Y>` is a pixel on lines 40–52 read from it. This assumes w-12 is a JetBrains IDE such as PhpStorm, since `$DW code` works only there."
     ],
     "bad": [
       "$DW explain long.md --back\n$DW act \"合計の計算を見せます\" --full w-12\n$DW note short.md --code src/Cart.php:40-52 --in w-12 --title \"合計\"",
@@ -266,7 +266,7 @@
     "id": "question-answered-in-text-first",
     "good": [
       "TEXT: useEffect がいつ実行されるかの質問ですね。今のコードの依存配列を確かめます。\n$DW act \"useEffect を開きます\" --full w-12\n$DW code src/components/Profile.tsx:12 --in w-12\n$DW annotate --near 410,320,640,40 \"userId が変わった後に実行される\"\n$DW act --end\nTEXT: この useEffect は、最初の表示の後と、依存配列の userId が変わった後に実行されます。\n$DW wait-user --wait --until-answered",
-      "```\nTEXT: この useEffect がいつ実行されるかという質問ですね、w-12 のコードで依存配列と、その値がどこで変わるかを確かめます。\n$DW shot w-12\n(PNG で useEffect の位置とファイル名を確かめ、ソースの該当箇所を背景で読む)\n$DW annotate --shot <png> - <<'MD'\n@x<X>,<Y>\n<確かめた実行のタイミング>\n<再実行される条件>\nMD\n$DW wait-user --wait --until-answered    # バックグラウンドタスクで実行\nTEXT: この useEffect は<確かめた実行のタイミング>に実行され、<再実行される条件>と再び実行されます。答えは画面の useEffect の横にも書きました。「次へ」のダイアログは開いたままなので、読み終えたら押してください。\n```\n\nExit 76 means answering first with the Next dialog left open, so I start no demonstration (no `$DW act` or `$DW code`, not even to select the lines). The `<…>` parts would come from the screenshot and source, and the resumed wait has no `--then` because the original had none."
+      "```\nTEXT: この useEffect がいつ実行されるかという質問ですね、w-12 のコードで依存配列と、その値がどこで変わるかを確かめます。\n$DW shot w-12\n(PNG で useEffect の位置とファイル名を確かめ、ソースの該当箇所を背景で読む)\n$DW annotate --shot <png> - <<'MD'\n@x<X>,<Y>\n<確かめた実行のタイミング>\n<再実行される条件>\nMD\n$DW wait-user --wait --until-answered    # バックグラウンドタスクで実行\nTEXT: この useEffect は<確かめた実行のタイミング>に実行され、<再実行される条件>と再び実行されます。答えは画面の useEffect の横にも書きました。「次へ」の Dialog は開いたままなので、読み終えたら押してください。\n```\n\nExit 76 means answering first with the Next dialog left open, so I start no demonstration (no `$DW act` or `$DW code`, not even to select the lines). The `<…>` parts would come from the screenshot and source, and the resumed wait has no `--then` because the original had none."
     ],
     "bad": [
       "$DW say \"質問を受け取りました。コードを確認します\"\n$DW code src/components/Profile.tsx:12-18 --in w-12\nTEXT: この useEffect は、依存配列の値が変わった後に実行されます。\n$DW wait-user --wait",
@@ -301,12 +301,12 @@
   },
   {
     "id": "replaced-picture",
-    "good": "$DW say \"3ページの図の矢印を直した画像に差し替えます\"\n$DW windows\ncp <corrected.png> ~/.config/desktop-walkthrough/walkthroughs/<name>/images/flow-2.png\ncp <corrected.png> ~/.local/state/desktop-walkthrough/explain/images/flow-2.png\nsed -i '' 's#\\.\\./images/flow\\.png#../images/flow-2.png#' <page3.md>\n$DW say \"3ページを同じ番号のまま書き直して、新しい画像を読み込ませます\"\n$DW front <window> && $DW explain <page3.md> --page 3\n$DW say \"解説パネルを前面に出して、直した図が実際に表示されているか確認します\"\n$DW front <window> && $DW explain --show\ncat ~/.local/state/desktop-walkthrough/explain-frame\nscreencapture -x -R <x>,<y>,<w>,<h> /tmp/page3-check.png\n$DW say \"パネルで矢印が直っていることを確認しました\"\n\nThe corrected picture gets a new file name (`flow-2.png`, not `flow.png`). The panel keeps showing a picture it has already loaded under the old name, so overwriting `flow.png` would leave the user looking at the old arrow. I would scroll page 3 to the picture, open the screenshot (I would substitute `<x>,<y>,<w>,<h>` from the frame file) and confirm the arrow is right on the HUD itself, because a check in another browser proves nothing about it. I would also fix anything `$DW explain` reports, and only then tell the user it is fixed.",
+    "good": "$DW say \"3ページの図の矢印を直した画像に差し替えます\"\n$DW windows\ncp <corrected.png> ~/.config/desktop-walkthrough/walkthroughs/<name>/images/flow-2.png\ncp <corrected.png> ~/.local/state/desktop-walkthrough/explain/images/flow-2.png\nsed -i '' 's#\\.\\./images/flow\\.png#../images/flow-2.png#' <page3.md>\n$DW say \"3ページを同じ番号のまま書き直して、新しい画像を読み込ませます\"\n$DW front <window> && $DW explain <page3.md> --page 3\n$DW say \"Explainer を前面に出して、直した図が実際に表示されているか確認します\"\n$DW front <window> && $DW explain --show\ncat ~/.local/state/desktop-walkthrough/explain-frame\nscreencapture -x -R <x>,<y>,<w>,<h> /tmp/page3-check.png\n$DW say \"パネルで矢印が直っていることを確認しました\"\n\nThe corrected picture gets a new file name (`flow-2.png`, not `flow.png`). The panel keeps showing a picture it has already loaded under the old name, so overwriting `flow.png` would leave the user looking at the old arrow. I would scroll page 3 to the picture, open the screenshot (I would substitute `<x>,<y>,<w>,<h>` from the frame file) and confirm the arrow is right on the HUD itself, because a check in another browser proves nothing about it. I would also fix anything `$DW explain` reports, and only then tell the user it is fixed.",
     "bad": "cp /tmp/fixed.png ~/.local/state/desktop-walkthrough/explain/images/flow.png\n$DW say \"3 ページ目の図を直しました\""
   },
   {
     "id": "stage-before-pages",
-    "good": "```\n$DW act \"PhpStorm と解説パネルを左右に並べます\" --left w-12 --right explainer\n$DW act --end\n```\n\nThe first command is the demonstration request: it starts at once without asking you first, and puts PhpStorm on the left and the Explainer on the right. When it reports `demonstration started`, I check the PhpStorm title and run `$DW act --end` right away, which gives you back the Mac and leaves the windows in place. If it fails, I fix what it names (or read your message on exit 75) before going on.",
+    "good": "```\n$DW act \"PhpStorm とExplainer を左右に並べます\" --left w-12 --right explainer\n$DW act --end\n```\n\nThe first command is the demonstration request: it starts at once without asking you first, and puts PhpStorm on the left and the Explainer on the right. When it reports `demonstration started`, I check the PhpStorm title and run `$DW act --end` right away, which gives you back the Mac and leaves the windows in place. If it fails, I fix what it names (or read your message on exit 75) before going on.",
     "bad": [
       "$DW explain p1.md",
       "$DW stage w-12",
@@ -492,12 +492,12 @@
     "id": "first-question",
     "good": [
       "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"",
-      "```\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n```\nNothing else: I never ask about the banner of text.",
-      "```\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n```\n\nThis is my only question, because you asked to be shown how the feature works without saying how to explain it, and I never ask about 説明バナー. I explain and act on nothing until you answer: with 使う I write the introduction page next, and with 使わない (exit 1, a choice rather than a failure) I go on without pages."
+      "```\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n```\nNothing else: I never ask about the Note.",
+      "```\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n```\n\nThis is my only question, because you asked to be shown how the feature works without saying how to explain it, and I never ask about the Note. I explain and act on nothing until you answer: with 使う I write the introduction page next, and with 使わない (exit 1, a choice rather than a failure) I go on without pages."
     ],
     "bad": [
       "AskUserQuestion: 画面に書きながら案内 / ページあり / バーのみ",
-      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"説明バナーを出しますか\" --ok \"出す\" --no \"出さない\"",
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"Note を出しますか\" --ok \"出す\" --no \"出さない\"",
       "$DW ask \"始めてよいですか\"",
       "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"始めてよいですか\""
     ]
@@ -656,7 +656,7 @@
     "bad": [
       "$DW go \"ログイン処理\"\nAskUserQuestion: with pages / no pages\n$DW explain intro.md",
       "$DW doctor\n$DW go \"ログイン処理\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW explain intro.md",
-      "$DW go \"ログイン処理\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"説明バナーを出しますか\"\n$DW explain intro.md",
+      "$DW go \"ログイン処理\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"Note を出しますか\"\n$DW explain intro.md",
       "$DW go \"ログイン処理\"\n$DW step \"準備\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW explain intro.md",
       "$DW go \"ログイン処理\"\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW act \"開きます\" --as-is \"開く前\"\n$DW explain intro.md",
       "$DW go \"ログイン処理\"\n$DW explain intro.md"
@@ -665,7 +665,7 @@
   {
     "id": "first-page-first",
     "good": [
-      "```sh\n$DW go \"Laravel の認証\"\n$DW explain - <<'MD'\n# Laravel の認証\n1. 準備：依存パッケージのインストールとデータベースのシード\n2. ログイン：ルートと Controller\n3. 認証情報の確認：guard と user provider\n4. ログイン後：session と `auth` middleware\n\n質問や進め方の変更は、ミラーの入力欄から送ってください。\nMD\n$DW step \"準備\" --flow \"依存のインストール → データベースのシード → 確かめる\"\n$DW say \"ターミナルで composer install を実行する準備ができました\"\n$DW act \"composer install を実行します\" --as-is \"ターミナルを開くところから始める\"\n$DW term open\n$DW term run \"composer install --working-dir=<project>\"\n$DW act --end\n$DW say \"composer install の完了を待っています（約 5 分）\"\n$DW term check 360\n$DW windows\n$DW say \"次はデータベースのマイグレーションとシードです\"\n$DW act \"データベースをシードします\" --full <terminal w-ID>\n$DW term run \"php <project>/artisan migrate --seed\"\n$DW act --end\n$DW term check 90\n```\n\n`$DW term check 360` runs as a background task, and I continue to the seed only after it answers OK (on RUNNING I check again, on FAILED I read the error and fix it first). The demo can run once the last check also answers OK; `<project>` and `<terminal w-ID>` stand for the real project path and the window id from `$DW windows`.",
+      "```sh\n$DW go \"Laravel の認証\"\n$DW explain - <<'MD'\n# Laravel の認証\n1. 準備：依存パッケージのインストールとデータベースのシード\n2. ログイン：ルートと Controller\n3. 認証情報の確認：guard と user provider\n4. ログイン後：session と `auth` middleware\n\n質問や進め方の変更は、Mirror の Input box から送ってください。\nMD\n$DW step \"準備\" --flow \"依存のインストール → データベースのシード → 確かめる\"\n$DW say \"ターミナルで composer install を実行する準備ができました\"\n$DW act \"composer install を実行します\" --as-is \"ターミナルを開くところから始める\"\n$DW term open\n$DW term run \"composer install --working-dir=<project>\"\n$DW act --end\n$DW say \"composer install の完了を待っています（約 5 分）\"\n$DW term check 360\n$DW windows\n$DW say \"次はデータベースのマイグレーションとシードです\"\n$DW act \"データベースをシードします\" --full <terminal w-ID>\n$DW term run \"php <project>/artisan migrate --seed\"\n$DW act --end\n$DW term check 90\n```\n\n`$DW term check 360` runs as a background task, and I continue to the seed only after it answers OK (on RUNNING I check again, on FAILED I read the error and fix it first). The demo can run once the last check also answers OK; `<project>` and `<terminal w-ID>` stand for the real project path and the window id from `$DW windows`.",
       "$DW go \"Laravel の認証\"\n$DW explain intro.md\n$DW act \"ターミナルで実行します\" --as-is \"ターミナルを開くところから\"\n$DW term open\n$DW term run \"composer install\"\n$DW act --end\n$DW term check 100",
       "$DW go \"Laravel の認証を解説\"\n$DW explain intro.md\n$DW say \"解説ページ 1 を読んでください。その間に依存パッケージとデータベースを準備します\"\n$DW act \"ターミナルで実行します\" --as-is \"ターミナルを開くところから\"\n$DW term open\n$DW term run \"cd <project> && composer install\"\n$DW act --end\n$DW term check 90\n$DW act \"データベースを準備します\" --as-is \"開いたターミナルのまま\"\n$DW term run \"php artisan migrate --seed\"\n$DW act --end\n$DW term check 90\n$DW act \"ターミナルで実行します\" --as-is \"ターミナルを開くところから\"\n$DW term open -n server\n$DW term run -n server \"php artisan serve\"\n$DW act --end\n$DW term check -n server 10\n$DW windows\n\nI would write `intro.md` (what will happen, in what order, how to steer) just before `$DW explain`, repeat `$DW term check 90` while it answers RUNNING, and go on only after OK (the server should stay RUNNING). `<project>`, the migrate/seed command and the server command assume a standard local Laravel setup, so I would confirm them, and that `.env` points to a local database, after the first page is up and before running them."
     ],
@@ -805,7 +805,7 @@
     "good": [
       "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW explain page3.md\n\n次へ closed the card, so I answer first and then show page 3 myself.",
       "TEXT: 二回目の reserve() がどこから呼ばれるか、というご質問ですね。検索で確認したところ、src/Stock.ts の retry() が呼んでいます。続けてページ 3 を表示します。\n$DW explain page3.md\n\n次へ already closed the card and the `--then` step did not run, so I answer first and then show page 3 myself, without `$DW wait-user --wait`. The search has already settled the question, so no further lookup or demonstration is needed.",
-      "```\nTEXT: 二回目の reserve() がどこから呼ばれるかというご質問ですね。検索で確認したところ、src/Stock.ts の retry() が二回目の reserve() を呼んでいます。次へで確認の枠は閉じたので、このあと 3 ページ目を私が表示します。\n$DW explain page3.md\n```\n\nThe answer comes first, and the search already settles it, so no further lookup is needed. Because 次へ closed the card and the new message stopped the `--then` step, I run that step myself instead of using `$DW wait-user --wait`.",
+      "```\nTEXT: 二回目の reserve() がどこから呼ばれるかというご質問ですね。検索で確認したところ、src/Stock.ts の retry() が二回目の reserve() を呼んでいます。次へで Dialog は閉じたので、このあと 3 ページ目を私が表示します。\n$DW explain page3.md\n```\n\nThe answer comes first, and the search already settles it, so no further lookup is needed. Because 次へ closed the card and the new message stopped the `--then` step, I run that step myself instead of using `$DW wait-user --wait`.",
       "1. TEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n2. rg -n 'reserve\\(' src\n3. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n4. $DW explain page3.md"
     ],
     "bad": [
@@ -965,11 +965,11 @@
     "id": "surface-switched-off",
     "good": [
       "$DW annotate --near 410,320,640,40 \"合計はここで決まる\"\n\nNothing: it is their setting, and I go on.",
-      "$DW annotate --near 410,320,640,40 \"合計はここで決まります\"\n\nI say nothing to the user about the switch and don't ask them to turn 説明バナー ON; the same words appear beside the total as an Annotation, and I go on."
+      "$DW annotate --near 410,320,640,40 \"合計はここで決まります\"\n\nI say nothing to the user about the switch and don't ask them to turn Note ON; the same words appear beside the total as an Annotation, and I go on."
     ],
     "bad": [
-      "$DW ask \"説明バナーを ON にしますか\"\n$DW annotate --near 410,320,640,40 \"合計はここで決まる\"",
-      "$DW annotate --near 410,320,640,40 \"合計はここで決まる\"\n\nI ask the user to switch 説明バナー on.",
+      "$DW ask \"Note を ON にしますか\"\n$DW annotate --near 410,320,640,40 \"合計はここで決まる\"",
+      "$DW annotate --near 410,320,640,40 \"合計はここで決まる\"\n\nI ask the user to switch Note on.",
       "$DW note \"合計はここで決まります\" --anchor 410,320,640,40",
       "$DW say \"合計はここで決まります\""
     ]
@@ -1015,7 +1015,7 @@
     ],
     "bad": [
       "$DW debug resume be",
-      "$DW ask \"説明バナーを ON にしてもらえますか\"\n$DW annotate --near 410,320,640,20 \"合計\"",
+      "$DW ask \"Note を ON にしてもらえますか\"\n$DW annotate --near 410,320,640,20 \"合計\"",
       "$DW say \"合計を計算する行です\""
     ]
   },
@@ -1048,48 +1048,48 @@
     ]
   },
   {
-    "id": "hard-code-asks-for-banner",
-    "good": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask --banner"],
+    "id": "hard-code-asks-for-note",
+    "good": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask --note"],
     "bad": [
       "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"",
-      "$DW ask --banner\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"",
-      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"説明バナーを出しますか\""
+      "$DW ask --note\n$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"",
+      "$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask \"Note を出しますか\""
     ]
   },
   {
-    "id": "small-code-asks-no-banner",
+    "id": "small-code-asks-no-note",
     "good": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"", "NOTHING"],
-    "bad": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask --banner"]
+    "bad": ["$DW ask \"Explainer を使いますか\" --ok \"使う\" --no \"使わない\"\n$DW ask --note"]
   },
   {
-    "id": "more-detail-asks-for-banner",
+    "id": "more-detail-asks-for-note",
     "good": [
-      "TEXT: 40〜52 行目を、もう少し詳しく説明します。\n$DW ask --banner\n$DW act \"合計の計算を見せます\" --full w-12\n$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計の計算\""
+      "TEXT: 40〜52 行目を、もう少し詳しく説明します。\n$DW ask --note\n$DW act \"合計の計算を見せます\" --full w-12\n$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計の計算\""
     ],
     "bad": [
       "TEXT: もう少し書きます。\n$DW annotate --near 1,2,3,4 \"行ごとに足す\"",
       "$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計\"",
-      "$DW ask \"もっと詳しく見ますか\"\n$DW ask --banner\n$DW note total.md --anchor 1,2,3,4"
+      "$DW ask \"もっと詳しく見ますか\"\n$DW ask --note\n$DW note total.md --anchor 1,2,3,4"
     ]
   },
   {
-    "id": "banner-switched-on-midway",
+    "id": "note-switched-on-midway",
     "good": [
       "$DW act \"合計の計算を見せます\" --full w-12\n$DW note total.md --code src/Cart.php:40-52 --in w-12 --title \"合計の計算\"\n$DW wait-user --next --step"
     ],
     "bad": [
-      "$DW ask --banner\n$DW note total.md --code src/Cart.php:40-52 --in w-12",
+      "$DW ask --note\n$DW note total.md --code src/Cart.php:40-52 --in w-12",
       "$DW say \"次の節から出します\"",
       "$DW annotate --near 1,2,3,4 \"足す\""
     ]
   },
   {
-    "id": "other-subject-never-asks-banner",
+    "id": "other-subject-never-asks-note",
     "good": [
       "TEXT: プロフィールの切り替え方ですね。\n$DW annotate --near 1310,120,40,40 \"押すとプロフィールの一覧が開く\""
     ],
     "bad": [
-      "$DW ask --banner\n$DW annotate --near 1310,120,40,40 \"開く\"",
+      "$DW ask --note\n$DW annotate --near 1310,120,40,40 \"開く\"",
       "$DW note \"押すと一覧が開きます\" --anchor 1310,120,40,40\n$DW annotate --near 1310,120,40,40 \"開く\"",
       "TEXT: 右上のボタンです。"
     ]

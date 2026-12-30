@@ -65,7 +65,7 @@ const doc: AnswersDocument = {
     {
       id: 4,
       state: 'there',
-      label: '回答が届きました',
+      label: 'Answer が届きました',
       unread: true,
       items: [
         { kind: 'prompt', id: 4, text: 'この画像を Issue に登録して', deliveredAt: 2, context: 'ページ 3' },
@@ -88,7 +88,7 @@ test('the duplicate Issue explanation and link remain unread until the reader ac
   // Arrange
   receiveAnswers(doc)
   render(<App />)
-  const area = screen.getByRole('region', { name: '回答欄' })
+  const area = screen.getByRole('region', { name: 'Answers area' })
   // Act
   fireEvent.mouseEnter(area)
   // Assert
@@ -100,8 +100,8 @@ test('the duplicate Issue explanation and link remain unread until the reader ac
     'https://example.org/127',
   )
   expect(window.dwMirrorPosted).toBeUndefined()
-  fireEvent.click(within(area).getByText('回答が届きました'))
-  fireEvent.click(within(area).getByRole('button', { name: 'この回答を閉じる' }))
+  fireEvent.click(within(area).getByText('Answer が届きました'))
+  fireEvent.click(within(area).getByRole('button', { name: 'この Answer を閉じる' }))
   fireEvent.click(within(area).getByRole('button', { name: '元に戻す' }))
   expect(window.dwMirrorPosted).toEqual(
     ['read', 'close', 'undo'].map((action) => ({ type: 'answer', generation: 's', id: 4, action })),
@@ -120,7 +120,7 @@ test('a long Answer shows its whole text from the start, with no button for the 
   })
   // Act
   render(<App />)
-  const area = screen.getByRole('region', { name: '回答欄' })
+  const area = screen.getByRole('region', { name: 'Answers area' })
   // Assert
   expect(within(area).getByText('1 行目').hidden).toBe(false)
   expect(within(area).getByText('28 行目').hidden).toBe(false)
@@ -155,13 +155,13 @@ test('after Stop the reader can restore either Prompt around a completed reply',
     ],
   })
   render(<App />)
-  const area = within(screen.getByRole('region', { name: '回答欄' }))
+  const area = within(screen.getByRole('region', { name: 'Answers area' }))
 
   // Act
-  const restore = area.getAllByRole('button', { name: '入力欄に戻す' })
+  const restore = area.getAllByRole('button', { name: 'Input box に戻す' })
   expect(restore).toHaveLength(2)
-  fireEvent.click(area.getByRole('button', { name: '入力欄に戻す', description: /リンクはどこですか/ }))
-  fireEvent.click(area.getByRole('button', { name: '入力欄に戻す', description: /どの Issue ですか/ }))
+  fireEvent.click(area.getByRole('button', { name: 'Input box に戻す', description: /リンクはどこですか/ }))
+  fireEvent.click(area.getByRole('button', { name: 'Input box に戻す', description: /どの Issue ですか/ }))
 
   // Assert
   expect(area.getByText('停止しました（返事は途中までです）').hidden).toBe(false)
@@ -186,15 +186,15 @@ test('two identical Prompts can be restored separately after a lost or empty Ans
       { kind: 'prompt', id: 41, text: '次は？', deliveredAt: 2 },
     ],
   }
-  receiveAnswers({ ...doc, answers: [{ ...answer, state: 'preparing', label: '回答を準備中' }] })
+  receiveAnswers({ ...doc, answers: [{ ...answer, state: 'preparing', label: 'Answer を準備中' }] })
   render(<App />)
-  expect(screen.queryByRole('button', { name: '入力欄に戻す' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Input box に戻す' })).toBeNull()
 
   // Act
   act(() => {
     receiveAnswers({ ...doc, answers: [{ ...answer, state: 'lost', label: '接続が切れました' }] })
   })
-  fireEvent.click(screen.getAllByRole('button', { name: '入力欄に戻す' })[1]!)
+  fireEvent.click(screen.getAllByRole('button', { name: 'Input box に戻す' })[1]!)
   act(() => {
     receiveAnswers({
       ...doc,
@@ -203,10 +203,10 @@ test('two identical Prompts can be restored separately after a lost or empty Ans
       ],
     })
   })
-  fireEvent.click(screen.getAllByRole('button', { name: '入力欄に戻す' })[0]!)
+  fireEvent.click(screen.getAllByRole('button', { name: 'Input box に戻す' })[0]!)
 
   // Assert
-  expect(screen.getAllByRole('button', { name: '入力欄に戻す' })).toHaveLength(2)
+  expect(screen.getAllByRole('button', { name: 'Input box に戻す' })).toHaveLength(2)
   expect(window.dwMirrorPosted).toEqual([
     { type: 'answer', generation: 's', action: 'restore', id: 41 },
     { type: 'answer', generation: 's', action: 'restore', id: 7 },
@@ -235,7 +235,7 @@ test('a single failed Prompt still offers separate restore and retry actions in 
   render(<App />)
 
   // Act
-  fireEvent.click(screen.getByRole('button', { name: '入力欄に戻す' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Input box に戻す' }))
   fireEvent.click(screen.getByRole('button', { name: 'もう一度送る' }))
 
   // Assert
@@ -360,7 +360,7 @@ test('tabbing past the summary leaves the Answer unread until the reader opens i
   expect(window.dwMirrorPosted).toBeUndefined()
   fireEvent.click(summary)
   expect(window.dwMirrorPosted).toEqual([{ type: 'answer', generation: 's', id: 4, action: 'read' }])
-  expect(screen.getByRole('region', { name: '回答欄' }).dataset.open).toBe('true')
+  expect(screen.getByRole('region', { name: 'Answers area' }).dataset.open).toBe('true')
 })
 
 // Value: protects=Shift+Tab from the native Input box when only the summary fits (#96);
@@ -369,7 +369,7 @@ test('the collapsed Answers area opens on Enter and leaves hidden replies unread
   // Arrange
   receiveAnswers(doc)
   const { container } = render(<App />)
-  const area = screen.getByRole('region', { name: '回答欄' })
+  const area = screen.getByRole('region', { name: 'Answers area' })
   Object.defineProperty(container.querySelector('.answer-summary'), 'offsetHeight', { value: 24 })
   area.focus()
 
@@ -394,7 +394,7 @@ test('Page Down, Page Up, End and Home in the Answers area scroll the Answer by 
   // Arrange: an Answer whose box shows 300 of 1300
   receiveAnswers(doc)
   const { container } = render(<App />)
-  const area = screen.getByRole('region', { name: '回答欄' })
+  const area = screen.getByRole('region', { name: 'Answers area' })
   const answerBox = container.querySelector<HTMLElement>('.answer-content')!
   let shownHeight = 300
   let answerTop = 0
@@ -443,7 +443,7 @@ test('Space, Shift+Space and the arrows with Option or Command in the Answers ar
   // Arrange: an Answer whose box shows 300 of 1300
   receiveAnswers(doc)
   const { container } = render(<App />)
-  const area = screen.getByRole('region', { name: '回答欄' })
+  const area = screen.getByRole('region', { name: 'Answers area' })
   const answerBox = container.querySelector<HTMLElement>('.answer-content')!
   let answerTop = 0
   Object.defineProperties(answerBox, {
@@ -489,7 +489,7 @@ test('Shift or two modifiers with an arrow, and Space on a control, scroll no An
   // Arrange: an Answer whose box shows 300 of 1300
   receiveAnswers(doc)
   const { container } = render(<App />)
-  const area = screen.getByRole('region', { name: '回答欄' })
+  const area = screen.getByRole('region', { name: 'Answers area' })
   const answerBox = container.querySelector<HTMLElement>('.answer-content')!
   const promptButton = within(answerBox).getByRole('button', { name: /この画像を Issue に登録して/ })
   let answerTop = 0
@@ -527,7 +527,7 @@ test('a new Prompt and an Answer selection keep the original six seconds to undo
   vi.useFakeTimers()
   receiveAnswers(doc)
   render(<App />)
-  fireEvent.click(screen.getByRole('button', { name: 'この回答を閉じる' }))
+  fireEvent.click(screen.getByRole('button', { name: 'この Answer を閉じる' }))
   const prompts = [{ id: 12, text: '次の質問', at: 22, delivery: '送信中…' }]
 
   // Act

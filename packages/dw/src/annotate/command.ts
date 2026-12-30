@@ -81,7 +81,7 @@ export async function annotate(dw: Dw, args: string[]): Promise<number> {
   if (id === undefined) die('could not write the request of dw annotate')
   // Also when this process is ended: a script that nobody waits for must not begin, nor its rest go on
   const forget = dw.onExit(() => cancelRequest(dw, id))
-  journal(dw, `✎ ${parts.length} 個の注釈：${parts[0]!.lines[0]!}`)
+  journal(dw, `✎ ${parts.length} 個の Annotation：${parts[0]!.lines[0]!}`)
   hiddenNote(dw, 'an Annotation')
   const status = await waitForReceipt(dw, id, parts, asked.waits, inbox)
   forget()

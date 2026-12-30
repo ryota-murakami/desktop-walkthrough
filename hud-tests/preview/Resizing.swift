@@ -202,7 +202,7 @@ extension PreviewCheck {
             // Arrange: four pinned previews and one that follows the pointer
             startOverWithoutASize()
             for link in Fixture.pins.prefix(4) {
-                if let panel = hover(link) { press("コードをピン留め", in: panel) }
+                if let panel = hover(link) { press("Code preview をピン留め", in: panel) }
             }
             let fifth = hover(Fixture.pins[4])
             defer {

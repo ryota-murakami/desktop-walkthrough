@@ -264,12 +264,12 @@ test.each([
   ['authorized\\trex', ['✓ microphone: allowed for rex']],
   [
     'notDetermined\\tTerminal',
-    ['• microphone: macOS will ask for Terminal when 声で質問する is switched on'],
+    ['• microphone: macOS will ask for Terminal when Spoken question is switched on'],
   ],
   [
     'denied\\tTerminal',
     [
-      '• microphone: denied for Terminal (System Settings → Privacy & Security → Microphone; only 声で質問する needs it)',
+      '• microphone: denied for Terminal (System Settings → Privacy & Security → Microphone; only Spoken question needs it)',
     ],
   ],
   [undefined, []],

@@ -38,7 +38,7 @@ extension PreviewCheck {
             expect.isTrue(shown.maxY <= bar.minY + 0.5, found: "the preview's upper edge at \(shown.maxY), the bar's lower edge at \(bar.minY)",
                           expected: "at or under the bar's lower edge")
             // Act: pinned, then moved so that its upper edge is 100 pt over the bar's lower edge, as a drag moves it
-            if let panel { press("コードをピン留め", in: panel) }
+            if let panel { press("Code preview をピン留め", in: panel) }
             panel?.panel.setFrameOrigin(NSPoint(x: shown.minX, y: bar.minY + 100 - shown.height))
             let rested = reach { (panel?.panel.frame.maxY ?? .infinity) <= bar.minY + 0.5 }
             let after = panel?.panel.frame ?? .zero

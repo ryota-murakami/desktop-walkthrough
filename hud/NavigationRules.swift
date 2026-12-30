@@ -57,9 +57,9 @@ enum NavigationRule {
     /// The same when there is no kept code to compare the file with, and its folder is at another commit.
     static let versionUnconfirmed = "手元のファイルが、リンクのコミットと同じ内容か確認できません"
     static let moreNote = "↓ 続きがあります"
-    static let openNote = "説明バナーを開く"
+    static let openNote = "Note を開く"
     /// The Explainer's close button: the next move on its last and only page, which have no next page.
-    static let closeExplainer = "解説を閉じる"
+    static let closeExplainer = "Explainer を閉じる"
     /// The same button while a stacked page lies over another: it closes that one.
     static let closeStacked = "重ねたページを閉じる"
     /// The button over a stacked page: back to the one under it. A long title is cut, so that the button keeps its end.
@@ -67,7 +67,7 @@ enum NavigationRule {
     static let stopPending = "停止中…"
     static let resendStop = "停止を再送"
     static let stopping = "停止を送信中です。もう一度押すと再送します"
-    static let stopped = "停止しました。ミラーの入力欄からメッセージを送ると再開します"
+    static let stopped = "停止しました。Mirror の Input box からメッセージを送ると再開します"
 
     /// Keep the recovery instruction intact when a Dialog has a long answer.
     static func short(_ label: String) -> String { String(label.prefix(12)) + (label.count > 12 ? "…" : "") }
@@ -78,9 +78,9 @@ enum NavigationRule {
     static func failed(_ label: String, restored: Bool?) -> String {
         let why = "「\(short(label))」を送れませんでした。"
         switch restored {
-        case true: return why + "入力欄に戻しました。Enter で再送"
-        case false: return why + "下書きはそのままです。履歴から再送できます"
-        case nil: return why + "ミラーから伝えてください"
+        case true: return why + "Input box に戻しました。Enter で再送"
+        case false: return why + "Draft はそのままです。履歴から再送できます"
+        case nil: return why + "Mirror から伝えてください"
         }
     }
 
@@ -94,10 +94,10 @@ enum NavigationRule {
 
     /// A disabled shortcut has no visible hint.
     static func waitingIdle(_ shortcut: String?) -> String {
-        "エージェントは待機中です。ミラーからメッセージを送れます" + (shortcut.map { "（\($0)）" } ?? "")
+        "エージェントは待機中です。Mirror からメッセージを送れます" + (shortcut.map { "（\($0)）" } ?? "")
     }
     static func draftLeft(_ shortcut: String?) -> String {
-        "・ミラーに書きかけがあります" + (shortcut.map { "（\($0)）" } ?? "")
+        "・Mirror に Draft があります" + (shortcut.map { "（\($0)）" } ?? "")
     }
     static func preparing(_ shortcut: String?) -> String {
         ActingTiming.preparingWords + (shortcut.map { "（\($0) で停止）" } ?? "")
@@ -107,9 +107,9 @@ enum NavigationRule {
     static func states(_ surface: NavigationSurface) -> [NavigationState] {
         let wait = NavigationAnswer.none("The agent proceeds without a press")
         let hidden = NavigationAnswer.none("No content is on screen")
-        let mirror = NavigationAnswer.control("bubble.left.and.text.bubble.right", "ミラーを表示／隠す")
+        let mirror = NavigationAnswer.control("bubble.left.and.text.bubble.right", "Mirror を表示／隠す")
         let stop = NavigationAnswer.control("停止", "エージェントを停止")
-        let nextPage = NavigationAnswer.control("chevron.right", "次の解説")
+        let nextPage = NavigationAnswer.control("chevron.right", "次のページ")
         let closePanel = NavigationAnswer.control("xmark", closeExplainer)
         let github = NavigationAnswer.control("<path>", "<path>、GitHub で開く")
         let message = NavigationAnswer.words("Enter")
@@ -139,9 +139,9 @@ enum NavigationRule {
                 .init("restored", .words(failed("<label>", restored: true)), message),
                 .init("keptDraft", .words(failed("<label>", restored: false)), mirror),
                 .init("dialogFailed", .words(failed("<label>", restored: nil)), mirror),
-                .init("layoutApplied", .words(LayoutNotice.applied.line), .control("slider.horizontal.3", "設定")),
-                .init("layoutTurnedOff", .words(LayoutNotice.turnedOff.line), .control("slider.horizontal.3", "設定")),
-                .init("layoutRestoreFailed", .words(LayoutNotice.restoreFailed(file: "<file>", more: 0).line), .control("slider.horizontal.3", "設定")),
+                .init("layoutApplied", .words(LayoutNotice.applied.line), .control("slider.horizontal.3", "Settings card を表示／隠す")),
+                .init("layoutTurnedOff", .words(LayoutNotice.turnedOff.line), .control("slider.horizontal.3", "Settings card を表示／隠す")),
+                .init("layoutRestoreFailed", .words(LayoutNotice.restoreFailed(file: "<file>", more: 0).line), .control("slider.horizontal.3", "Settings card を表示／隠す")),
                 .init("noteClosedNotice", .words(NoteRule.oldestClosedLine(title: "<title>")), .none("The oldest Note has closed")),
                 .init("waitingIdle", .words(waitingIdle("<shortcut>")), mirror),
                 .init("preparedStep", .words(preparedStep), stop),
@@ -153,15 +153,15 @@ enum NavigationRule {
                 .init("thinking", .words("考え中"), wait),
                 .init("skillUpdating", .words("スキル更新中"), wait),
                 .init("waiting", .words("待機中"), mirror),
-                .init("answerPreparing", .words("質問の回答を準備中"), .words("ミラーの回答欄")),
-                .init("answerArrived", .words("回答が届きました"), .words("ミラーの回答欄")),
+                .init("answerPreparing", .words("質問の Answer を準備中"), .words("Mirror の Answers area")),
+                .init("answerArrived", .words("Answer が届きました"), .words("Mirror の Answers area")),
             ]
         case .explainer:
             return [
                 .init("none", hidden, hidden),
                 .init("loading", .words("<page>/<total> <title>"), .words(loading)),
                 .init("page", .words("<page>/<total> <title>"), nextPage),
-                .init("last", .words("<page>/<total> <title>"), .control("chevron.left", "前の解説")),
+                .init("last", .words("<page>/<total> <title>"), .control("chevron.left", "前のページ")),
                 .init("single", .words("1/1 <title>"), .words("次へ")),
                 .init("allRead", .words("<read>/<total>"), .words("次へ")),
                 // A page shown as its source says why; where no next page follows (the last and the only page), the
@@ -174,19 +174,19 @@ enum NavigationRule {
                 .init("selected", .words("<selection>"), .words("Explain")),
                 .init("explainSending", .words("「<selection>」を送信中…"), wait),
                 .init("explainWriting", .words("「<selection>」の説明を書いています…"), wait),
-                .init("closed", hidden, .control("book", "解説パネルを表示／隠す")),
-                .init("coveredByApp", hidden, .control("book", "解説パネルを表示／隠す")),
+                .init("closed", hidden, .control("book", "Explainer を表示／隠す")),
+                .init("coveredByApp", hidden, .control("book", "Explainer を表示／隠す")),
                 .init("cleared", hidden, hidden),
-                .init("celebrate", .words("<banner>"), .none("The banner leaves by itself")),
+                .init("celebrate", .words("<Clear banner>"), .none("The Clear banner leaves by itself")),
             ]
         case .note:
             return [
                 .init("shown", .words("<title>"), .words("理解した")),
-                .init("stepper", .words("ステップ <current>/<total>"), .words("<step>")),
+                .init("stepper", .words("Stepper <current>/<total>"), .words("<step>")),
                 .init("stepperEarlier", .words("ステップ <step> を表示中"), .words("現在のステップ <current> に戻る")),
                 .init("stepperSelectionElsewhere", .words("エディタの選択はステップ <selection> のまま"), .words("<step>")),
-                .init("stepperFolded", .words("ステップ <current>/<total>"), .control("<from>〜<to> を表示", "ステップ <from> から <to> を表示")),
-                .init("stepperExpanded", .words("ステップ <current>/<total>"), .words("たたむ")),
+                .init("stepperFolded", .words("Stepper <current>/<total>"), .control("<from>〜<to> を表示", "ステップ <from> から <to> を表示")),
+                .init("stepperExpanded", .words("Stepper <current>/<total>"), .words("たたむ")),
                 .init("folded", .words("<title>"), .control("chevron.right", openNote)),
                 .init("understood", .words("✓ 理解"), .none("The Note is already understood")),
                 .init("cut", .words("<title>"), .words(moreNote)),
@@ -203,7 +203,7 @@ enum NavigationRule {
                 .init("reading", .words("<question>"), .words("次へ")),
                 .init("readingStep", .words("<step>"), .words("次へ")),
                 .init("feedbackPressed", .words("✓ <feedback>"), .words("次へ")),
-                .init("outOfSight", .words("hand.raised"), .control("hand.raised", "確認の枠を表示／隠す")),
+                .init("outOfSight", .words("hand.raised"), .control("hand.raised", "Dialog を表示／隠す")),
                 .init("notified", .words(notificationTitle), .words("<ok>")),
                 .init("timedOut", .words("<question>"), .words("<ok>")),
                 .init("waiterGone", .words("<question>"), .words("<ok>")),
@@ -217,25 +217,25 @@ enum NavigationRule {
                 .init("scrolledUp", .words("↓ 新しい行"), .control("↓ 新しい行", "新しい行へ移動")),
                 .init("working", .words("● 作業中"), message),
                 .init("waiting", .words("○ 待機中（メッセージ待ち）"), message),
-                .init("notConnected", .words("（Mod未接続）"), .none("Wait for the Bridge")),
+                .init("notConnected", .words("（Bridge 未接続）"), .none("Wait for the Bridge")),
                 .init("prompt", .words("<question>"), .words("送信中…")),
                 .init("sending", .words("送信中…"), wait),
-                .init("preparing", .words("回答を準備中"), wait),
-                .init("writing", .words("回答を書いています…"), wait),
-                .init("there", .words("回答が届きました"), .words("回答欄")),
-                .init("emptyAnswer", .words("文章での返事はありません"), .words("入力欄に戻す")),
-                .init("stopped", .words("停止しました（返事は途中までです）"), .words("入力欄に戻す")),
+                .init("preparing", .words("Answer を準備中"), wait),
+                .init("writing", .words("Answer を書いています…"), wait),
+                .init("there", .words("Answer が届きました"), .words("Answers area")),
+                .init("emptyAnswer", .words("文章での返事はありません"), .words("Input box に戻す")),
+                .init("stopped", .words("停止しました（返事は途中までです）"), .words("Input box に戻す")),
                 .init("failed", .words("⚠ \(AgentIdentity.app) に渡せませんでした"), .words("もう一度送る")),
                 .init("lost", .words("\(AgentIdentity.app) との接続が切れました。チャットを確認してください"), .words("チャットを確認してください")),
-                .init("unread", .words("● 未読 <count>"), .words("次の回答")),
-                .init("pager", .words("<index>/<count>"), .words("前の回答／次の回答")),
-                .init("closed", .words("回答を閉じました"), .words("元に戻す")),
+                .init("unread", .words("● 未読 <count>"), .words("次の Answer")),
+                .init("pager", .words("<index>/<count>"), .words("前の Answer／次の Answer")),
+                .init("closed", .words("Answer を閉じました"), .words("元に戻す")),
             ]
         case .preview:
             return [
                 .init("none", hidden, hidden),
                 .init("loading", .words(loading), github),
-                .init("ready", .words("<path>"), .control("pin", "コードをピン留め")),
+                .init("ready", .words("<path>"), .control("pin", "Code preview をピン留め")),
                 .init("editor", .words("<path>"), .control("<editor>", "<editor> で開く")),
                 .init("pinned", .words("<path>"), .control("pin.fill", "ピン留めを外す")),
                 .init("notice", .words("<notice>"), github),
@@ -264,15 +264,15 @@ enum NavigationRule {
         case .microphone:
             // The button left of the Mirror's in the Status bar, and what a spoken question shows on its way
             return [
-                .init("off", hidden, .words("声で質問する")),
+                .init("off", hidden, .words("Spoken question")),
                 .init("listening", .control("microphone", VoiceState.listening.tip), .none("Speak: the button fills with the voice")),
                 .init("resting", .control("microphone", VoiceState.resting.tip), .none("It listens once something is explained or the keys are held")),
                 .init("spoken", .words("「<what was understood>」"), .none("Asked after a second of quiet; esc takes it back, and saying more asks the whole")),
                 .init("mutedByUser", .control("microphone.slash", VoiceState.mutedByUser.tip), .words("⌃⌥⌘V")),
                 .init("mutedByRecording", .control("microphone.slash", VoiceState.mutedByRecording.tip), .none("It listens again a second after the recording ends")),
                 .init("notAllowed", .control("microphone.slash", VoiceState.notAllowed.tip), .words("System Settings → Privacy & Security → Microphone")),
-                .init("failed", .control("microphone.slash", VoiceRule.failure("<reason>")), .control("microphone.slash", "声で質問する")),
-                .init("stopped", .words(VoiceRule.stopped), .words("入力欄")),
+                .init("failed", .control("microphone.slash", VoiceRule.failure("<reason>")), .control("microphone.slash", "Spoken question")),
+                .init("stopped", .words(VoiceRule.stopped), .words("Input box")),
                 .init("notPressed", .words(VoiceRule.notPressed), .words("次へ")),
             ]
         case .menu:

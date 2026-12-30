@@ -37,7 +37,7 @@ enum VoiceState: Equatable {
         case .resting, .off: return "説明が出ている間、またはキーを押している間に聞きます"
         case .mutedByUser: return "マイクを切っています（押すと聞きます）"
         case .mutedByRecording: return "ほかのアプリが録音中なので、聞いていません"
-        case .notAllowed: return "マイクの許可がありません（押すと設定を開きます）"
+        case .notAllowed: return "マイクの許可がありません（押すと System Settings を開きます）"
         }
     }
 }
@@ -91,9 +91,9 @@ enum VoiceRule {
     /// What the bar says as the setting is switched on: where the sound stays, and what goes to the session.
     static let whatIsSent = "音声はこの Mac の中で文字にします。\(AgentIdentity.app) に送るのは、その文字と前面のウィンドウの内容です"
     /// What it says when nothing came of a spoken question. The answer on the screen stays.
-    static let unanswered = "声の質問に答えを取れませんでした"
+    static let unanswered = "Spoken question の答えを取れませんでした"
     /// What the bar says when a wish was spoken during Stop, which only a hand lifts, and when `次` pressed nothing.
-    static let stopped = "停止中です。再開はミラーの入力欄から", notPressed = "次へを押せませんでした"
+    static let stopped = "停止中です。再開は Mirror の Input box から", notPressed = "次へを押せませんでした"
     /// The tooltip while the HUD cannot listen, by the reason macOS gave.
     static func failure(_ reason: String) -> String { "声を聞けません：\(reason)（押すともう一度試します）" }
 

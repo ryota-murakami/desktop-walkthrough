@@ -21,8 +21,8 @@ export interface DialogArguments {
   next: boolean
   /** The Dialog names the current step of the section's run */
   ofStep: boolean
-  /** The question whether the banner may show beside code, in dw's own words */
-  banner: boolean
+  /** The question whether a Note may show beside code, in dw's own words */
+  note: boolean
   /** No time limit of its own */
   untilAnswered: boolean
   /** The words behind --then: the prepared step */
@@ -40,6 +40,9 @@ const VALUED = {
 /** Said to an agent that still has the manual from before issue 354. */
 const READ_IS_GONE =
   'dw wait-user: --read is gone: a Dialog holds no text to read. Fix: write the text beside the thing with dw annotate, then dw wait-user --next [--step] [--until-answered] [--then …] where the user has to press 次へ.'
+
+/** Said to an agent that still has the manual from before issue 382. */
+const BANNER_IS_GONE = 'dw ask: --banner is gone: the surface has one name, Note. Fix: dw ask --note'
 
 const isValued = (word: string): word is keyof typeof VALUED => Object.hasOwn(VALUED, word)
 
@@ -65,8 +68,8 @@ export function dialogArguments(args: readonly string[]): DialogArguments {
       if (word === '--button') buttons.push(...value.split('\n'))
       else values[word] = value
     } else if (word === '--read') throw new Exit(2, READ_IS_GONE)
-    else if (['--no-anchor', '--next', '--until-answered', '--step', '--banner'].includes(word))
-      flags.add(word)
+    else if (word === '--banner') throw new Exit(2, BANNER_IS_GONE)
+    else if (['--no-anchor', '--next', '--until-answered', '--step', '--note'].includes(word)) flags.add(word)
     else text = text === '' ? word : `${text} ${word}`
   }
   return {
@@ -79,7 +82,7 @@ export function dialogArguments(args: readonly string[]): DialogArguments {
     noAnchor: flags.has('--no-anchor'),
     next: flags.has('--next'),
     ofStep: flags.has('--step'),
-    banner: flags.has('--banner'),
+    note: flags.has('--note'),
     untilAnswered: flags.has('--until-answered'),
     stepWords,
   }

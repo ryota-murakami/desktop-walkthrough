@@ -69,7 +69,7 @@ enum ExplainStackRule {
         return Array(new[(new.lastIndex { !isStacked($0, in: pages) } ?? 0)...])
     }
 
-    /// The page before or after `n` in reading order: 前の解説 and 次の解説 pass over the stacked ones.
+    /// The page before or after `n` in reading order: 前のページ and 次のページ pass over the stacked ones.
     static func neighbour(of n: Int, by offset: Int, in pages: [ExplainPage]) -> Int? {
         let own = pages.map(\.n).filter { !isStacked($0, in: pages) }
         guard let position = own.firstIndex(of: n), own.indices.contains(position + offset) else { return nil }
@@ -169,7 +169,7 @@ enum ExplainRule {
         let place = "ページ \(page)「\(title)」" + (selection.heading.isEmpty ? "" : "の「\(selection.heading)」") + (selection.isDiagram ? "の図" : "")
         var lines = ["[HUD] \(label)「\(short)」（\(place)）",
                      "選んだ所だけを説明する 1 ページを書き、dw explain - --over \(id) で上に重ねて出してください。"]
-        if let dialog { lines.append("確認「\(dialog)」は開いたままです。") }
+        if let dialog { lines.append("Dialog「\(dialog)」は開いたままです。") }
         /// A part of its own under its name, when there is anything to say.
         func add(_ name: String, _ text: String) { if !text.isEmpty { lines += ["", name + "：", text] } }
         if selection.isDiagram {

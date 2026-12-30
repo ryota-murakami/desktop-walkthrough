@@ -19,8 +19,8 @@ export interface OpenDialog {
   no: string
   /** A Next dialog */
   next: boolean
-  /** The HUD switches the banner on at the first answer, until the walkthrough ends (dw ask --banner) */
-  grantsBanner?: boolean
+  /** The HUD switches the Note on at the first answer, until the walkthrough ends (dw ask --note) */
+  grantsNote?: boolean
 }
 
 /** The file that the HUD leaves the answer to a Dialog in: `<id> ok` or `<id> no`. */
@@ -96,9 +96,9 @@ function writeReceipt(dw: Dw, { id, ok, no, next }: OpenDialog, isYes: boolean, 
 const say = (dw: Dw, text: string): void => void writes('standard output', dw.err, () => dw.out(text))
 
 /** Tells the agent that the user said yes, or has finished. */
-export function sayYes(dw: Dw, { kind, ok, grantsBanner = false }: OpenDialog): void {
+export function sayYes(dw: Dw, { kind, ok, grantsNote = false }: OpenDialog): void {
   journal(dw, `  → 「${ok}」`)
-  if (grantsBanner) return sayBannerIsOn(dw, ok)
+  if (grantsNote) return sayNoteIsOn(dw, ok)
   say(dw, `✅ ${ok}: the user answered yes / finished\n`)
   // After a hand-over the agent learns how much of the page was marked as read
   const brief = kind === 'wait-user' ? readingBrief(dw) : ''
@@ -121,12 +121,12 @@ export function sayNo(dw: Dw, { kind, no, next }: OpenDialog): void {
 }
 
 /** Tells the agent what 出す changed. The HUD moved its switch before it wrote the answer. */
-function sayBannerIsOn(dw: Dw, ok: string): void {
+function sayNoteIsOn(dw: Dw, ok: string): void {
   tellSurfaces(dw)
   say(
     dw,
-    surfaceOn(dw, 'banner')
-      ? `✅ ${ok}: 説明バナー is ON until this walkthrough ends. Put a Note beside the lines you explain (dw note … --code), and keep writing with dw annotate\n`
-      : `✅ ${ok}: the user wants 説明バナー, but the HUD did not switch it on: ask them to switch it in the settings (説明)\n`,
+    surfaceOn(dw, 'note')
+      ? `✅ ${ok}: Note is ON until this walkthrough ends. Put a Note beside the lines you explain (dw note … --code), and keep writing with dw annotate\n`
+      : `✅ ${ok}: the user wants Notes, but the HUD did not switch it on: ask them to switch Note on in the Settings card (説明)\n`,
   )
 }

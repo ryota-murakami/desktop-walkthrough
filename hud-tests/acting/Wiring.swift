@@ -457,7 +457,7 @@ final class ActingCheck {
         let place = ids.firstIndex(of: "bar.shimmer") ?? -1
         w8.equal(Array(ids[max(0, place - 1)...min(ids.count - 1, place + 1)]), ["bar.opacity", "bar.shimmer", "border.performing"],
                  "the rows around bar.shimmer in the registry")
-        w8.equal(entry?.title, "実演中のラベルを動かす（光とドット）", "title of bar.shimmer")
+        w8.equal(entry?.title, "Acting label を動かす（光とドット）", "title of bar.shimmer")
         w8.equal(entry?.section, "bar", "section of bar.shimmer")
         w8.equal(entry?.defaultValue, 1, "default of bar.shimmer")
         if let entry, case .toggle = entry.kind {} else { w8.isTrue(false, found: "bar.shimmer is not a toggle", expected: "a toggle") }
@@ -573,7 +573,7 @@ final class ActingCheck {
         // W11, in between. Assert: typing takes the Mac away in the mode's own line; when it ends
         // while the agent acts, the takeover is said first, in one line with the status
         // A draft left in the box without its keyboard is a draft that waits (issue 77): its line says so
-        handoffSpoken.equal(saidWhenTypingBegan, ["ミラーの入力欄に書きかけがあります。画面操作は 30 秒待ちます"], "lines spoken when the user left a draft")
+        handoffSpoken.equal(saidWhenTypingBegan, ["Mirror の Input box に Draft があります。画面操作は 30 秒待ちます"], "lines spoken when the user left a draft")
         handoffSpoken.equal(Array(spoken[spokenBeforeTheEnd...]), ["Claude が Mac を操作します。The acting check is running"],
                             "lines spoken when the user stopped typing while the agent acts")
 
@@ -640,7 +640,7 @@ final class ActingCheck {
 
         // W11, in between. Assert: the stop speaks its own line; the cleared stop, with the agent
         // acting again, says the takeover first
-        handoffSpoken.equal(saidWhenStopped, ["停止しました。ミラーの入力欄からメッセージを送ると再開します"], "lines spoken when the agent was stopped")
+        handoffSpoken.equal(saidWhenStopped, ["停止しました。Mirror の Input box からメッセージを送ると再開します"], "lines spoken when the agent was stopped")
         handoffSpoken.equal(Array(spoken[spokenBeforeTheEnd...]), ["Claude が Mac を操作します。The acting check is running"],
                             "lines spoken when the stop was cleared and the agent acts again")
 

@@ -402,7 +402,7 @@ final class InputBoxHeightGrip: HoverCursorView {
     // shows fewer than 3, which is under the slider's least value, and a step from there never arrived anywhere
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .slider }
-    override func accessibilityLabel() -> String? { "入力欄の高さ" }
+    override func accessibilityLabel() -> String? { "Input box の高さ" }
     override func accessibilityValue() -> Any? { linesChosen() }
     override func accessibilityValueDescription() -> String? { "最小 \(linesChosen()) 行、表示 \(linesShown()) 行" }
     override func accessibilityMinValue() -> Any? { InputBoxRule.leastLines }
@@ -566,7 +566,7 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.setAccessibilityLabel("プロンプト")
+        textView.setAccessibilityLabel("Input box")
 
         scrollView.documentView = textView
         scrollView.hasVerticalScroller = true
@@ -582,7 +582,7 @@ final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
 
         keyHintsLabel.lineBreakMode = .byTruncatingTail
         keyHintsLabel.maximumNumberOfLines = 1
-        keyHintsLabel.helpText = "⏎ 送信 · ⌘⏎ すぐ質問 · ⇧⏎ / ⌥⏎ / \\⏎ 改行 · Esc 2 回で消去 · 空のとき ↑↓ で履歴"
+        keyHintsLabel.helpText = "⏎ 送信 · ⌘⏎ Side question · ⇧⏎ / ⌥⏎ / \\⏎ 改行 · Esc 2 回で消去 · 空のとき ↑↓ で履歴"
         // The text view carries the hint as its help: VoiceOver does not meet the row a second time
         keyHintsLabel.setAccessibilityElement(false)
         keyHintsLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

@@ -1316,7 +1316,7 @@ async function pollControl($: EngineInterface) {
       await commitCursor($, p, ownerKey, 'control')
       await syncToolRunning($, p, ownerKey)
       if (await isSameActiveOwner($, p, ownerKey)) {
-        await pushFeed($, [{ role: 'hud', text: '⏹ 停止ボタンが押されました（処理を中断）', ts: Date.now() }]).catch(() => undefined)
+        await pushFeed($, [{ role: 'hud', text: '⏹ Stop button が押されました（処理を中断）', ts: Date.now() }]).catch(() => undefined)
       }
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return

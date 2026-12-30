@@ -19,9 +19,9 @@ extension ActingCheck {
     // MARK: layouts
 
     /// The sentence the status line shows after the first launch applied Default Layout.
-    static let noticeLine = "Default Layout を適用しました（設定 → Layout）"
+    static let noticeLine = "Default Layout を適用しました（Settings card → Layout）"
     /// The sentence the status line shows after Default Layout was turned off, and what VoiceOver hears then.
-    static let offLine = "Default Layout を解除しました（設定 → Layout）"
+    static let offLine = "Default Layout を解除しました（Settings card → Layout）"
     static let offSpoken = "Default Layout を解除しました"
     /// The item of the `Layout` menu that turns Default Layout off.
     static let offItem = "解除（前の配置に戻す）"
@@ -219,7 +219,7 @@ extension ActingCheck {
         w44.isTrue(narrated, found: "the status line after a narration: \(hud.sentenceLabel.stringValue)", expected: "A narration, at once")
         try? "The acting check is running".write(toFile: statusPath, atomically: true, encoding: .utf8)
         reach { self.hud.sentenceLabel.stringValue == "The acting check is running" }
-        report.record("W44", "the status line says Default Layout を適用しました（設定 → Layout） for 4 seconds, or until the agent's next narration", w44)
+        report.record("W44", "the status line says Default Layout を適用しました（Settings card → Layout） for 4 seconds, or until the agent's next narration", w44)
     }
 
     private func choosingTheLayout() {
@@ -376,7 +376,7 @@ extension ActingCheck {
         //   why_new=the Mirror's default frame never knew where the bar was;
         //   seam=settings.perform, as the Settings card's リセット button calls it;
         //   no_claim=a screen with a menu bar of 38 pt (the VM's is smaller)
-        report.test("W40", "with the bar in Default Layout, ミラー → 位置とサイズ → リセット puts the Mirror's upper edge at the bar's lower edge, as high as half the room under it") { expect in
+        report.test("W40", "with the bar in Default Layout, Mirror → 位置とサイズ → リセット puts the Mirror's upper edge at the bar's lower edge, as high as half the room under it") { expect in
             // Arrange: the bar in the layout
             let inLayout = reachLayout()
             let screen = NSScreen.main?.frame ?? .zero
@@ -416,7 +416,7 @@ extension ActingCheck {
             let frame = hud.panel.frame
             hud.resizeBarHeight(to: NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height))
             hud.box.layoutSubtreeIfNeeded()
-            let buttons: [(String, NSView)] = [("解説", hud.explainerButton), ("ミラー", hud.mirrorButton), ("設定", hud.settingsButton),
+            let buttons: [(String, NSView)] = [("the Explainer button", hud.explainerButton), ("the Mirror button", hud.mirrorButton), ("the Settings button", hud.settingsButton),
                                                ("停止", hud.stopButton), ("plate", hud.actingLabel), ("badge", hud.stateBadge)]
             // Assert: the heights
             w38.equal(hud.panel.frame.height, height, "bar height")
@@ -429,7 +429,7 @@ extension ActingCheck {
             }
             w38.isTrue(hud.sentenceLabel.font.pointSize >= 13, found: "the status line's type \(hud.sentenceLabel.font.pointSize) pt on a bar of \(height) pt", expected: "13 pt or more")
             // Act and assert: a press 1 pt inside each edge of 停止 and of the settings button
-            for (name, button) in [("停止", hud.stopButton as NSView), ("設定", hud.settingsButton as NSView)] {
+            for (name, button) in [("the Stop button", hud.stopButton as NSView), ("the Settings button", hud.settingsButton as NSView)] {
                 for edge in ["top", "bottom"] {
                     let face = hud.screenRect(of: button)
                     let point = NSPoint(x: face.midX, y: edge == "top" ? face.maxY - 1 : face.minY + 1)
@@ -442,7 +442,7 @@ extension ActingCheck {
                                found: "the view there: \(hit.map { String(describing: type(of: $0)) } ?? "none")", expected: "\(name) 1 pt inside its \(edge) edge on a bar of \(height) pt")
                     pressBar(at: point)
                     let controlLinesAfter = ((try? String(contentsOfFile: controlPath, encoding: .utf8)) ?? "").split(separator: "\n").count
-                    let pressed = name == "停止" ? controlLinesAfter > controlLinesBefore : hud.settingsCard.isOpen != openBefore
+                    let pressed = button === hud.stopButton ? controlLinesAfter > controlLinesBefore : hud.settingsCard.isOpen != openBefore
                     w38.isTrue(pressed, found: "\(name) did nothing for a press 1 pt inside its \(edge) edge on a bar of \(height) pt", expected: "the button pressed")
                     w38.equal(hud.panel.frame.height, height, "the bar's height after the press inside the \(edge) edge of \(name)")
                 }
@@ -501,7 +501,7 @@ extension ActingCheck {
             let frame = hud.panel.frame
             hud.resizeBarHeight(to: NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height))
             hud.box.layoutSubtreeIfNeeded()
-            for (name, button) in [("停止", hud.stopButton as NSView), ("設定", hud.settingsButton as NSView)] {
+            for (name, button) in [("the Stop button", hud.stopButton as NSView), ("the Settings button", hud.settingsButton as NSView)] {
                 for edge in ["top", "bottom"] {
                     let face = hud.screenRect(of: button)
                     let point = NSPoint(x: face.midX, y: edge == "top" ? face.maxY - 1 : face.minY + 1)
@@ -534,7 +534,7 @@ extension ActingCheck {
     }
 
     private func resetPutsTheBarInTheLayout() {
-        // Value: protects=issue 14: ステータスバー → 位置と幅 → リセット puts the bar in Default Layout (it
+        // Value: protects=issue 14: Status bar → 位置と幅 → リセット puts the bar in Default Layout (it
         //   went to the bottom centre) and keeps that frame in all three of the bar's files, as a chosen layout is kept,
         //   and a HUD with no saved frame at all starts there;
         //   fails_when=resetBarFrame or placeStatusBar keeps the bottom centre, or the reset leaves hud-position alone
@@ -956,7 +956,7 @@ extension ActingCheck {
                     pitches.insert((Double(one.midY - next.midY) * 2).rounded() / 2)
                 }
             }
-            let cardTitle = views(NSTextField.self, in: card.root).first { $0.stringValue == "設定" }
+            let cardTitle = views(NSTextField.self, in: card.root).first { $0.stringValue == "Settings card" }
             let underTitle = cardTitle.flatMap { title in
                 shown.first.map { Double(title.convert(title.bounds, to: card.root).minY - $0.convert($0.bounds, to: card.root).maxY) }
             }
@@ -966,7 +966,7 @@ extension ActingCheck {
             expect.isTrue(pitches.allSatisfy { (30...34).contains($0) }, found: "rows \(pitches.sorted()) pt apart", expected: "30 to 34")
             expect.equal([above.count, below.count], [SettingsStore.sections.count - 1, SettingsStore.sections.count], "headings with a group above and below")
             expect.isTrue(above.allSatisfy { $0 >= 20 }, found: "\(above) pt over the headings", expected: "20 or more")
-            expect.isTrue((underTitle ?? 0) >= 20, found: "the first heading \(underTitle ?? 0) pt under 設定", expected: "20 or more")
+            expect.isTrue((underTitle ?? 0) >= 20, found: "the first heading \(underTitle ?? 0) pt under the card's title", expected: "20 or more")
             expect.isTrue(below.allSatisfy { $0 <= 8 }, found: "\(below) pt under the headings", expected: "8 or less")
             expect.isTrue(card.root.bounds.width <= 400, found: "a card of \(card.root.bounds.width) pt", expected: "400 or less")
             // 1,700 pt for the 44 rows of issue 353, and one row's distance for each that came after
@@ -1214,7 +1214,7 @@ extension ActingCheck {
             let spokenBefore = spoken.count
             // Act
             expect.equal(turnOffFromMenu(), true, "the bar moved out of the layout")
-            let failure = "前の配置に戻せませんでした（hud-width）。設定 → Layout からもう一度 解除 できます"
+            let failure = "前の配置に戻せませんでした（hud-width）。Settings card → Layout からもう一度 解除 できます"
             let shown = reach { self.hud.sentenceLabel.stringValue == failure }
             // Assert
             expect.isTrue(shown, found: hud.sentenceLabel.stringValue, expected: failure)
@@ -1263,7 +1263,7 @@ extension ActingCheck {
         //   moves the bar, the Explainer, the Mirror and a placed Dialog back to the frames they had before the layout
         //   was chosen in the menu, in steps within 0.3 s; the choice kept the six frame files
         //   in layout-last/ with its mark .kept first, and the files are written back as they were kept; hud-layout is
-        //   removed and layout.json has no top; the status line says Default Layout を解除しました（設定 → Layout） and
+        //   removed and layout.json has no top; the status line says Default Layout を解除しました（Settings card → Layout） and
         //   VoiceOver hears Default Layout を解除しました;
         //   fails_when=the menu has no such item, the layout keeps no frames to return to, a surface stays where the layout
         //   put it, a file keeps the layout's frame, hud-layout or top stays (the next launch or dw stage would put things

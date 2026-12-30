@@ -57,7 +57,7 @@ test("dw debug show writes the Pause's page, picture, Note and journal line: a v
   expect(debugging.scratch.read(`explain/images/${picture}`)).toBe('png')
   const captures = debugging.scratch.calls('screencapture').map((args) => args.slice(0, 4))
   expect(captures).toEqual([['-x', '-o', '-l', '7']])
-  expect(debugging.scratch.journal('debug-check')).toContain('⏸ 停止 1「送信」 a.ts:3（s）\n')
+  expect(debugging.scratch.journal('debug-check')).toContain('⏸ Pause 1「送信」 a.ts:3（s）\n')
 })
 
 // Value: protects=issue 81: a Pause is a step of the run, its name the title and its place the paused line, on its page and its
@@ -548,8 +548,8 @@ test('dw debug show hands the agent the place, meaning and values of a Pause whi
     expect(output).toContain('paused: a.ts:3\nカートの中身をサーバーに送る行。')
     expect(output).toContain('count = 3')
   }
-  expect(bothOff.output).toContain("dw debug show: Explainer and 説明バナー are OFF in the user's settings")
-  expect(noPage.output).toContain("dw debug show: 説明バナー is OFF in the user's settings")
+  expect(bothOff.output).toContain("dw debug show: Explainer and Note are OFF in the user's settings")
+  expect(noPage.output).toContain("dw debug show: Note is OFF in the user's settings")
 })
 
 // Value: protects=issue 354: a banner switched off while the Pause is being shown leaves the user the page, in front
@@ -585,5 +585,5 @@ test('dw debug show prints the Pause when the last surface is switched off while
   // Assert
   expect(status).toBe(78)
   expect(output).toContain('paused: a.ts:3\nカートの中身をサーバーに送る行。')
-  expect(output).toContain('Explainer and 説明バナー are OFF')
+  expect(output).toContain('Explainer and Note are OFF')
 })
