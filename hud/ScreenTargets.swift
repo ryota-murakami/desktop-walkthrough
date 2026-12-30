@@ -116,7 +116,7 @@ enum ScreenTargets {
     /// @param number - The window to look in. Without one the windows of the app in front are searched from front to back, as
     ///   a small one (a message, a panel) often lies over the one that is meant, then those of the other apps.
     /// @param tell - Gets each name's place in `wanted` with its target, or why there is none with up to three names like it. A
-    ///   name in view is told as soon as its window was read: one that is not there takes the time of five windows.
+    ///   name in view is told as soon as a look finds it: one that is not there takes the time of five windows, and the wait for a page.
     ///
     /// @example
     /// ```swift
@@ -142,10 +142,14 @@ enum ScreenTargets {
             // A look that finds the page goes there too: a window that was given up may say nothing again, as its next page loads
             guard isChromium(window.pid) else { continue }
             let names = Set(missing.map { wanted[$0].name })
-            let last = waits.look(at: window.number, left: &left, first: first.look(for: names), ask: { ask(window.pid) }, again: { search(root).look(for: names) })
+            let last = waits.look(at: window.number, left: &left, first: first.look(for: names), ask: { ask(window.pid) }, again: {
+                // One that is there now does not wait for the others
+                let found = search(root)
+                settle(found)
+                return found.look(for: names)
+            })
             guard !missing.isEmpty else { continue }
             seen += last.found.named
-            settle(last.found)
             // The page still says nothing: a name that is missing may be on it all the same
             if !last.hasPage, waits.isWorthAWait(window.number) { asleep.formUnion(missing.filter { last.found.matches(wanted[$0].name).isEmpty }) }
         }

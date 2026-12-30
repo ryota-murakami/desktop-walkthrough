@@ -339,11 +339,11 @@ extension ActingCheck {
             let before = self.blocks.map(\.written), asked = lock.withLock { searches.sorted { $0.count < $1.count } }
             for _ in names { search.signal() }
             reach(within: 4) { pass(0.02); return self.blocks.first?.written.isEmpty == false }
-            let after = self.blocks.map(\.written)
+            let after = self.blocks.first?.written ?? ""
             // Assert
             expect.equal(asked, [["Row 1"], Array(names.dropFirst())], "the searches")
             expect.equal(before.filter { !$0.isEmpty }, [], "the words while the others are looked for")
-            expect.isTrue("Row 1 の説明です".hasPrefix(after.first ?? "none"), found: "\(after)", expected: "the first words once they are found")
+            expect.isTrue(!after.isEmpty && "Row 1 の説明です".hasPrefix(after), found: "[\(after)]", expected: "the first words once they are found")
             empty()
         }
 
