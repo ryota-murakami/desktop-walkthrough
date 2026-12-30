@@ -628,10 +628,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     lazy var barReportedVisible: () -> Bool = { [unowned self] in self.panel.occlusionState.contains(.visible) }
     /// Mirror visibility consults this on each refresh. The acting check can keep the chat in front without activating it.
     lazy var isClaudeInFront: () -> Bool = { [unowned self] in self.chatWindowIsFrontmost() }
-    /// The display notches {@link HUD.refresh} keeps the sentence clear of, and the window that hangs from one in front
-    /// of the bar ({@link HUD.textCover}).
+    /// The display notches that the sentence, the buttons and the slot at the bar's end are kept clear of, and the window that
+    /// hangs from one in front of the bar ({@link HUD.textCover}).
     ///
-    /// Why they are properties: a VM's display has no notch, so the acting check hands both over (W301).
+    /// Why they are properties: a VM's display has no notch, so the acting check hands both over (W301, W499, W527).
     lazy var sentenceNotches: () -> [NSRect] = { [unowned self] in self.notchRects() }
     lazy var sentenceCover: () -> NSRect? = { [unowned self] in self.textCover() }
     /// When the draft in the Mirror's input lost the keyboard, on {@link HUD.actingClock} (issue 77).
