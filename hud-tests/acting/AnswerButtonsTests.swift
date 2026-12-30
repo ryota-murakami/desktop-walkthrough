@@ -248,6 +248,8 @@ extension ActingCheck {
                             hud.sentenceLabel.stringValue = words
                             var seen: [Bool] = []
                             for _ in 0..<6 {
+                                // The three of a refresh, in its order
+                                hud.updateAnswerButtons()
                                 hud.updateSentenceHole()
                                 hud.updateWholeLine()
                                 hud.box.layoutSubtreeIfNeeded()
