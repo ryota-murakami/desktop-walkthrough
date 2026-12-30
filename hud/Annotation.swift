@@ -61,8 +61,8 @@ enum AnnotationLookResult: Equatable {
 
 /// Where the stage finds things. The acting check puts its own in place.
 struct AnnotationWorld {
-    /// One search for all of the names; the last argument is the window to look in.
-    var find: ([ScreenTargets.Wanted], Int?) -> [Result<ScreenTarget, ScreenTargets.Missing>] = { ScreenTargets.find($0, in: $1) }
+    /// One search for all of the names in a window, or in those in sight. The last argument hears of each as it is known.
+    var find: ([ScreenTargets.Wanted], Int?, (Int, Result<ScreenTarget, ScreenTargets.Missing>) -> Void) -> Void = { ScreenTargets.find($0, in: $1, tell: $2) }
     var at: (CGRect, CGPoint) -> ScreenTarget? = { ScreenTargets.at($0, point: $1) }
     /// Where a thing is, and the page it is on as far as that is in view.
     var look: (ScreenTarget) -> (result: AnnotationLookResult, page: CGRect?) = { ScreenTargets.look(at: $0) }
@@ -692,10 +692,9 @@ final class AnnotationStage {
         guard !named.isEmpty else { return }
         let window = player.window
         others.async { [named] in
-            let things = world.find(named.map(\.wanted), window).map { try? $0.get() }
-            let places = things.map { thing in thing.flatMap { world.look($0).result.place } }
-            DispatchQueue.main.async {
-                for (position, one) in named.enumerated() { found(one.index, places[position], things[position]) }
+            world.find(named.map(\.wanted), window) { position, result in
+                let thing = try? result.get(), place = thing.flatMap { world.look($0).result.place }
+                DispatchQueue.main.async { found(named[position].index, place, thing) }
             }
         }
     }
@@ -782,11 +781,12 @@ final class AnnotationStage {
         case .named(let name, let nth):
             let window = player.window, world = world
             work.async {
-                let result = world.find([.init(name: name, nth: nth)], window)[0]
-                DispatchQueue.main.async {
-                    switch result {
-                    case .success(let target): found(.found(.app(target), target.frame))
-                    case .failure(let missing): found(.missing(missing.miss, near: missing.near))
+                world.find([.init(name: name, nth: nth)], window) { _, result in
+                    DispatchQueue.main.async {
+                        switch result {
+                        case .success(let target): found(.found(.app(target), target.frame))
+                        case .failure(let missing): found(.missing(missing.miss, near: missing.near))
+                        }
                     }
                 }
             }
