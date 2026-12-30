@@ -1002,16 +1002,22 @@ extension HUD {
         let shown = answerButtons.arrangedSubviews.reversed().filter { !$0.isHidden }
         // Without the Dialog button and the Explainer button the next button's own gap is there already
         let ownGap = dialogButton.isHidden && explainerButton.isHidden ? AnswerPlaceRule.spacing : 0
+        func set(_ gaps: [Double]) {
+            answersGap?.constant = -CGFloat((gaps.first ?? ownGap) - ownGap)
+            for (button, gap) in zip(shown, gaps).dropFirst() { answerButtons.setCustomSpacing(CGFloat(gap), after: button) }
+        }
         var gaps = shown.map { _ in AnswerPlaceRule.spacing }
+        set(gaps)
         let notches = sentenceNotches()
         if !notches.isEmpty, !shown.isEmpty {
+            // Read with the buttons side by side: with the steps of another row, one that no longer fits, the row would be too
+            // long for the bar and push the button beside them away
             box.layoutSubtreeIfNeeded()
             gaps = AnswerPlaceRule.gaps(widths: shown.map { Double(($0 as? AnswerButton)?.intrinsicContentSize.width ?? Self.wholeLineButtonWidth) },
                                         trailing: Double(screenRect(of: besideAnswers).minX), leading: Double(panel.frame.minX) + AnswerPlaceRule.sentenceStart,
                                         bar: panel.frame, notches: notches)
+            set(gaps)
         }
-        answersGap?.constant = -CGFloat((gaps.first ?? ownGap) - ownGap)
-        for (button, gap) in zip(shown, gaps).dropFirst() { answerButtons.setCustomSpacing(CGFloat(gap), after: button) }
         // ⌄ is the left one: the sentence gets its width and its gap when it goes
         wholeLineRoom = wholeLineButton.isHidden ? 0 : Self.wholeLineButtonWidth + CGFloat((gaps.last ?? ownGap) - (shown.count == 1 ? ownGap : 0))
     }
