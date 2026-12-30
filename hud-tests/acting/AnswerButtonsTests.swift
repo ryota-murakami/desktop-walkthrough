@@ -107,12 +107,14 @@ extension ActingCheck {
         // Value: protects=issue 353: a bar without Answer buttons gives its sentence all the room it had before the gap came, and
         //   ⌄ shows exactly for a sentence that does not fit without it;
         //   fails_when=the gap stays with nothing beside it, or ⌄ forgets that the gap goes with it: then a sentence a few
-        //   points too long keeps ⌄ after a longer one and has none after a short one, or ⌄ comes and goes at each refresh;
+        //   points too long keeps ⌄ after a longer one and has none after a short one, or ⌄ comes and goes at each refresh, as it did
+        //   with the Explainer switched off, where that gap stays;
         //   why_new=W285 hands the label a width, no case reads the bar's own; no_claim=the pointer over ⌄ (W211)
         report.test("W498", "with no Answer button the sentence has its whole width, and ⌄ stays or stays away whatever was shown before") { expect in
-            for withHand in [false, true] {
+            for (withHand, withBook) in [(false, true), (true, true), (false, false)] {
                 // Arrange
-                publishAnswers(preparing: 0, unread: 0, owner: "whole-\(withHand)")
+                settings.set("explain.on", withBook ? 1 : 0)
+                publishAnswers(preparing: 0, unread: 0, owner: "whole-\(withHand)-\(withBook)")
                 hud.sentenceNotches = { [] }
                 hud.setBarFrameSilently(NSRect(x: saved.minX, y: saved.minY, width: 1000, height: 35))
                 hud.layoutBarForHeight()
@@ -122,10 +124,10 @@ extension ActingCheck {
                 hud.sentenceLabel.stringValue = "短い文"
                 hud.updateWholeLine()
                 hud.box.layoutSubtreeIfNeeded()
-                // Assert: 12 pt to the button beside it, and nothing else between them
+                // Assert: 12 pt to the button beside it, and nothing else between them but the next button's own gap
                 let whole = hud.sentenceLabel.frame.width
                 expect.equal(hud.wholeLineButton.isHidden, true, "⌄ beside a short sentence")
-                expect.near(Double(hud.besideAnswers.frame.minX - hud.sentenceLabel.frame.maxX), 12, within: 0.01, "from the sentence to the next button, the Dialog button \(withHand)")
+                expect.near(Double(hud.besideAnswers.frame.minX - hud.sentenceLabel.frame.maxX), withHand || withBook ? 12 : 18, within: 0.01, "from the sentence to the next button, the Dialog button \(withHand), the book \(withBook)")
                 // Act: sentences from 40 pt shorter to 12 pt longer than that room, each after a short one and after a long one
                 for wanted in stride(from: CGFloat(-12), through: 40, by: 2) {
                     let words = sentence(of: whole - wanted), spare = whole - words.width
@@ -144,11 +146,12 @@ extension ActingCheck {
                         }
                         // Assert
                         expect.equal(seen, Array(repeating: spare >= 0, count: 6),
-                                     "⌄ hidden at six refreshes, \(spare) pt to spare, after a \(before.count > 10 ? "long" : "short") sentence")
+                                     "⌄ hidden at six refreshes, \(spare) pt to spare, after a \(before.count > 10 ? "long" : "short") sentence, the book \(withBook)")
                     }
                 }
             }
             hand(false)
+            settings.set("explain.on", 1)
         }
 
         // Value: protects=issue 353: on this Mac's Default Layout two waiting questions, two unread Answers and ⌄ together stay
