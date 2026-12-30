@@ -16,6 +16,7 @@ import {
   dialogOf,
   dialogWalkthrough,
   press,
+  pressAndCrash,
   received,
   send,
   stepIs,
@@ -439,6 +440,29 @@ test("a step that a message or typing keeps from running at 次へ says that 次
   expect(messages).toEqual(messages.map(() => [76, YES, ANSWER_FIRST, undefined]))
   expect(typed).toEqual(typed.map(() => [75, YES, WAIT_FIRST, undefined]))
   expect([ended, printed()]).toEqual([75, WAIT_FIRST])
+})
+
+// Value: protects=issue 366: a 次へ that a crash of the HUD cut off is taken as any other, also when a message came with it: the
+//   agent hears that 次へ closed the Dialog and that the step is its own to run
+//   fails_when=the look that finds the message does not see the answer of a HUD that is gone, and says only that the step did
+//   not run; seam=dw stands still (SIGSTOP) while the files are written; no_claim=the crash itself
+test('a step whose 次へ a crash of the HUD cut off does not run beside a message, and dw says that 次へ closed its Dialog', async () => {
+  // Arrange
+  const { scratch, hud } = dialogWalkthrough()
+  stepIs(scratch)
+  const { pid, dialog, done } = await arm(scratch, NOTE)
+  // Act
+  process.kill(pid, 'SIGSTOP')
+  send(scratch)
+  pressAndCrash(scratch, hud, dialog, 'held')
+  process.kill(pid, 'SIGCONT')
+  const { status, stdout, stderr } = await done
+  // Assert
+  expect([status, stdout, stderr, received(scratch)]).toEqual([76, YES, ANSWER_FIRST, undefined])
+  expect([scratch.read(`ask-answer.${dialog.id}.pressed`), scratch.read('.ask-pressed.json')]).toEqual([
+    undefined,
+    undefined,
+  ])
 })
 
 /** Arms a Note on the file NAME, lets its wait end without an answer, removes the file and arms it again: 次へ comes. */

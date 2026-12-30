@@ -258,6 +258,35 @@ extension ActingCheck {
             expect.equal([first, grantedIn()], ["w514-a\n", "w514-b\n"], "the walkthrough each yes counts for")
         }
 
+        // Value: protects=issue 366: 出さない leaves the banner off, also when a crash cut an earlier 出す to the same question off after
+        //   the switch had moved; the user's own ON stays
+        //   fails_when=the switch of a yes that the agent never heard stays on after a no, or a no moves what the user set
+        //   seam=grantBanner called as the press that was cut off calls it; no_claim=the crash itself
+        report.test("W523", "出さない takes back a yes that a crash cut off, and leaves the switch the user moved") { expect in
+            // Arrange
+            settings.set("note.on", 0)
+            beginWalkthrough("w523")
+            defer {
+                for path in [bannerGrantPath, walkthroughPath, dialogPath] { try? FileManager.default.removeItem(atPath: path) }
+                removeAnswerFiles()
+                hud.refresh()
+                settings.set("note.on", 1)
+            }
+            func pressNo(_ id: String) {
+                openBannerQuestion(id)
+                hud.dialogNoTapped()
+            }
+            // Act: a yes that was cut off, then a no
+            let wasGranted = hud.grantBanner(in: "w523\n") && settings.isOn("note.on")
+            pressNo("w523-1")
+            let afterNo = settings.isOn("note.on")
+            // Act: the user's own hand, then a no
+            settings.set("note.on", 1)
+            pressNo("w523-2")
+            // Assert
+            expect.equal([wasGranted, afterNo, settings.isOn("note.on")], [true, false, true], "the switch: cut off, after 出さない, set by the user")
+        }
+
         // Value: protects=issue 354: a banner that comes back with its switch can be read and closed, whatever moved meanwhile
         //   fails_when=it returns to a place that the Status bar or a layout has taken since, where its header is out of reach
         //   seam=the hidden panel put under the top edge of the screen, as a bar that moved there leaves it; no_claim=every layout

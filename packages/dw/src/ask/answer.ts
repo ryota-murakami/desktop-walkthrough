@@ -4,7 +4,9 @@ import path from 'node:path'
 import type { Dw } from '../dw.ts'
 import { readingBrief } from '../explain/reading.ts'
 import { firstLine, isFile, partOf, readWord, remove, works, writes } from '../os/files.ts'
+import { readObject } from '../os/json.ts'
 import { journal } from '../record/store.ts'
+import { hudAlive } from '../session/state.ts'
 import { surfaceOn, tellSurfaces } from '../session/surfaces.ts'
 import type { DialogKind } from './arguments.ts'
 
@@ -22,7 +24,23 @@ export interface OpenDialog {
 }
 
 /** The file that the HUD leaves the answer to a Dialog in: `<id> ok` or `<id> no`. */
-export const answerFile = (dw: Dw, dialog: string): string => path.join(dw.paths.home, `ask-answer.${dialog}`)
+const answerFile = (dw: Dw, dialog: string): string => path.join(dw.paths.home, `ask-answer.${dialog}`)
+
+/** The same answer from the press until the HUD hands it over, which takes it no time while it lives. */
+const pressedFile = (dw: Dw, dialog: string): string => `${answerFile(dw, dialog)}.pressed`
+
+/**
+ * The file that holds the answer to a Dialog for this `dw` to take; undefined while there is none.
+ *
+ * A HUD that crashed at the press has not handed the answer over (issue 366). While no HUD runs the waiting `dw` takes it
+ * itself: the wait would else end without an answer that the user gave. A HUD that runs sends it.
+ */
+export function answerThere(dw: Dw, dialog: string): string | undefined {
+  const file = answerFile(dw, dialog)
+  if (isFile(file)) return file
+  const pressed = pressedFile(dw, dialog)
+  return isFile(pressed) && !hudAlive(dw) ? pressed : undefined
+}
 
 /**
  * Takes the answer to a Dialog; undefined while there is none.
@@ -31,15 +49,26 @@ export const answerFile = (dw: Dw, dialog: string): string => path.join(dw.paths
  * delivered twice (issue 71). Called at every look of a wait, and once more after `releaseWaiter`.
  */
 export function takeAnswer(dw: Dw, dialog: OpenDialog): 'ok' | 'no' | undefined {
-  const file = answerFile(dw, dialog.id)
+  const file = answerThere(dw, dialog.id)
+  if (file === undefined) return undefined
+  // First the question, as the HUD does it: the next HUD shows one that has no press beside it again
+  if (file === pressedFile(dw, dialog.id)) dropQuestion(dw, dialog.id)
   const taken = path.join(dw.paths.home, `.ask-answer.${dialog.id}.${process.pid}`)
-  if (!isFile(file) || !works(() => renameSync(file, taken))) return undefined
+  if (!works(() => renameSync(file, taken))) return undefined
   const words = firstLine(taken).split(' ')
   const isYes = words.at(-1) === 'ok'
   if (words[0] === dialog.id) writeReceipt(dw, dialog, isYes, taken)
   works(() => remove(taken))
   if (words[0] !== dialog.id) return undefined
   return isYes ? 'ok' : 'no'
+}
+
+/** Takes an answered question away: from ask.json, or from where the HUD held it for the press (`dialogHeldPath`). */
+function dropQuestion(dw: Dw, dialog: string): void {
+  for (const name of ['ask.json', '.ask-pressed.json']) {
+    const file = path.join(dw.paths.home, name)
+    if (readObject(file)?.['id'] === dialog) works(() => remove(file))
+  }
 }
 
 /**

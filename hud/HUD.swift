@@ -141,7 +141,8 @@ let layoutFrameFiles = [positionPath, widthPath, heightPath, explainFramePath, m
 /// `dw` writes it under a name of its own and renames it into place, so it is never seen half written.
 let dialogPath = "\(stateDir)/ask.json"
 /// Where a press holds the Dialog it took from `ask.json` by rename, for the length of that one call:
-/// removed when the press answered it, put back when it was another Dialog ({@link DialogHandover}).
+/// removed when the press answered it, put back when it was another Dialog ({@link DialogHandover}). After a crash the next
+/// HUD does either ({@link HUD.takeUpPresses}).
 let dialogHeldPath = "\(stateDir)/.ask-pressed.json"
 /// The answer to one Dialog, `"<id> ok|no"`, written by the HUD while a `dw` waits for that Dialog. `dw` takes
 /// it by rename. The HUD also claims it by rename once the waiter leaves (`HUD.followDialogAnswer`).
@@ -1003,6 +1004,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         writeLayoutFile()
         Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.housekeeping() }
         housekeeping()
+        // After hud.pid: from here on dw leaves a press to this HUD
+        takeUpPresses()
         refresh()
         // The bar says what happens from here on: the moment "the HUD is on screen" is measured to (issue 80)
         timingMark(.hudShown)

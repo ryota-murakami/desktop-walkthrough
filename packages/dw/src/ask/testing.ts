@@ -83,6 +83,23 @@ export function press(scratch: Scratch, { id }: { id: string }, answer: 'ok' | '
   rmSync(scratch.at('ask.json'), { force: true })
 }
 
+/**
+ * The user presses the first answer and the HUD crashes: the answer is on file, and nobody has it. The question is where the
+ * crash left it: on ask.json, where the HUD held it for the press, or gone.
+ */
+export function pressAndCrash(
+  scratch: Scratch,
+  hud: StandInHud,
+  { id }: { id: string },
+  question: 'open' | 'held' | 'gone',
+): void {
+  scratch.write(`ask-answer.${id}.pressed`, `${id} ok`)
+  if (question === 'held') holdDialog(scratch)
+  if (question === 'gone') rmSync(scratch.at('ask.json'))
+  // Last: from here on dw takes the answer, and what is left of the question
+  hud.stop()
+}
+
 /** The user sends a message: a line of the Mirror's inbox. Gives the inbox's size. */
 export function send(scratch: Scratch, text = '質問です'): number {
   const inbox = `${scratch.read('bridge/inbox.jsonl') ?? ''}${JSON.stringify({ text })}\n`
