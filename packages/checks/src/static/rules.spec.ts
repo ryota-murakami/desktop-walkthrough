@@ -202,27 +202,27 @@ function linked(target: string, manual: string): string {
   const root = tree({
     'SKILL.md': manual,
     'README.md': '# Readme\n',
-    'skills/desktop-walkthrough/other': '',
+    'skills/dw/other': '',
   })
-  symlinkSync(target, path.join(root, 'skills/desktop-walkthrough/SKILL.md'))
+  symlinkSync(target, path.join(root, 'skills/dw/SKILL.md'))
   return root
 }
 
-// Value: protects=Claude Code reads the one manual through skills/desktop-walkthrough/SKILL.md, and a question comes from
+// Value: protects=Claude Code reads the one manual through skills/dw/SKILL.md, and a question comes from
 //   the Mirror, not from a button of a card (issue 61)
 //   fails_when=the link is a copy or points elsewhere, or SKILL.md names such a button, and the step passes
 //   why_new=nothing ran this step on a broken tree
 test('scripts/check names a skill that is no link to SKILL.md, a link to another file and a button for questions', () => {
   // Arrange
   const copied = tree({ 'SKILL.md': '# Manual\n' })
-  write(copied, { 'skills/desktop-walkthrough/SKILL.md': '# Manual\n' })
+  write(copied, { 'skills/dw/SKILL.md': '# Manual\n' })
   // Act and assert
   expect(skillManual(linked('../../SKILL.md', '# Manual\n'))).toEqual([])
   expect(skillManual(copied)).toEqual([
-    'skills/desktop-walkthrough/SKILL.md must be a symlink to ../../SKILL.md',
+    'skills/dw/SKILL.md must be a symlink to ../../SKILL.md',
   ])
   expect(skillManual(linked('../../README.md', '# Manual\n'))).toEqual([
-    "skills/desktop-walkthrough/SKILL.md points to '../../README.md' (must be '../../SKILL.md')",
+    "skills/dw/SKILL.md points to '../../README.md' (must be '../../SKILL.md')",
   ])
   expect(skillManual(linked('../../SKILL.md', '「もっと詳しく」\n'))).toEqual([
     'SKILL.md names a button for questions (もっと詳しく, 質問・中断): questions come from the mirror',

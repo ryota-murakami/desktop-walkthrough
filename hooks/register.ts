@@ -203,7 +203,7 @@ const S = {
   heldMarks: new Map<string, Promise<unknown>>(),
   wasActive: false,
   /**
-   * The tokens of the /desktop-walkthrough submissions whose turn has not begun, oldest first (issue 181). A drop or a
+   * The tokens of the /dw submissions whose turn has not begun, oldest first (issue 181). A drop or a
    * throw takes its own token alone; the next main-loop turn that starts with a prompt takes the oldest; a prompt that
    * starts its own turn from an idle session, another such command included, takes them all (those commands started no
    * turn of their own).
@@ -696,7 +696,7 @@ export type ToolClass = 'skill' | 'waiting' | 'other'
  */
 const MARKETPLACE_INSTALL = /plugins\/cache\/desktop-walkthrough\/desktop-walkthrough\/[\w.+-]+(?=[/\s'";&|)]|$)/g
 /** Keep runtime state and unrelated folders named desktop-walkthrough out of the source files. */
-const SKILL_FILE = /(?:skills|repository)\/desktop-walkthrough\/|\.config\/desktop-walkthrough\/notes\.md/
+const SKILL_FILE = /(?:skills|repository)\/desktop-walkthrough\/|skills\/dw\/|\.config\/desktop-walkthrough\/notes\.md/
 /**
  * A Bash command that works on the skill rather than with it: it names a source folder of the
  * skill or any script under `desktop-walkthrough/scripts/` except `dw`, runs one of the skill's
@@ -705,7 +705,7 @@ const SKILL_FILE = /(?:skills|repository)\/desktop-walkthrough\/|\.config\/deskt
  * Merely calling `…/desktop-walkthrough/scripts/dw` is using the skill and does not match.
  */
 const SKILL_COMMAND =
-  /desktop-walkthrough\/(hud|hud-tests|hooks|explainer|references|\.claude-plugin|SKILL\.md|README\.md|scripts\/(?!dw(?![\w-]))[\w-]+)|(?:^|[\s;&|(])(?:\.\/)?scripts\/(hud-unit|hud-acting-check|hud-preview-check|hud-golden|handout-check|typecheck-hooks)(?![\w-])|cd\s+\S*(?:skills|repository)\/desktop-walkthrough(?=\/*(?:[\s'";&|)]|$))|\bStatusHUD\b|\bDW_HOME=/
+  /desktop-walkthrough\/(hud|hud-tests|hooks|explainer|references|\.claude-plugin|SKILL\.md|README\.md|scripts\/(?!dw(?![\w-]))[\w-]+)|(?:^|[\s;&|(])(?:\.\/)?scripts\/(hud-unit|hud-acting-check|hud-preview-check|hud-golden|handout-check|typecheck-hooks)(?![\w-])|cd\s+\S*(?:(?:skills|repository)\/desktop-walkthrough|skills\/dw)(?=\/*(?:[\s'";&|)]|$))|\bStatusHUD\b|\bDW_HOME=/
 /** Tools that exist to wait: for the user, for a timer, for a background task. */
 const WAITING_TOOLS: ReadonlySet<string> = new Set(['AskUserQuestion', 'Monitor', 'ScheduleWakeup'])
 
@@ -2006,7 +2006,7 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       S.abort = undefined
       S.runningTurn = e.turnId
-      // The turn of the oldest /desktop-walkthrough waiting for one. A turn that starts with no text (a continuation) is
+      // The turn of the oldest /dw waiting for one. A turn that starts with no text (a continuation) is
       // none of theirs. A prompt typed over the running turn before the command, both waiting, would take the command's
       // mark here: the hooks cannot tell which waiting prompt a turn began with. Claude Code 2.1.354 submits a command
       // only as it leaves the queue, when that prompt's turn has begun already, so there it takes none
@@ -2094,7 +2094,7 @@ export const register: Register = on => {
     // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
     // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
     const staged = stageTimingPrompt(Date.now(), e.command)
-    // The turn a /desktop-walkthrough starts takes the walkthrough's effort from its first step (mirror.ts): marked
+    // The turn a /dw starts takes the walkthrough's effort from its first step (mirror.ts): marked
     // before the prompt is handed on, for the same reason as the line above, with a token of its own (issue 181). A
     // prompt that starts its own turn from an idle session (no turnId) takes the marks of commands that started none
     // of their own, also when it is such a command itself; one typed over a running turn leaves them: a command waits

@@ -172,8 +172,8 @@ test('the bar says the skill is being updated while a file of the installed skil
 
 test('the Status bar shows work on the skill when editing the manual through its link or entering its folder', () => {
   // Arrange
-  const edit = { file_path: 'skills/desktop-walkthrough/SKILL.md' }
-  const enter = { command: 'cd skills/desktop-walkthrough && git status' }
+  const edit = { file_path: 'skills/dw/SKILL.md' }
+  const enter = { command: 'cd skills/dw && git status' }
 
   // Act
   const editClass = classifyTool('Edit', edit)
@@ -4317,8 +4317,8 @@ test('the timing log of a turn holds its prompt, its start, its tool calls and i
 
   // Act: the command, one turn, a dw command with a token in it, a wait
   await $.prompt.submit({
-    text: '/desktop-walkthrough 続き',
-    command: { name: 'desktop-walkthrough', args: '続き' },
+    text: '/dw 続き',
+    command: { name: 'desktop-walkthrough:dw', args: '続き' },
   } as never)
   await h.setRunningTurn($, 'turn-1')
   await $.tool.run({ tool: 'Bash', command: `dw note 'the key is ${GITHUB_TOKEN}' --title secret` } as never)
@@ -4366,7 +4366,7 @@ test('a question in the chat is in the timing log from before it shows to its an
     if (closes && e.tool === 'AskUserQuestion') throw new Error('closed')
     return { result: 'ok' }
   })
-  await $.prompt.submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
+  await $.prompt.submit({ text: '/dw', command: { name: 'desktop-walkthrough:dw', args: '' } } as never)
   await h.setRunningTurn($, 'turn-1')
 
   // Act
@@ -4461,7 +4461,7 @@ test('no timing is written without the timing folder, nor by a session that does
 //   that prompt (the engine may start the turn before the submission returns);
 //   fails_when=the log of that turn begins at the first event after dw start, the first thousand lines of a long
 //   turn are gone when it comes to own a walkthrough, or the prompt's line lands in the next turn's file: each
-//   makes "/desktop-walkthrough → the HUD on screen" lose the time before dw start;
+//   makes "/dw → the HUD on screen" lose the time before dw start;
 //   no_claim=that dw start names the owner and makes the folder in that order (packages/dw)
 test('a turn that began before this session owned the walkthrough is written whole, from its prompt, once it owns it', async ($, on) => {
   // Arrange: the walkthrough is another session's, and has no log yet; the turn starts inside the submission
@@ -4474,8 +4474,8 @@ test('a turn that began before this session owned the walkthrough is written who
 
   // Act: the command and 600 tool calls; then dw start (it names this session and its generation, and makes the folder)
   await $.prompt.submit({
-    text: '/desktop-walkthrough',
-    command: { name: 'desktop-walkthrough', args: '' },
+    text: '/dw',
+    command: { name: 'desktop-walkthrough:dw', args: '' },
   } as never)
   for (let call = 0; call < 600; call++)
     await $.tool.run({ tool: 'Read', file_path: '/project/README.md' } as never)
@@ -4508,7 +4508,7 @@ test('a turn that began before this session owned the walkthrough is written who
 
 // Value: protects=a prompt that started no turn leaves no line for the next turn: one that was refused, and one
 //   whose submission failed; and two turns never share a file, also when they begin in the same millisecond;
-//   fails_when=a refused or failed /desktop-walkthrough opens a later, unrelated turn as "prompt skill" (a
+//   fails_when=a refused or failed /dw opens a later, unrelated turn as "prompt skill" (a
 //   measurement would start there), or the second of two quick turns overwrites the first one's file;
 //   no_claim=how dw timing merges the files (packages/dw)
 test('a prompt that was refused or failed leaves no line, and two turns of one moment keep a file each', async ($, on) => {
@@ -4519,14 +4519,14 @@ test('a prompt that was refused or failed leaves no line, and two turns of one m
   // Act: a prompt that is dropped, a prompt whose submission throws, then two turns started by no prompt
   h.submitBehavior.set(async () => true)
   await $.prompt.submit({
-    text: '/desktop-walkthrough',
-    command: { name: 'desktop-walkthrough', args: '' },
+    text: '/dw',
+    command: { name: 'desktop-walkthrough:dw', args: '' },
   } as never)
   h.submitBehavior.set(async () => {
     throw new Error('the submission failed')
   })
   const failed = await $.prompt
-    .submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
+    .submit({ text: '/dw', command: { name: 'desktop-walkthrough:dw', args: '' } } as never)
     .then(
       () => 'resolved',
       () => 'rejected',
@@ -4560,8 +4560,8 @@ test("a turn that goes from one walkthrough to the next leaves the first one's l
 
   // Act: the command and a tool call in the first walkthrough; dw end and dw start (a new generation); a tool call
   await $.prompt.submit({
-    text: '/desktop-walkthrough',
-    command: { name: 'desktop-walkthrough', args: '' },
+    text: '/dw',
+    command: { name: 'desktop-walkthrough:dw', args: '' },
   } as never)
   await h.setRunningTurn($, 'turn-1')
   await $.tool.run({ tool: 'Bash', command: 'dw say one' } as never)
@@ -4591,8 +4591,8 @@ test("lines that reached one walkthrough's log are not written again into the ne
   const h = await setupBridgeHarness($, on)
   h.files.set(`${h.bridge}/owner`, { text: 'another-session\n', mtimeMs: Date.now() })
   await $.prompt.submit({
-    text: '/desktop-walkthrough',
-    command: { name: 'desktop-walkthrough', args: '' },
+    text: '/dw',
+    command: { name: 'desktop-walkthrough:dw', args: '' },
   } as never)
   await h.setRunningTurn($, 'turn-1')
   for (let call = 0; call < 600; call++)
@@ -4692,11 +4692,11 @@ test('the first text after the model was asked again with a typed HUD message is
 //   does not know is written as "other";
 //   fails_when=every prompt counts as the command (each turn would start the "HUD on screen" row anew), or a new
 //   class's name is written as it comes; no_claim=none beyond protects
-test('only /desktop-walkthrough is the skill prompt, and an unknown tool class is written as other', () => {
+test('only /dw is the skill prompt, and an unknown tool class is written as other', () => {
   // Arrange
   const commands = [
-    { name: 'desktop-walkthrough' },
-    { name: 'dw:desktop-walkthrough' },
+    { name: 'dw' },
+    { name: 'desktop-walkthrough:dw' },
     { name: 'compact' },
     undefined,
   ]
@@ -4914,18 +4914,18 @@ test("the owner's first step after dw go reaches the model at medium before the 
   expect(sent?.effort).toBe('medium')
 })
 
-// Value: protects=issue 80: the steps of the turn that /desktop-walkthrough started reach the model at the
+// Value: protects=issue 80: the steps of the turn that /dw started reach the model at the
 //   walkthrough's effort before dw go has run: the first of them decides to run dw go (5 to 7 s of thinking at max);
 //   fails_when=the effort is lowered only for a Session that owns a walkthrough already;
 //   seam=the Bridge's own hooks, the command submitted as the engine submits a slash command, no owner file;
 //   no_claim=which command the model runs first (fixtures/skill-evals start-order)
-test('the turn that /desktop-walkthrough started sends its steps at medium before a walkthrough is owned', async ($, on) => {
+test('the turn that /dw started sends its steps at medium before a walkthrough is owned', async ($, on) => {
   // Arrange: no walkthrough runs
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
   await $.prompt.submit({
-    text: '/desktop-walkthrough dw note の仕組みを説明して',
-    command: { name: 'desktop-walkthrough', args: 'dw note の仕組みを説明して' },
+    text: '/dw dw note の仕組みを説明して',
+    command: { name: 'desktop-walkthrough:dw', args: 'dw note の仕組みを説明して' },
   } as never)
   await h.setRunningTurn($, 'turn-1')
 
@@ -4952,8 +4952,8 @@ test("a turn of an ordinary prompt keeps the session's effort while no walkthrou
   const ordinary = await sendStep($, { turnId: 'turn-1', effort: 'max' })
   await h.completeRunningTurn($, 'turn-1')
   await $.prompt.submit({
-    text: '/desktop-walkthrough clear',
-    command: { name: 'desktop-walkthrough', args: 'clear' },
+    text: '/dw clear',
+    command: { name: 'desktop-walkthrough:dw', args: 'clear' },
   } as never)
   await h.setRunningTurn($, 'turn-2')
   await h.completeRunningTurn($, 'turn-2')
@@ -4965,22 +4965,22 @@ test("a turn of an ordinary prompt keeps the session's effort while no walkthrou
   expect([ordinary?.effort, afterTheCommand?.effort]).toEqual(['max', 'max'])
 })
 
-/** The command /desktop-walkthrough as the engine submits it, with the turn it was typed over when there is one. */
+/** The command /dw as the engine submits it, with the turn it was typed over when there is one. */
 function commandPrompt(args: string, turnId?: string) {
   return {
-    text: `/desktop-walkthrough ${args}`,
-    command: { name: 'desktop-walkthrough', args },
+    text: `/dw ${args}`,
+    command: { name: 'desktop-walkthrough:dw', args },
     ...(turnId === undefined ? {} : { turnId }),
   } as never
 }
 
-// Value: protects=issue 181: /desktop-walkthrough typed while a turn runs waits behind it; a prompt typed over that turn
+// Value: protects=issue 181: /dw typed while a turn runs waits behind it; a prompt typed over that turn
 //   before the command's turn starts leaves the command's mark, so the command's turn still goes out at the
 //   walkthrough's effort;
 //   fails_when=any prompt.submit clears the mark of a command that waits for its turn;
 //   seam=the Bridge's own hooks; prompts typed over a running turn carry its id (turnId), as the engine gives them;
 //   no_claim=how the engine orders its queue
-test("a prompt typed while /desktop-walkthrough waits behind the running turn leaves the command's turn at the walkthrough's effort", async ($, on) => {
+test("a prompt typed while /dw waits behind the running turn leaves the command's turn at the walkthrough's effort", async ($, on) => {
   // Arrange: no walkthrough runs; a turn runs, and the command and another prompt are typed over it
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
@@ -4997,13 +4997,13 @@ test("a prompt typed while /desktop-walkthrough waits behind the running turn le
   expect(sent?.effort).toBe('medium')
 })
 
-// Value: protects=issue 181: a /desktop-walkthrough that waited behind a turn and started no turn of its own (taken out
+// Value: protects=issue 181: a /dw that waited behind a turn and started no turn of its own (taken out
 //   of the queue) lends its mark to no other turn: a background task's notification that starts a turn from the idle
 //   session keeps the session's effort;
 //   fails_when=the mark of a command that started no turn waits for the next turn, whatever starts it;
 //   seam=the Bridge's own hooks; the notification submitted as the engine submits it (no turnId: it starts its own
 //   turn); no_claim=how a prompt leaves the engine's queue
-test("a background task's turn after a /desktop-walkthrough that started no turn of its own keeps the session's effort", async ($, on) => {
+test("a background task's turn after a /dw that started no turn of its own keeps the session's effort", async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
@@ -5020,12 +5020,12 @@ test("a background task's turn after a /desktop-walkthrough that started no turn
   expect(sent?.effort).toBe('max')
 })
 
-// Value: protects=issue 181: a /desktop-walkthrough whose submission was dropped, or threw, starts no turn and leaves no
+// Value: protects=issue 181: a /dw whose submission was dropped, or threw, starts no turn and leaves no
 //   mark: the next turn, which starts without a prompt of its own, keeps the session's effort;
 //   fails_when=the drop or the throw leaves the command's mark for the next turn;
 //   seam=the Bridge's own hooks, the submission answered by the test's bottom hook (a drop, then a throw); no_claim=why
 //   the engine drops a submission
-test("the turn after a dropped or throwing /desktop-walkthrough keeps the session's effort", async ($, on) => {
+test("the turn after a dropped or throwing /dw keeps the session's effort", async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
@@ -5053,12 +5053,12 @@ test("the turn after a dropped or throwing /desktop-walkthrough keeps the sessio
   expect([afterDrop?.effort, afterThrow?.effort]).toEqual(['max', 'max'])
 })
 
-// Value: protects=issue 181: each /desktop-walkthrough waiting for its turn keeps a mark of its own: one dropped, before
+// Value: protects=issue 181: each /dw waiting for its turn keeps a mark of its own: one dropped, before
 //   or after another was submitted, takes only its own, so the command that stays goes out at the walkthrough's effort;
 //   fails_when=one mark stands for every pending command, and the clean-up of one takes the other's;
 //   seam=the Bridge's own hooks; the first submission held in the test's bottom hook until the second was submitted,
 //   then dropped; no_claim=whether the engine lets two submissions be pending at once
-test('a dropped /desktop-walkthrough takes no mark of another one that waits for its turn', async ($, on) => {
+test('a dropped /dw takes no mark of another one that waits for its turn', async ($, on) => {
   // Arrange: two commands typed over a running turn; the first is held, then dropped after the second was submitted
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
@@ -5090,13 +5090,13 @@ test('a dropped /desktop-walkthrough takes no mark of another one that waits for
   expect(sent?.effort).toBe('medium')
 })
 
-// Value: protects=issue 181: a turn that starts with no text (a continuation) before the turn of a /desktop-walkthrough
+// Value: protects=issue 181: a turn that starts with no text (a continuation) before the turn of a /dw
 //   that waits behind it is not the command's: it keeps the session's effort, and the command's own turn goes out at
 //   the walkthrough's effort;
 //   fails_when=the next main-loop turn takes the command's mark whatever starts it;
 //   seam=the Bridge's own hooks, turn.start with the empty text the engine gives a continuation; no_claim=when the
 //   engine continues a turn
-test("a continuation before the turn of a waiting /desktop-walkthrough keeps the session's effort", async ($, on) => {
+test("a continuation before the turn of a waiting /dw keeps the session's effort", async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
@@ -5116,37 +5116,37 @@ test("a continuation before the turn of a waiting /desktop-walkthrough keeps the
 })
 
 /**
- * The text Claude Code starts the turn of `/desktop-walkthrough ARGS` with, as `turn.start` carries it: the command's
- * message, not the typed line and not "". A headless `claude -p "/desktop-walkthrough hello"` of Claude Code 2.1.353 on
- * this Mac, with the plugin loaded, gave this shape on 2026-12-22.
+ * The text Claude Code starts the turn of `/dw ARGS` with, as `turn.start` carries it: the command's
+ * message, not the typed line and not "". A headless `claude -p "/dw hello"` of Claude Code 2.1.358 on
+ * this Mac, with the plugin loaded, gave this shape on 2026-12-30.
  *
  * @param args - What was typed after the command.
  * @returns The turn's text.
  * @example
- * commandTurnText('hello') // '<command-message>desktop-walkthrough:desktop-walkthrough</command-message>\n…'
+ * commandTurnText('hello') // '<command-message>desktop-walkthrough:dw</command-message>\n…'
  */
 function commandTurnText(args: string) {
   return [
-    '<command-message>desktop-walkthrough:desktop-walkthrough</command-message>',
-    '<command-name>/desktop-walkthrough:desktop-walkthrough</command-name>',
+    '<command-message>desktop-walkthrough:dw</command-message>',
+    '<command-name>/desktop-walkthrough:dw</command-name>',
     `<command-args>${args}</command-args>`,
   ].join('\n')
 }
 
-// Value: protects=issue 181: the turn of /desktop-walkthrough as Claude Code starts it goes out at the walkthrough's
+// Value: protects=issue 181: the turn of /dw as Claude Code starts it goes out at the walkthrough's
 //   effort from its first step: prompt.submit carries the typed line and the command's plugin-qualified name, and
 //   turn.start the command's message (commandTurnText), as a headless claude -p with this plugin loaded showed;
 //   fails_when=the command's turn is told apart by a text the engine does not give it (the typed line, or ""), or by
 //   the command's bare name;
 //   seam=the Bridge's own hooks; the submission and the turn's start as the engine gave them; no_claim=what a later
 //   engine gives
-test('the turn of /desktop-walkthrough, started as Claude Code starts it, sends its first step at medium', async ($, on) => {
+test('the turn of /dw, started as Claude Code starts it, sends its first step at medium', async ($, on) => {
   // Arrange: no walkthrough runs; the command submitted from an idle session, as the engine submits it
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
   await $.prompt.submit({
-    text: '/desktop-walkthrough hello',
-    command: { name: 'desktop-walkthrough:desktop-walkthrough', args: 'hello' },
+    text: '/dw hello',
+    command: { name: 'desktop-walkthrough:dw', args: 'hello' },
     origin: { kind: 'sdk' },
     wait: false,
   } as never)
@@ -5159,12 +5159,12 @@ test('the turn of /desktop-walkthrough, started as Claude Code starts it, sends 
   expect(sent?.effort).toBe('medium')
 })
 
-// Value: protects=issue 181: two /desktop-walkthrough typed over a running turn each start a turn of their own, and
+// Value: protects=issue 181: two /dw typed over a running turn each start a turn of their own, and
 //   each turn takes one mark, the oldest: the second command's turn goes out at the walkthrough's effort too;
 //   fails_when=the first command's turn takes every mark, and the second command's turn keeps the session's effort;
 //   seam=the Bridge's own hooks; both commands typed over turn-0, each turn started with the command's message
 //   (commandTurnText); no_claim=how the engine orders its queue
-test("each of two /desktop-walkthrough waiting for their turns sends its own turn at the walkthrough's effort", async ($, on) => {
+test("each of two /dw waiting for their turns sends its own turn at the walkthrough's effort", async ($, on) => {
   // Arrange: no walkthrough runs; two commands are typed over a running turn
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
@@ -5184,14 +5184,14 @@ test("each of two /desktop-walkthrough waiting for their turns sends its own tur
   expect([first?.effort, second?.effort]).toEqual(['medium', 'medium'])
 })
 
-// Value (pre-landing review of /gstack-ship): protects=issue 181: a /desktop-walkthrough sent again from the idle
+// Value (pre-landing review of /gstack-ship): protects=issue 181: a /dw sent again from the idle
 //   session, after one that waited behind a turn started no turn of its own, leaves no mark over: its own turn goes out
 //   at the walkthrough's effort, and the turn of a prompt typed over that turn keeps the session's effort;
 //   fails_when=only an ordinary prompt takes the marks left over: the command's turn takes the old mark, and its own
 //   mark lowers the next prompt's whole turn with no walkthrough running;
 //   why_new=the cases above send an ordinary prompt or a background task's notification after the command that started
 //   no turn; seam=the Bridge's own hooks; no_claim=how a command leaves the engine's queue
-test("a prompt typed over the turn of a /desktop-walkthrough that was sent again keeps the session's effort", async ($, on) => {
+test("a prompt typed over the turn of a /dw that was sent again keeps the session's effort", async ($, on) => {
   // Arrange: no walkthrough runs; a command waited behind turn-0 and started no turn
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
@@ -5213,7 +5213,7 @@ test("a prompt typed over the turn of a /desktop-walkthrough that was sent again
 })
 
 /**
- * The efforts of three steps of the turn /desktop-walkthrough started: before dw go, after dw go made this Session the
+ * The efforts of three steps of the turn /dw started: before dw go, after dw go made this Session the
  * owner of a live HUD, and after CHANGE (another session's dw go, or the HUD quit from its settings), each seen by the
  * Bridge's next polls.
  *
@@ -5241,7 +5241,7 @@ async function commandTurnAcross($: HarnessEngine, on: HarnessOn, change: 'anoth
   return [beforeGo?.effort, afterGo?.effort, afterChange?.effort]
 }
 
-// Value: protects=issue 181: in the turn /desktop-walkthrough started, once a step found this Session owning a live
+// Value: protects=issue 181: in the turn /dw started, once a step found this Session owning a live
 //   HUD, a later step goes out at the walkthrough's effort only while that still holds: after another session's dw go
 //   the rest of the turn keeps the session's effort;
 //   fails_when=every step of the command's turn is lowered with no look at the owner or the HUD;
@@ -5255,7 +5255,7 @@ test("the command's turn keeps the session's effort after another session's dw g
   expect(efforts).toEqual(['medium', 'medium', 'max'])
 })
 
-// Value: protects=issue 181: in the turn /desktop-walkthrough started, after a step found this Session owning a live
+// Value: protects=issue 181: in the turn /dw started, after a step found this Session owning a live
 //   HUD, the rest of the turn keeps the session's effort once the user quit the HUD from its settings;
 //   fails_when=the command's turn is lowered for the owner file alone, which the quit leaves;
 //   seam=as the case above, the heartbeat gone and hud-closed-by-user written; no_claim=how long the user takes to quit
@@ -5267,7 +5267,7 @@ test("the command's turn keeps the session's effort after the HUD was quit from 
   expect(efforts).toEqual(['medium', 'medium', 'max'])
 })
 
-// Value: protects=issue 181: in the turn /desktop-walkthrough started, the step right after dw go, which comes before
+// Value: protects=issue 181: in the turn /dw started, the step right after dw go, which comes before
 //   the Bridge's next poll (dw go returns sooner), notes that it found this Session owning a live HUD: once another
 //   session's dw go took the walkthrough, the rest of the turn keeps the session's effort, though no poll ever saw
 //   this Session's walkthrough;
@@ -5296,14 +5296,14 @@ test("the command's turn keeps the session's effort after another session's dw g
   expect([beforeGo?.effort, afterGo?.effort, afterChange?.effort]).toEqual(['medium', 'medium', 'max'])
 })
 
-// Value: protects=issue 181: the turn of /desktop-walkthrough starts unowned also when the end of the command's turn
+// Value: protects=issue 181: the turn of /dw starts unowned also when the end of the command's turn
 //   before it never reached the Bridge: its steps before dw go go out at the walkthrough's effort, though that earlier
 //   turn had found this Session owning a walkthrough, which has ended since;
 //   fails_when=only the turn's end takes back the ownership a step noted, so a turn whose end failed leaves it to the
 //   next command's turn, and the steps before dw go go out at the session's effort (issue 80's slow first steps);
 //   seam=the Bridge's own hooks; the first turn's turn.complete refused by the test's bottom hook;
 //   no_claim=what makes the engine fail a turn's end
-test("the turn of /desktop-walkthrough sends its steps at medium after the end of the command's turn before it failed", async ($, on) => {
+test("the turn of /dw sends its steps at medium after the end of the command's turn before it failed", async ($, on) => {
   // Arrange: a first command's turn owns a walkthrough; its end fails below the Bridge's hook, and the walkthrough ends
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
@@ -5354,12 +5354,12 @@ test("the owner's step after the HUD was quit, before the Bridge's next poll, ke
   expect(sent?.effort).toBe('max')
 })
 
-// Value (fourth review pass of /gstack-ship): protects=issue 181: a /desktop-walkthrough sent right after the HUD was
+// Value (fourth review pass of /gstack-ship): protects=issue 181: a /dw sent right after the HUD was
 //   quit, before the Bridge's next poll, sends its first step at the walkthrough's effort as any other one does;
 //   fails_when=the watched path has a rule of its own for a Session without a HUD: the command's first step goes out at
 //   the session's effort (issue 80's slow first step);
 //   why_new=the case above has an ordinary turn; seam=the Bridge's own hooks; no_claim=how fast a person can do both
-test("the first step of a /desktop-walkthrough sent before the Bridge saw the HUD quit goes out at the walkthrough's effort", async ($, on) => {
+test("the first step of a /dw sent before the Bridge saw the HUD quit goes out at the walkthrough's effort", async ($, on) => {
   // Arrange: this Session owned a walkthrough the Bridge has seen, and its HUD was quit since
   const h = await setupBridgeHarness($, on)
   await h.clock.advance(600)
@@ -5384,8 +5384,8 @@ test("dw effort session leaves the steps of the command's turn at the session's 
   h.files.delete(`${h.bridge}/owner`)
   h.writeFile(`${h.home}/agent-effort`, 'session\n')
   await $.prompt.submit({
-    text: '/desktop-walkthrough 続き',
-    command: { name: 'desktop-walkthrough', args: '続き' },
+    text: '/dw 続き',
+    command: { name: 'desktop-walkthrough:dw', args: '続き' },
   } as never)
   await h.setRunningTurn($, 'turn-1')
 
@@ -5396,7 +5396,7 @@ test("dw effort session leaves the steps of the command's turn at the session's 
   expect(sent?.effort).toBe('max')
 })
 
-// Value: protects=issue 80: in the turn that /desktop-walkthrough started, a step with a numeric effort keeps it, and a
+// Value: protects=issue 80: in the turn that /dw started, a step with a numeric effort keeps it, and a
 //   step with none reaches the model with none;
 //   fails_when=the hook rewrites every step of that turn, which gives a step without effort an effort field it did not
 //   have;
@@ -5404,13 +5404,13 @@ test("dw effort session leaves the steps of the command's turn at the session's 
 //   has a rewrite of its own;
 //   seam=none (the Bridge's own hooks, the command submitted as the engine submits a slash command, no owner file);
 //   no_claim=none beyond protects
-test("a step with a numeric effort or none, in the turn that /desktop-walkthrough started, reaches the model as it came", async ($, on) => {
+test("a step with a numeric effort or none, in the turn that /dw started, reaches the model as it came", async ($, on) => {
   // Arrange: no walkthrough is owned, and the turn of the command runs
   const harness = await setupBridgeHarness($, on)
   harness.files.delete(`${harness.bridge}/owner`)
   await $.prompt.submit({
-    text: '/desktop-walkthrough dw note の仕組みを説明して',
-    command: { name: 'desktop-walkthrough', args: 'dw note の仕組みを説明して' },
+    text: '/dw dw note の仕組みを説明して',
+    command: { name: 'desktop-walkthrough:dw', args: 'dw note の仕組みを説明して' },
   } as never)
   await harness.setRunningTurn($, 'turn-1')
 
@@ -5492,20 +5492,20 @@ test("an ordinary prompt keeps the session's effort once the HUD's heartbeat is 
   expect(sent?.effort).toBe('max')
 })
 
-// Value: protects=issue 80: the mark of /desktop-walkthrough belongs to the turn that command starts: when the command
+// Value: protects=issue 80: the mark of /dw belongs to the turn that command starts: when the command
 //   is typed over a running turn and starts none of its own, the next ordinary prompt's turn keeps the Session's effort;
 //   fails_when=the mark set at the command's submission waits for whichever turn starts next;
 //   seam=the Bridge's own hooks, the command submitted with the running turn's id as the engine submits a prompt typed
 //   during a turn, no owner file; no_claim=what the engine does with a slash command typed during a turn
-test("a prompt after /desktop-walkthrough clear typed over a running turn keeps the session's effort", async ($, on) => {
+test("a prompt after /dw clear typed over a running turn keeps the session's effort", async ($, on) => {
   // Arrange: no walkthrough is owned, and the command is typed while turn-1 runs
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
   await $.prompt.submit({ text: 'この関数を直して' } as never)
   await h.setRunningTurn($, 'turn-1')
   await $.prompt.submit({
-    text: '/desktop-walkthrough clear',
-    command: { name: 'desktop-walkthrough', args: 'clear' },
+    text: '/dw clear',
+    command: { name: 'desktop-walkthrough:dw', args: 'clear' },
     turnId: 'turn-1',
   } as never)
   await h.completeRunningTurn($, 'turn-1')

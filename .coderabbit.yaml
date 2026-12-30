@@ -201,7 +201,7 @@ reviews:
     - path: '{SKILL.md,skills/**}'
       instructions: |
         SKILL.md is the manual an agent follows in Claude Code
-        (skills/desktop-walkthrough/SKILL.md is its symlink). Review it as code.
+        (skills/dw/SKILL.md is its symlink). Review it as code.
         - Every command, flag and file it names must exist as written in packages/dw/src/usage.ts.
         - It is written to an agent: flag a step the agent cannot carry out, a step that
           depends on something the manual does not say, and two steps that contradict each other.

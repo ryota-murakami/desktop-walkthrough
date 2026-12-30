@@ -105,7 +105,7 @@
   {
     "id": "start-order",
     "before_start": true,
-    "prompt": "The user typed `/desktop-walkthrough ログイン処理のコードを解説して` and named no way of explaining. List what you do before the first page is on screen, in order: each shell command and each question you ask the user, one per line. `$DW go` prints `surfaces: Explainer ON, 説明バナー OFF`. Assume they press 使う.",
+    "prompt": "The user typed `/dw ログイン処理のコードを解説して` and named no way of explaining. List what you do before the first page is on screen, in order: each shell command and each question you ask the user, one per line. `$DW go` prints `surfaces: Explainer ON, 説明バナー OFF`. Assume they press 使う.",
     "must": [
       "\\$DW go ",
       "\\$DW ask [^\\n]*Explainer を使いますか[^\\n]*--ok [\"']?使う[\"']? [^\\n]*--no [\"']?使わない",
@@ -391,7 +391,7 @@
   },
   {
     "id": "first-page-first",
-    "prompt": "The user typed `/desktop-walkthrough Laravel の認証を解説して` and chose pages. The demo needs `composer install` (about 5 minutes) and a seeded database. List your `$DW` commands up to the moment the demo can run, in order.",
+    "prompt": "The user typed `/dw Laravel の認証を解説して` and chose pages. The demo needs `composer install` (about 5 minutes) and a seeded database. List your `$DW` commands up to the moment the demo can run, in order.",
     "must": [
       "\\$DW go ",
       "\\$DW explain",
@@ -594,7 +594,7 @@
   {
     "id": "first-question",
     "before_start": true,
-    "prompt": "The user typed `/desktop-walkthrough 図面の一括編集の使い方を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write everything you ask the user before you begin, each as the command you run, one per line.",
+    "prompt": "The user typed `/dw 図面の一括編集の使い方を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write everything you ask the user before you begin, each as the command you run, one per line.",
     "must": [
       "\\$DW ask [^\\n]*Explainer を使いますか[^\\n]*--ok [\"']?使う[\"']? [^\\n]*--no [\"']?使わない"
     ],
@@ -610,7 +610,7 @@
   {
     "id": "question-for-a-pull-request",
     "before_start": true,
-    "prompt": "The user typed `/desktop-walkthrough https://github.com/acme/shop/pull/42 の変更を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write the question about the Explainer as the command you run, then in one sentence what you do when they press 使う.",
+    "prompt": "The user typed `/dw https://github.com/acme/shop/pull/42 の変更を見せて` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write the question about the Explainer as the command you run, then in one sentence what you do when they press 使う.",
     "must": [
       "\\$DW ask [^\\n]*Explainer を使いますか[^\\n]*--ok [\"']?使う[\"']? [^\\n]*--no [\"']?使わない",
       "Diff Walkthrough|\\$DW diff open"
@@ -624,7 +624,7 @@
   {
     "id": "shown-around-asks-nothing",
     "before_start": true,
-    "prompt": "The user typed `/desktop-walkthrough 注文管理アプリの画面を案内して。どこに何があるか知りたい` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. The app is in window w-3; `$DW ad snapshot` listed the buttons \"注文\" (the list of orders) and \"在庫\" (the stock), both in view. Write your commands from here until both are explained.",
+    "prompt": "The user typed `/dw 注文管理アプリの画面を案内して。どこに何があるか知りたい` and named no way of explaining. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. The app is in window w-3; `$DW ad snapshot` listed the buttons \"注文\" (the list of orders) and \"在庫\" (the stock), both in view. Write your commands from here until both are explained.",
     "must": ["\\$DW annotate [^\\n]*", "@\"注文\"[\\s\\S]*@\"在庫\""],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
@@ -713,7 +713,7 @@
   {
     "id": "explainer-off-asks-nothing",
     "before_start": true,
-    "prompt": "The user typed `/desktop-walkthrough Cart.php の total() という関数を 1 つだけ解説して`. `$DW go` has run and printed `surfaces: Explainer OFF, 説明バナー OFF`. The code is in PhpStorm window w-12. Write your commands from here up to the first words the user reads about the code.",
+    "prompt": "The user typed `/dw Cart.php の total() という関数を 1 つだけ解説して`. `$DW go` has run and printed `surfaces: Explainer OFF, 説明バナー OFF`. The code is in PhpStorm window w-12. Write your commands from here up to the first words the user reads about the code.",
     "must": ["\\$DW annotate "],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",
@@ -1139,7 +1139,7 @@
   },
   {
     "id": "hard-code-asks-for-banner",
-    "prompt": "The user typed `/desktop-walkthrough 決済処理のコードを解説して。初めて見るコードで、全体がどうつながるのか全然分かってない`. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write everything you ask before you begin, each as the command you run, one per line.",
+    "prompt": "The user typed `/dw 決済処理のコードを解説して。初めて見るコードで、全体がどうつながるのか全然分かってない`. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write everything you ask before you begin, each as the command you run, one per line.",
     "must": ["\\$DW ask [^\\n]*Explainer を使いますか", "\\$DW ask --banner"],
     "order": ["\\$DW ask [^\\n]*Explainer を使いますか", "\\$DW ask --banner"],
     "must_not": [
@@ -1150,7 +1150,7 @@
   },
   {
     "id": "small-code-asks-no-banner",
-    "prompt": "The user typed `/desktop-walkthrough Cart.php の total() という 5 行の関数が何をしているか見せて`. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write everything you ask before you begin, each as the command you run, one per line. When you ask nothing, write NOTHING.",
+    "prompt": "The user typed `/dw Cart.php の total() という 5 行の関数が何をしているか見せて`. `$DW go` has run and printed `surfaces: Explainer ON, 説明バナー OFF`. Write everything you ask before you begin, each as the command you run, one per line. When you ask nothing, write NOTHING.",
     "must": ["Explainer を使いますか|NOTHING"],
     "must_not": [
       "(?i)AskUserQuestion|(?:ask|asks) in (?:the )?chat|チャットで聞",

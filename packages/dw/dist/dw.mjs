@@ -15625,7 +15625,7 @@ var AFTER_START = /* @__PURE__ */ new Set([
 /**
 * Measures the waits in the lines of a log.
 *
-* - hud, first-page: from the prompt that ran /desktop-walkthrough (without one: from dw go) to the bar's first drawing,
+* - hud, first-page: from the prompt that ran /dw (without one: from dw go) to the bar's first drawing,
 *   and to the first explanation after it: a page, a Note or an Annotation.
 * - next-prepared, next: from 次へ to the next one of these; prepared when no tool call began in between.
 * - question: from a message that left the Mirror to the first text of the reply, to the answer's kept Note, or to its
@@ -15806,10 +15806,10 @@ function answerTimes(lines) {
 function rowOf(wait) {
 	return M(wait).with("hud", () => ({
 		limit: 5e3,
-		words: "/desktop-walkthrough → the HUD on screen"
+		words: "/dw → the HUD on screen"
 	})).with("first-page", () => ({
 		limit: 2e4,
-		words: "/desktop-walkthrough → the first explanation"
+		words: "/dw → the first explanation"
 	})).with("next-prepared", () => ({
 		limit: 3e3,
 		words: "次へ → the next Note or page, prepared"
